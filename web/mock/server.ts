@@ -23,13 +23,30 @@ const OPENER: Record<string, string> = {
 const REPLY: Record<string, string> = {
   en: 'Tomorrow evening works', hinglish: 'kal shaam theek hai', hi: 'कल शाम ठीक है', ta: 'நாளை மாலை சரி',
 }
+const CONFIRM: Record<string, string> = {
+  en: 'Please confirm: tomorrow, evening (4 pm to 8 pm). Reply yes to book.',
+  hinglish: 'Confirm karein: kal, shaam (4 se 8 baje). Book karne ke liye haan likhein.',
+  hi: 'कृपया पुष्टि करें: कल, शाम (4 से 8 बजे)। बुक करने के लिए हाँ लिखें।',
+  ta: 'உறுதிப்படுத்தவும்: நாளை, மாலை (4 முதல் 8 மணி). பதிவு செய்ய ஆம் என அனுப்பவும்.',
+}
+const DONE: Record<string, string> = {
+  en: 'Done. Your delivery is booked for tomorrow evening.',
+  hinglish: 'Ho gaya. Aapki delivery kal shaam ke liye book hai.',
+  hi: 'हो गया। आपकी डिलीवरी कल शाम के लिए बुक है।',
+  ta: 'முடிந்தது. உங்கள் டெலிவரி நாளை மாலைக்கு பதிவு செய்யப்பட்டது.',
+}
 const PEOPLE = [
   ['Kavya Sharma', 'Mumbai', 'en'], ['Sneha Yadav', 'Delhi', 'hinglish'], ['Karthik Pillai', 'Chennai', 'ta'], ['Rakesh Gupta', 'Patna', 'hi'],
   ['Meena Iyer', 'Coimbatore', 'ta'], ['Arjun Singh', 'Lucknow', 'hinglish'], ['Pooja Nair', 'Bengaluru', 'en'], ['Suresh Kumar', 'Jaipur', 'hi'],
+  ['Farhan Qureshi', 'Hyderabad', 'hinglish'], ['Lakshmi Sundaram', 'Chennai', 'ta'], ['Neha Joshi', 'Pune', 'en'], ['Manoj Tiwari', 'Patna', 'hi'],
+  ['Divya Menon', 'Bengaluru', 'en'], ['Imran Khan', 'Lucknow', 'hinglish'], ['Anitha Raman', 'Coimbatore', 'ta'], ['Vikram Rathore', 'Jaipur', 'hinglish'],
+  ['Sunita Devi', 'Patna', 'hi'], ['Rohan Kulkarni', 'Pune', 'en'], ['Priya Venkatesh', 'Chennai', 'ta'], ['Amit Verma', 'Delhi', 'hinglish'],
+  ['Geeta Mishra', 'Lucknow', 'hi'], ['Siddharth Rao', 'Hyderabad', 'en'], ['Kalaiselvi M', 'Coimbatore', 'ta'], ['Nikhil Agarwal', 'Jaipur', 'hinglish'],
+  ['Shabnam Ali', 'Mumbai', 'hinglish'], ['Ramesh Yadav', 'Delhi', 'hi'],
 ]
-const BRANDS = ['Wakefit', 'Plum', 'boAt', 'Snitch', 'Mamaearth']
+const BRANDS = ['Wakefit', 'Plum', 'boAt', 'Snitch', 'Mamaearth', 'Bewakoof', 'The Souled Store', 'Lenskart Lite', 'Sugar Cosmetics', 'Bombay Shaving Co']
 const REASONS = ['CUSTOMER_NOT_REACHABLE', 'ADDRESS_ISSUE', 'FUTURE_DELIVERY_REQUESTED', 'COD_NOT_READY', 'CUSTOMER_REFUSED']
-const STATUSES = ['needs_human', 'active', 'awaiting_customer', 'resolved', 'human', 'resolved', 'opted_out', 'awaiting_customer']
+const STATUSES = ['needs_human', 'active', 'awaiting_customer', 'resolved', 'human', 'resolved', 'opted_out', 'awaiting_customer', 'write_failed']
 
 function makeConv(i: number, name: string, city: string, language: string, reasonCode: string, status: string, age: number): Conv {
   const brand = BRANDS[i % BRANDS.length]
@@ -47,6 +64,18 @@ function makeConv(i: number, name: string, city: string, language: string, reaso
   if (status === 'opted_out') {
     c.timeline.push(ev('tms', 'write_succeeded', t(5), undefined, { action: 'opt-out', idempotencyKey: c.id + ':opt-out:1', status: 200 }))
     c.timeline.push(ev('agent', 'message_out', t(5), 'You will not get more messages from us about this order.'))
+  } else if (status === 'write_failed') {
+    // The customer said yes, every write to the TMS failed, so a person has to look.
+    c.status = 'needs_human'
+    c.timeline.push(ev('agent', 'message_out', t(5), 'Please confirm: tomorrow, evening (4 pm to 8 pm). Reply yes to book.'))
+    c.timeline.push(ev('customer', 'message_in', t(7), 'yes'))
+    const key = c.id + ':reattempt:1'
+    for (let n = 1; n <= 3; n++) {
+      c.timeline.push(ev('tms', n === 1 ? 'write_attempt' : 'write_retry', t(7 + n), undefined, { action: 'reattempt', idempotencyKey: key, attempt: n }))
+      c.timeline.push(ev('tms', 'write_failed', t(7 + n), undefined, { action: 'reattempt', idempotencyKey: key, status: 500 }))
+    }
+    c.timeline.push(ev('agent', 'message_out', t(11), 'We are finalising your booking and will confirm shortly.'))
+    c.timeline.push(ev('system', 'handoff', t(11), 'TMS write did not succeed after 3 tries.', { reason: 'write_failed' }))
   } else if (status === 'needs_human') {
     c.timeline.push(ev('agent', 'message_out', t(5), 'Please confirm: tomorrow, evening (4 pm to 8 pm). Reply yes to book.'))
     c.timeline.push(ev('customer', 'message_in', t(9), 'yes but can the courier call me first? last time he did not come'))
@@ -117,9 +146,22 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         c.timeline.push(ev('tms', 'write_succeeded', new Date().toISOString(), undefined, { action: 'opt-out', status: 200 }))
         c.timeline.push(ev('agent', 'message_out', new Date().toISOString(), 'You will not get more messages from us about this order.'))
       } else if (c.status !== 'human') {
+        // A tiny fake bot: anything is read as "tomorrow evening"; a yes books it, with one failed try first.
         await new Promise((r) => setTimeout(r, 1200))
-        c.status = 'active'
-        c.timeline.push(ev('agent', 'message_out', new Date().toISOString(), REPLY[c.language] ? 'Noted (mock reply). Reply yes to confirm.' : 'Noted.'))
+        const now = () => new Date().toISOString()
+        if (/^(yes|haan|हाँ|ஆம்)/i.test(body.text.trim()) && c.status === 'active') {
+          const key = c.id + ':reattempt:1'
+          c.timeline.push(ev('tms', 'write_attempt', now(), undefined, { action: 'reattempt', idempotencyKey: key, attempt: 1 }))
+          c.timeline.push(ev('tms', 'write_failed', now(), undefined, { action: 'reattempt', idempotencyKey: key, status: 500, retryInMs: 800 }))
+          c.timeline.push(ev('tms', 'write_retry', now(), undefined, { action: 'reattempt', idempotencyKey: key, attempt: 2 }))
+          c.timeline.push(ev('tms', 'write_succeeded', now(), undefined, { action: 'reattempt', idempotencyKey: key, status: 200, tmsStatus: 'REATTEMPT_SCHEDULED' }))
+          c.timeline.push(ev('agent', 'message_out', now(), DONE[c.language]))
+          Object.assign(c, { status: 'resolved', outcome: 'reattempt', resolvedAt: now() })
+        } else {
+          c.timeline.push(ev('system', 'model_parse', now(), undefined, { intent: 'reschedule', day: '+1', slot: 'evening', source: 'mock' }))
+          c.timeline.push(ev('agent', 'message_out', now(), CONFIRM[c.language]))
+          c.status = 'active'
+        }
       }
       changed(c)
     }
@@ -150,7 +192,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return send(200, {
       ndrs: 60, contacted, replied: convs.filter((c) => c.status !== 'awaiting_customer').length, resolved: rescued, rescued,
       rescuedPct: (rescued / contacted) * 100, medianResolveMinutes: 47, needsHuman: convs.filter((c) => c.status === 'needs_human').length,
-      optedOut: convs.filter((c) => c.status === 'opted_out').length, llmCostInr: 18.4, costPerRescueInr: rescued ? 18.4 / rescued : null, byReason: [], byOutcome: [],
+      optedOut: convs.filter((c) => c.status === 'opted_out').length, llmCostInr: 18.4, costPerRescueInr: rescued ? 18.4 / rescued : null, byReason: REASONS.map((reason) => ({
+        reason, contacted: convs.filter((c) => c.reasonCode === reason).length,
+        rescued: convs.filter((c) => c.reasonCode === reason && c.outcome === 'reattempt').length,
+      })), byOutcome: [],
     })
   }
   if (parts[0] === 'demo') {
