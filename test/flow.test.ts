@@ -1,0 +1,109 @@
+// Whole conversations through the eval hooks, against Postgres (ndr_test) and the fake TMS.
+import { describe, it, expect, beforeEach } from 'vitest'
+import { setup } from './support.ts'
+import { app } from '../src/server.ts'
+import { clock, runOutbox, runTimers } from '../src/conversation.ts'
+import { llmConfig } from '../src/llm.ts'
+import { sql } from '../src/db.ts'
+
+const NOW = new Date('2026-12-22T03:30:00Z') // Tue 09:00 IST
+clock.now = () => NOW
+let fake: Awaited<ReturnType<typeof setup>>
+beforeEach(async () => { fake = await setup(() => NOW) })
+
+const post = async (path: string, body: object) => {
+  const res = await app.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  expect(res.status).toBe(200)
+  return res.json() as Promise<any>
+}
+async function start(seed: Parameters<typeof fake.seed>[0]) {
+  const { awb } = fake.seed(seed)
+  const r = await post('/api/eval/conversations', { awb, tms_api_key: 'grader-key' })
+  const say = async (text: string) => ((await post(`/api/eval/conversations/${r.conversation_id}/messages`, { text })).messages as { text: string }[]).map((m) => m.text)
+  return { awb, id: r.conversation_id as string, opener: r.messages, say }
+}
+const status = async (id: string) => (await sql`select status, outcome from conversations where id = ${id}`)[0]
+
+describe('conversation flow', () => {
+  it('books a re-attempt only after the yes', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    expect(c.opener).toHaveLength(1)
+    await c.say('kal shaam ko aana')
+    expect(fake.writes).toHaveLength(0)
+    const done = await c.say('haan')
+    expect(fake.writes).toEqual([{ awb: c.awb, action: 'reattempt', body: { date: '2026-12-23', slot: 'evening' }, key: `${c.id}:reattempt:1` }])
+    expect(done).toHaveLength(1)
+    expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
+  })
+
+  it('sends nothing after an opt-out, records it in the TMS, and the desk cannot message', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    expect(await c.say('STOP')).toHaveLength(1) // the one acknowledgement
+    expect(fake.writes.map((w) => w.action)).toEqual(['opt-out'])
+    expect(await c.say('tomorrow evening please')).toEqual([])
+    await runTimers(new Date(NOW.getTime() + 5 * 3600_000))
+    expect(fake.writes.map((w) => w.action)).toEqual(['opt-out'])
+    const [{ n }] = await sql`select count(*)::int as n from events where conversation_id = ${c.id} and actor = 'agent'`
+    expect(n).toBe(2) // opener + acknowledgement
+  })
+
+  it('a lost response and a TMS outage end in exactly one write, sent later with the same key', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('tomorrow morning')
+    fake.faults.push('lose', '500', '500', '500', '500', '500') // applied, then every retry in this request fails
+    const reply = await c.say('yes')
+    expect(reply).toEqual([expect.stringContaining("We're finalising this")]) // never "done"
+    expect(await status(c.id)).toMatchObject({ outcome: null })
+
+    // The outbox row survives a restart; the worker sends it again with the key it was stored with.
+    await sql`update outbox set locked_until = null`
+    await runOutbox()
+    const posts = fake.calls.filter((x) => x.method === 'POST')
+    expect(new Set(posts.map((p) => p.key))).toEqual(new Set([`${c.id}:reattempt:1`]))
+    expect(fake.writes).toHaveLength(1)
+    expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
+  })
+
+  it('a 422 from the TMS hands over to a human instead of claiming success', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('tomorrow evening')
+    // The engine never proposes a bad date, so corrupt the pending proposal to see the TMS refuse it.
+    await sql`update conversations set state = jsonb_set(state, '{pending,0,date}', '"2026-12-31"') where id = ${c.id}`
+    await c.say('yes')
+    expect(fake.writes).toHaveLength(0)
+    expect(await status(c.id)).toMatchObject({ status: 'needs_human' })
+  })
+
+  it('reminds once after silence, then hands over', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await runTimers(new Date(NOW.getTime() + 30 * 60_000))
+    await runTimers(new Date(NOW.getTime() + 61 * 60_000))
+    await runTimers(new Date(NOW.getTime() + 62 * 60_000))
+    const ev = await sql`select type from events where conversation_id = ${c.id} and actor = 'agent'`
+    expect(ev.map((e) => e.type)).toEqual(['message_out', 'reminder'])
+    await runTimers(new Date(NOW.getTime() + 122 * 60_000))
+    expect(await status(c.id)).toEqual({ status: 'needs_human', outcome: 'no_reply' })
+  })
+
+  it('the exact LLM request carries no phone, address, pincode or name', async () => {
+    const bodies: string[] = []
+    llmConfig.fetch = (async (_url: any, init: any) => {
+      bodies.push(String(init.body))
+      const out = { intents: ['want_it'], day: { kind: 'offset', offset: 1, weekday: 0, month: 0, date: 0 }, slot: 'evening', language: 'en' }
+      return Response.json({ id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', stop_reason: 'end_turn', stop_sequence: null,
+        content: [{ type: 'text', text: JSON.stringify(out) }], usage: { input_tokens: 400, output_tokens: 40 } })
+    }) as typeof fetch
+    process.env.ANTHROPIC_API_KEY = 'test'
+    try {
+      const c = await start({ reason_code: 'ADDRESS_ISSUE', name: 'Kavya Sharma' })
+      await c.say('Kavya here. New address: Flat 302, Shanti Apartments, Sector 21, near Lotus Temple, 110019. Call 9876543210 or kavya@mail.com')
+      expect(bodies).toHaveLength(1)
+      for (const secret of ['9876543210', '110019', 'Shanti', 'Flat 302', 'Lotus', 'Kavya', 'kavya@mail.com', '9000000001']) expect(bodies[0]).not.toContain(secret)
+      const [e] = await sql`select data from events where conversation_id = ${c.id} and type = 'model_parse'`
+      expect(e.data).toMatchObject({ source: 'llm', inputTokens: 400, outputTokens: 40 })
+      expect(e.data.costInr).toBeGreaterThan(0)
+    } finally {
+      process.env.ANTHROPIC_API_KEY = ''
+    }
+  })
+})
