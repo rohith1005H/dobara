@@ -95,4 +95,16 @@ describe('TMS client', () => {
     expect(slept).toEqual([])
     expect(fake.calls).toHaveLength(1)
   })
+
+  it('background calls leave a third of the window free for chats and demos', async () => {
+    tmsConfig.perMinute = 3
+    const { awb } = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    const long = { deadline: Date.now() + 120_000 }
+    await tms('k').shipment(awb, { ...long, background: true })
+    await tms('k').shipment(awb, { ...long, background: true })
+    await tms('k').shipment(awb) // a chat's call does not wait
+    expect(slept).toEqual([])
+    await tms('k').shipment(awb, { ...long, background: true }) // the poller waits for the window
+    expect(slept).toEqual([60_000])
+  })
 })

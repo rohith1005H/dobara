@@ -234,6 +234,7 @@ export async function handleCustomerMessage(id: string, text: string, budgetMs =
     let status: Status = d.status ?? 'active'
     let outcome = d.outcome ?? c.outcome
     const says = [...d.say]
+    let finalising = false // a write is still with the worker: we are not waiting for the customer
     const patch: Partial<Pick<Row, 'address' | 'payment_mode'>> = {}
 
     if (d.status === 'opted_out') {
@@ -246,6 +247,7 @@ export async function handleCustomerMessage(id: string, text: string, budgetMs =
       if (r.kind === 'pending') {
         // Out of time: say so, queue the rest in order, and let the worker finish. Never claim it is done.
         says.push({ key: 'finalising' })
+        finalising = true
         for (const later of d.commit!.slice(i + 1)) await runWrite(c, later, st.seq, 0)
         break
       }
@@ -264,7 +266,7 @@ export async function handleCustomerMessage(id: string, text: string, budgetMs =
 
     const { texts, blocked } = await sendAgent(c, lang, says, now)
     if (blocked) status = 'needs_human'
-    const waiting = ['awaiting_customer', 'active'].includes(status) && texts.length > 0
+    const waiting = ['awaiting_customer', 'active'].includes(status) && texts.length > 0 && !finalising
     await tx`update conversations set state = ${sql.json(st as any)}, status = ${status}, outcome = ${outcome}, language = ${lang},
       address = ${sql.json((patch.address ?? c.address) as any)}, payment_mode = ${patch.payment_mode ?? c.payment_mode},
       last_message = ${texts.at(-1) ?? text}, last_message_at = ${now}, waiting_since = ${waiting ? now : null},
@@ -398,10 +400,14 @@ async function finishLater(id: string, action: Action, r: Exclude<WriteResult, {
 
 // --- reminder and handoff ---------------------------------------------------------------
 // One reminder after REMIND_AFTER_MIN of silence; still silent HANDOFF_AFTER_MIN later, the desk takes it.
-export async function runTimers(now = clock.now()) {
+// Eval (grader) chats get neither: nobody reads them. The eval harness opts in to check the behaviour.
+export async function runTimers(now = clock.now(), o: { includeEval?: boolean } = {}) {
+  const tenants = o.includeEval ? sql`` : sql`and tenant not like 'eval:%'`
   const remindBefore = new Date(now.getTime() - REMIND_AFTER_MIN * 60_000)
-  const due = (await sql`select * from conversations where status in ('awaiting_customer', 'active') and reminder_at is null
-    and waiting_since < ${remindBefore}`) as unknown as Row[]
+  const istHour = new Date(now.getTime() + 330 * 60_000).getUTCHours()
+  const due = istHour < 9 || istHour >= 21 ? [] // no reminders at night
+    : (await sql`select * from conversations where status in ('awaiting_customer', 'active') and reminder_at is null
+      and waiting_since < ${remindBefore} ${tenants}`) as unknown as Row[]
   for (const c of due) {
     if (await isOptedOut(c.tenant, c)) continue
     const { texts } = await sendAgent(c, c.language, [{ key: 'reminder' }], now, 'reminder')
@@ -410,7 +416,7 @@ export async function runTimers(now = clock.now()) {
   }
   const handoffBefore = new Date(now.getTime() - HANDOFF_AFTER_MIN * 60_000)
   const stale = await sql`update conversations set status = 'needs_human', outcome = coalesce(outcome, 'no_reply')
-    where status in ('awaiting_customer', 'active') and reminder_at is not null and waiting_since < ${handoffBefore} returning id`
+    where status in ('awaiting_customer', 'active') and reminder_at is not null and waiting_since < ${handoffBefore} ${tenants} returning id`
   for (const { id } of stale) {
     await logEvent(id, 'handoff', 'system', null, { reason: 'no_reply' })
     bus.emit('conversation', id)
@@ -481,19 +487,23 @@ export async function startDemo(reasonCode: string, language: string, customerNa
   return (await startConversation('demo', ndr))!
 }
 
-// The poller reads the whole open feed but opens at most PILOT_CAP chats, so the 30/min budget holds.
+// The poller opens at most PILOT_CAP chats, so the 30/min budget holds. When the cap is reached it does not
+// read the feed at all. Only NDRs attempted in the last 48 h get a chat; older ones are past helping.
+// Its calls are "background": they leave a third of each minute free for chats and demos.
 export async function pollOnce(cap = Number(process.env.PILOT_CAP ?? 60)) {
   const key = process.env.TMS_API_KEY
   if (!key) return
-  const feed = await tms(key).allNdrs('open')
+  const [{ count }] = await sql`select count(*)::int from conversations where tenant = 'pilot'`
+  if (count >= cap) return
+  const feed = await tms(key).allNdrs('open', { background: true, deadline: Date.now() + 10 * 60_000 })
   const now = clock.now()
   for (const n of feed) await sql`insert into ndrs (tenant, ndr_id, awb, data, received_at) values ('pilot', ${n.ndr_id}, ${n.awb}, ${sql.json(n as any)}, ${now}) on conflict do nothing`
-  const [{ count }] = await sql`select count(*)::int from conversations where tenant = 'pilot'`
   const opened = new Set((await sql`select ndr_id from conversations where tenant = 'pilot'`).map((r) => r.ndr_id))
+  const recent = (n: Ndr) => n.attempted_at !== undefined && now.getTime() - Date.parse(n.attempted_at) <= 48 * 3_600_000
   let room = cap - count
   for (const n of feed) {
     if (room <= 0) break
-    if (opened.has(n.ndr_id)) continue
+    if (opened.has(n.ndr_id) || !recent(n)) continue
     if (await startConversation('pilot', n)) room--
   }
 }

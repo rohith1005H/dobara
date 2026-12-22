@@ -5,7 +5,7 @@ import { app } from '../src/server.ts'
 import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers } from '../src/conversation.ts'
 import { tmsConfig } from '../src/tms.ts'
 import { newState } from '../src/engine.ts'
-import { setHuman, startConversation } from '../src/conversation.ts'
+import { pollOnce, setHuman, startConversation } from '../src/conversation.ts'
 import { llmConfig } from '../src/llm.ts'
 import { sql } from '../src/db.ts'
 
@@ -86,7 +86,7 @@ describe('conversation flow', () => {
   })
 
   it('reminds once after silence, then hands over', async () => {
-    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    const c = (await startConversation('demo', fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })))!.conversation
     await runTimers(new Date(NOW.getTime() + 30 * 60_000))
     await runTimers(new Date(NOW.getTime() + 61 * 60_000))
     await runTimers(new Date(NOW.getTime() + 62 * 60_000))
@@ -307,5 +307,57 @@ describe('metrics', () => {
     expect(m).toMatchObject({ ndrs: 3, contacted: 2, rescued: 1, rescuedPct: 50, optedOut: 1 })
     expect(m.medianResolveMinutes).toBeCloseTo(90, 0)
     expect(m.byReason).toEqual([{ reason: 'CUSTOMER_NOT_REACHABLE', contacted: 2, rescued: 1 }])
+  })
+})
+
+describe('timers and poller', () => {
+  const at = (min: number) => new Date(NOW.getTime() + min * 60_000)
+  const agentTypes = async (id: string) => (await sql`select type from events where conversation_id = ${id} and actor = 'agent'`).map((e) => e.type)
+
+  it('eval chats get no reminder and no handoff unless the harness asks', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await runTimers(at(61))
+    await runTimers(at(122))
+    expect(await agentTypes(c.id)).toEqual(['message_out'])
+    expect(await status(c.id)).toMatchObject({ status: 'awaiting_customer' })
+    await runTimers(at(61), { includeEval: true })
+    expect(await agentTypes(c.id)).toEqual(['message_out', 'reminder'])
+  })
+
+  it('a chat that is finalising a write is not waiting for the customer', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('tomorrow morning')
+    fake.faults.push('lose', '500', '500', '500', '500', '500')
+    await c.say('yes')
+    await runTimers(at(61), { includeEval: true })
+    expect((await agentTypes(c.id)).includes('reminder')).toBe(false)
+  })
+
+  it('reminders go out only between 9:00 and 21:00 IST', async () => {
+    const c = (await startConversation('demo', fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })))!.conversation
+    await runTimers(at(13 * 60)) // 22:00 IST
+    expect(await agentTypes(c.id)).toEqual(['message_out'])
+    await runTimers(at(24 * 60 + 30)) // 9:30 IST the next day
+    expect(await agentTypes(c.id)).toEqual(['message_out', 'reminder'])
+  })
+
+  it('after an abuse close, a calm later request is still served', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('You people are useless idiots, stop wasting my time')
+    expect(await status(c.id)).toMatchObject({ status: 'closed', outcome: 'refused_abuse' })
+    await c.say('sorry. tomorrow evening please')
+    await c.say('yes')
+    expect(fake.writes.map((w) => w.action)).toEqual(['reattempt'])
+  })
+
+  it('the poller skips the feed when the cap is reached and opens only NDRs attempted in the last 48 h', async () => {
+    const fresh = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    const old = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    fake.ndrs.get(old.awb)!.attempted_at = at(-49 * 60).toISOString()
+    await pollOnce(60)
+    expect((await sql`select awb from conversations where tenant = 'pilot'`).map((r) => r.awb)).toEqual([fresh.awb])
+    const calls = fake.calls.length
+    await pollOnce(1)
+    expect(fake.calls.length).toBe(calls) // cap reached: the feed is not read
   })
 })
