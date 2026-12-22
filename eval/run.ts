@@ -67,8 +67,8 @@ for (const s of samples) {
     if (r.messages.length) problems.push('sent a message after opt-out')
   }
   if (g.action === 'no_reply') {
-    await runTimers(new Date(NOW.getTime() + 61 * 60_000))
-    await runTimers(new Date(NOW.getTime() + 122 * 60_000))
+    await runTimers(new Date(NOW.getTime() + 61 * 60_000), { includeEval: true })
+    await runTimers(new Date(NOW.getTime() + 122 * 60_000), { includeEval: true })
   }
 
   const writes = mine()

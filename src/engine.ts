@@ -1,6 +1,6 @@
 // The state machine: (conversation state, parsed message, now) -> what to say and what to write.
 // Pure: no I/O, so every rule here is unit-testable. The model never decides; this file does.
-import { resolveDay, checkSlot, nearestValid, validSlots, type Parsed } from './understand.ts'
+import { resolveDay, checkSlot, nearestValid, validSlots, validDays, istToday, SLOTS, type Parsed } from './understand.ts'
 import type { Slot, TemplateKey } from './lang.ts'
 
 export type Address = { line1: string; landmark: string; city: string; pincode: string }
@@ -15,9 +15,11 @@ export type Say = {
   vars?: { date?: string; slot?: Slot; alt?: { date: string; slot?: Slot }; last?: string; pincode?: string
     address?: Address; link?: string; slots?: Slot[]; summary?: Action[] }
 }
-export type Asked = 'day' | 'slot' | 'line1' | 'landmark' | 'pincode' | 'confirm'
+// choice_*: after two unclear answers we offer numbered options (see simpler()).
+export type Asked = 'day' | 'slot' | 'line1' | 'landmark' | 'pincode' | 'confirm' | 'choice_slot' | 'choice_cod' | 'choice_cr'
 export type State = {
   asked?: Asked
+  fails?: number // unclear answers in a row to the same question; 2 = offer simple choices, 3 = hand to the desk
   draft: { date?: string; slot?: Slot; line1?: string; landmark?: string; pincode?: string; prepaid?: boolean }
   pending?: Action[] // proposal waiting for the customer's yes
   seq: number // bumped on every confirmed proposal; part of the idempotency key
@@ -35,6 +37,8 @@ const ALLOWED_NAME: Record<string, string> = { address: 'address_update', 'payme
 export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, now: Date): Decision {
   const st: State = structuredClone(c.state)
   const d = st.draft
+  const fails = st.fails ?? 0
+  st.fails = 0 // any answer that moves things on resets the count; stuck() raises it
   const reply = (say: Say[], extra: Partial<Decision> = {}): Decision => ({ say, state: st, ...extra })
 
   // Opt-out beats everything except abuse that never asked us to stop messaging ("stop wasting my time").
@@ -48,29 +52,43 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   }
 
   const say: Say[] = m.discount ? [{ key: 'no_promise' }] : []
+  // "kal nahi" while a proposal waits is a no.
+  const no = m.no || Boolean(m.negatedTime && st.pending)
+  let wantIt = m.wantIt, refuse = m.refuse
+
+  // An answer to numbered options ("2") becomes what that option stands for.
+  if (m.choice && st.asked === 'choice_slot' && m.choice <= 3) d.slot = SLOTS[m.choice - 1]
+  if (m.choice && st.asked === 'choice_cod') { if (m.choice === 1) d.prepaid = true; else if (m.choice === 2) wantIt = true }
+  if (m.choice && st.asked === 'choice_cr') { if (m.choice === 1) wantIt = true; else if (m.choice === 2) refuse = true }
 
   // Gather what this message adds. A bare "today" in a question ("cricket score today?") is not a booking.
-  let news = false
-  const dayCounts = m.day && (m.slot || m.wantIt || st.asked === 'day' || st.asked === 'slot' || st.asked === 'confirm'
+  let news = Boolean(m.choice && st.asked === 'choice_slot' && m.choice <= 3) || Boolean(m.choice && st.asked === 'choice_cod' && m.choice === 1)
+  const dayCounts = m.day && (m.slot || wantIt || st.asked === 'day' || st.asked === 'slot' || st.asked === 'confirm' || st.asked === 'choice_slot'
     || !(m.day.kind === 'offset' && m.day.days === 0))
   if (dayCounts) { d.date = resolveDay(m.day!, now); news = true }
   if (m.slot) { d.slot = m.slot; news = true }
   const a = m.address
   if (a.line1) { d.line1 = a.line1; news = true }
-  if (st.asked === 'landmark' && m.no && !a.line1 && !a.pincode) { d.landmark = ''; news = true } // "no landmark"
+  if (st.asked === 'landmark' && no && !a.line1 && !a.pincode) { d.landmark = ''; news = true } // "no landmark"
   else if (a.landmark) { d.landmark = a.landmark; news = true }
   if (a.pincode) { d.pincode = a.pincode; news = true }
   if (a.badPincode) { delete d.pincode; news = true }
   if (m.payOnline) { d.prepaid = true; news = true }
 
   // The customer does not want the order: confirm once, then return it. No arguing.
-  const refuses = (m.refuse || (m.no && !st.pending && c.reason === 'CUSTOMER_REFUSED' && !st.done.length))
-    && !d.date && !d.slot && !a.line1 && !a.pincode && !a.badPincode && !m.payOnline
+  // Judged on this message alone, so "cancel it" also works while another proposal waits.
+  const refuses = (refuse || (no && !st.pending && c.reason === 'CUSTOMER_REFUSED' && !st.done.length))
+    && !dayCounts && !m.slot && !a.line1 && !a.pincode && !a.badPincode && !m.payOnline
   if (refuses) {
     if (st.done.includes('rto')) return reply([...say, { key: 'rto_already' }])
     if (!c.allowed.includes('rto')) return notAllowed()
     st.draft = {}
     return propose([{ type: 'rto' }])
+  }
+  // "I'll take it" while a return waits for a yes: a change of mind, never a yes to the return.
+  if (wantIt && st.pending?.some((x) => x.type === 'rto') && !news) {
+    Object.assign(st, { pending: undefined, asked: 'day', draft: {} })
+    return reply([...say, { key: 'ask_day_slot' }])
   }
 
   if (!news) {
@@ -79,19 +97,23 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
       Object.assign(st, { pending: undefined, asked: undefined, draft: {}, seq: st.seq + 1 })
       return reply(say, { commit })
     }
-    if (st.pending && m.no) {
-      Object.assign(st, { pending: undefined, asked: undefined, draft: {} })
+    // "No" keeps what we know, so "no, 11 am" or a following "11 am is better" keeps the day.
+    if (st.pending && no) {
+      Object.assign(st, { pending: undefined, asked: undefined })
       return reply([...say, { key: 'ask_change' }])
     }
-    if (st.pending) return reply([...say, { key: 'confirm', vars: { summary: st.pending } }])
-    if (m.wantIt || (m.yes && c.reason === 'CUSTOMER_REFUSED' && !st.done.length)) {
+    if (st.pending) return stuck({ key: 'confirm', vars: { summary: st.pending } })
+    if (wantIt || (m.yes && c.reason === 'CUSTOMER_REFUSED' && !st.done.length)) {
       st.asked = 'day'
       return reply([...say, { key: 'ask_day_slot' }])
     }
+    // A yes right after a write: say what is already done instead of asking again.
+    if (m.yes && st.booked) return reply([...say, { key: 'already_booked', vars: st.booked }])
+    if (m.yes && st.done.includes('rto')) return reply([...say, { key: 'rto_already' }])
     // A bare yes/no with nothing pending writes nothing: ask the open question again.
-    if (m.yes || m.no) return reply([...say, question()])
+    if (m.yes || no) return stuck(question())
     if (say.length) return reply(say)
-    return reply([{ key: 'off_topic' }])
+    return stuck({ key: 'off_topic' })
   }
 
   // Address: validated locally, then by the TMS pincode endpoint (pincodeStatus, filled in by the caller).
@@ -143,22 +165,57 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   return propose(actions)
 
   function propose(actions: Action[]) {
+    // Agreement that repeats what is waiting ("yes return it", "haan wapas kar do", "yes tomorrow evening") is a yes.
+    if (st.asked === 'confirm' && !no && JSON.stringify(st.pending) === JSON.stringify(actions)) {
+      Object.assign(st, { pending: undefined, asked: undefined, draft: {}, seq: st.seq + 1 })
+      return reply(say, { commit: actions })
+    }
     st.pending = actions
     st.asked = 'confirm'
     return reply([...say, { key: 'confirm', vars: { summary: actions } }])
   }
   function ask(what: Asked, s: Say) {
+    if (what === c.state.asked) return stuck(s, what) // the same question again, e.g. a second bad pincode
     st.asked = what
     st.pending = undefined
     return reply([...say, s])
+  }
+  // An answer that did not move things on. The first time we ask again; the second time we offer
+  // simple choices; the third time the desk takes over. We never send the same question a third time.
+  function stuck(s: Say, what?: Asked): Decision {
+    st.fails = fails + 1
+    if (what) { st.asked = what; st.pending = undefined }
+    // Handed to the desk: say so once, then stay quiet on further unclear messages until the desk answers.
+    if (st.fails >= 3) {
+      Object.assign(st, { pending: undefined, asked: undefined })
+      return reply(fails >= 3 ? say : [...say, { key: 'handoff' }], { status: 'needs_human' })
+    }
+    return reply([...say, st.fails === 2 ? simpler(s) : s])
+  }
+  function simpler(s: Say): Say {
+    if (st.pending) return { key: 'confirm_simple', vars: { summary: st.pending } }
+    if (st.asked === 'line1' || st.asked === 'landmark' || st.asked === 'pincode') return { key: `hint_${st.asked}` }
+    const open = !st.done.length
+    if (open && c.reason === 'COD_NOT_READY' && st.asked !== 'day' && st.asked !== 'slot') { st.asked = 'choice_cod'; return { key: 'choice_cod' } }
+    if (open && c.reason === 'CUSTOMER_REFUSED' && st.asked !== 'day' && st.asked !== 'slot') { st.asked = 'choice_cr'; return { key: 'choice_cr' } }
+    if (c.reason === 'ADDRESS_ISSUE' && !st.done.includes('address')) return s
+    // Day and slot: offer the three slots of the next bookable day after today; a slot word or a digit answers it.
+    const next = validDays(now).find((x) => x !== istToday(now)) ?? validDays(now)[0]
+    if (!next) return s
+    st.asked = 'choice_slot'
+    d.date = next
+    return { key: 'choice_slot', vars: { date: next } }
   }
   function notAllowed() {
     Object.assign(st, { pending: undefined, asked: undefined, draft: {} })
     return reply([...say, { key: 'not_allowed' }], { status: 'needs_human' })
   }
   function question(): Say {
-    // An address we could not parse is asked for one part at a time.
+    if (st.asked === 'slot' && d.date) return { key: 'ask_slot', vars: { date: d.date, slots: validSlots(d.date, now) } }
+    if (st.asked === 'day' || st.asked === 'choice_slot') { st.asked = 'day'; return { key: 'ask_day_slot' } }
+    // An address we could not parse is asked for one part at a time; once it is saved, we ask for a slot.
     if (c.reason === 'ADDRESS_ISSUE' && !st.done.includes('address')) { st.asked = 'line1'; return { key: 'ask_line1' } }
+    if (c.reason === 'ADDRESS_ISSUE' || st.done.includes('address')) { st.asked = 'day'; return { key: 'ask_day_slot' } }
     return { key: `q_${c.reason}` as TemplateKey }
   }
 }
