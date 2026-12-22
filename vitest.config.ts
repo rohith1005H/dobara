@@ -8,7 +8,8 @@ export default defineConfig({
       EVAL_HOOKS: '1',
       ADMIN_PASSWORD: 'test-password',
       TMS_API_KEY: 'test-pilot-key',
-      ANTHROPIC_API_KEY: '',
+      LLM_BASE_URL: '', // no real model in tests, whatever the shell has
+      LLM_FALLBACK_BASE_URL: '',
     },
     fileParallelism: false,
   },

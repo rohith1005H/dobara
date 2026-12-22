@@ -150,7 +150,7 @@ export async function startConversation(tenant: string, ndr: Ndr) {
       ${optedOut ? 'opted_out' : 'awaiting_customer'}, ${sql.json(newState() as any)}, ${randomBytes(18).toString('base64url')}, ${now})
     on conflict (ndr_id) where tenant = 'pilot' do nothing
     returning *`) as unknown as Row[]
-  if (!c) return null // the poller already opened this pilot NDR
+  if (!c) return null // the feed watch already opened this pilot NDR
   await logEvent(c.id, 'ndr_received', 'tms', null, { ndrId: ndr.ndr_id, reason: ndr.reason_code, attemptNo: ndr.attempt_no, remark: ndr.courier_remark })
   if (optedOut) return { conversation: c, messages: [] as string[] }
   const { texts } = await sendAgent(c, lang, [{ key: `open_${reason}` as TemplateKey }], now)

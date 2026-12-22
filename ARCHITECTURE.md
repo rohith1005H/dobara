@@ -18,7 +18,7 @@
                     │   5. lang.ts templates ─► output guard    │
                     │   6. events (append-only)                 │
                     └───────────────────────────────────────────┘
-   background, woken from memory: outbox worker · reminder/handoff · poller (off by default)
+   background, woken from memory: outbox worker · reminder/handoff · feed watch (every 4 min)
                                  │
                              Postgres
 ```
@@ -27,18 +27,19 @@
 |---|---|
 | `src/lang.ts` | Everything language-specific: the words the parser looks for, and every template, per language |
 | `src/understand.ts` | Rules parser: dates, slots, address, intents, language; masking for the model |
-| `src/llm.ts` | The only file that talks to a model; merges its answer with the rules result |
+| `src/llm.ts` | The only file that talks to a model (OpenAI-compatible fetch, primary then fallback); validates and merges its answer with the rules result |
 | `src/engine.ts` | State machine: `(state, parsed message, now) -> what to say, what to write` |
 | `src/tms.ts` | TMS client: per-key limiter, retries, Retry-After, one deadline per request, idempotency keys |
 | `src/conversation.ts` | Glue: locking, outbox, rendering and guard, reminders, desk actions, background scheduling |
 | `src/server.ts` | HTTP: desk API, customer chat, SSE, eval hooks, limits, static web app |
 | `src/db.ts` | Two connection pools, migrations, the event log |
-| `src/main.ts` | Required settings, startup recovery, poller, graceful shutdown |
+| `src/main.ts` | Required settings, startup recovery, feed watch timer, graceful shutdown |
 
 ## Why it is shaped like this
 
 **The model understands, code decides.** The rules parser always runs and the app is complete on rules
-alone; the model is optional (no key is bought for this project). When a model is configured it sees
+alone; the model is optional and free (Workers AI, Groq as fallback; never run live, as no key exists).
+When a model is configured and the rules are unsure of a message, it sees
 the message with names, phones, emails, numbers and the address replaced by placeholders, and returns
 intents, a day expression, a slot and a language. `merge()` in `src/llm.ts` combines the two:
 
@@ -50,8 +51,32 @@ intents, a day expression, a slot and a language. `merge()` in `src/llm.ts` comb
     (no, refuse, discount, abuse, opt-out). Customers agree in many ways, but "fine, but evening?" must
     never confirm a booking.
 
-The model is not called while an address part is being asked for, or on an address-issue chat before
-its address is saved, and not after the day's model budget (`LLM_DAILY_CAP_INR`) is spent.
+### When the model is asked
+
+Only when the rules are unsure: `rulesUnsure()` in `src/llm.ts` is true when the rules found **none**
+of: opt-out, abuse, discount request, refusal or refusal reason, online payment, "I want it", yes,
+no, a day, a slot, a ruled-out time ("not tomorrow"), a numbered choice, or any address part. A
+message with any of these is acted on by the rules alone: the model could only add flags, and the
+free quota (~230 calls a day) is kept for messages the rules could not read at all ("bhaiya dekh
+lo", a sentence in a language mix the word lists miss). Also never:
+
+- while an address part is being asked for, or on an address-issue chat before its address is
+  saved (addresses never go to the model);
+- while every provider is resting, or after `LLM_DAILY_CALLS` (300) model calls this IST day.
+
+Each skip is logged as a `model_parse` event with `source: 'rules'` and why (`no_model`, `address`,
+`rules_sure`, `resting`, `daily_cap`); `/api/metrics` adds these up under `readers`.
+
+### Model output is untrusted
+
+The call is a plain `fetch` to `${LLM_BASE_URL}/chat/completions` with a strict JSON schema. If that
+provider fails, the fallback (`LLM_FALLBACK_*`) is tried, within the **same** `LLM_TIMEOUT_MS`
+deadline. `validate()` parses the answer (stripping a ```json fence), keeps only known intents, and
+drops a day, slot or language that is not one of the allowed values. A 429, an HTTP error, a cut-off
+or unparseable answer, a timeout or no key: the rules result is used, and the reason is logged. A
+provider that answers 429, or fails 3 times in a row, is skipped for `LLM_REST_MINUTES` (5). The
+model can never revive a day or slot the rules saw ruled out. Cost is tokens × the configured price
+(0 on free tiers), kept so a paid model would show its real cost.
 
 The engine is a pure function, so every rule is a unit test. Replies are templates, so the bot cannot
 promise a refund. An output guard checks every outgoing message for promise words, ignoring the
@@ -76,16 +101,28 @@ their inner queries use the main pool, so lock holders can always finish.
 
 **Rate limit.** A sliding one-minute window per TMS key, shared by everything in the process. A 429
 blocks the whole key for its Retry-After. Graders send their own key, so their calls get their own
-window. The poller's calls are "background": they leave a third of each minute free, so a demo or a
-chat never queues behind a poll.
+window. The feed watch's calls are "background": they leave a third of each minute free, so a demo
+or a chat never queues behind it, and a check gives up after 5 s rather than wait for room.
 
 **An idle app sends the database nothing.** The free database suspends after 5 idle minutes. There
-is no polling loop: at startup the worker finishes pending writes and the timers send reminders that
+is no database polling: at startup the worker finishes pending writes and the timers send reminders that
 fell due while the app slept; after that each runs only at the next due time, known from memory (set
 when a write is left pending or a chat starts waiting for the customer). The first query at startup
 retries for 10 s while a suspended database wakes. `/api/health` touches no database;
 `/api/health/db` runs `select 1`. On SIGTERM the app stops waking, lets in-flight messages and writes
 finish for up to 25 s, then exits.
+
+**The feed watch touches the TMS, not the database.** Every `FEED_CHECK_MINUTES` (4) one TMS call
+reads the first open NDR (`per_page=1`) and compares `total:first ndr_id` with the value in memory.
+The same: done, no query. Changed: it counts open pilot chats, reads only the pages after the old
+total when the feed simply grew (page 1 onward otherwise), stores NDRs it has not seen and opens
+chats for those attempted in the last 48 hours, up to `PILOT_CAP`. NDRs left out for lack of room
+are not marked seen and the value is not stored, so the next check tries again. Why every 4
+minutes: the job is to reach a customer within 30 minutes of a failed attempt, and Railway's free
+plan sleeps a service after 5 to 10 minutes without outbound traffic, which would stop the
+in-memory timers. The check is that traffic; there is no separate self-ping. Limits: `total` is not
+in the TMS docs (without it the first id alone is compared), and if one NDR closes while another
+opens and the first id stays the same, the new one waits for the next change.
 
 ## Data model
 
@@ -102,7 +139,7 @@ finish for up to 25 s, then exits.
 `state` is the engine's memory: what we last asked, the draft (date, slot, address parts), the
 pending proposal waiting for a yes, the intent sequence, what was booked and done.
 
-Tenants: `pilot` (poller, `TMS_API_KEY`), `demo` (demo endpoint, same key), `eval:<hash of key>`
+Tenants: `pilot` (feed watch, `TMS_API_KEY`), `demo` (demo endpoint, same key), `eval:<hash of key>`
 (grader keys, never logged or returned).
 
 ## Metrics (`GET /api/metrics`)
@@ -118,7 +155,8 @@ move the numbers.
 | `rescued` | Chats with a re-attempt, address or online-payment write the TMS confirmed, that did not end in RTO. An outcome marked by hand on the desk is not a rescue |
 | `rescuedPct` | rescued ÷ contacted × 100 |
 | `medianResolveMinutes` | Over rescued chats: from the NDR's `attempted_at` (else the chat's start) to the first confirming write |
-| `llmCostInr`, `costPerRescueInr` | Model spend, and that ÷ rescued (null with no rescues) |
+| `llmCostInr`, `costPerRescueInr` | Model spend, and that ÷ rescued (null with no rescues). 0 on free providers |
+| `readers` | Customer messages read by the rules alone (`rules`), by each model (`model`: provider host and model, count), and by the rules after a failed model call (`modelFailedRulesUsed`) |
 | `needsHuman`, `optedOut` | Chats in that status now |
 
 ## Choices worth knowing
@@ -131,9 +169,10 @@ move the numbers.
   the bot helps them. Refusing a customer who wants their parcel would cost a rescue for no safety gain.
 - **Reminders and handoffs** are skipped for eval chats (nobody reads them) and reminders wait for
   9:00-21:00 IST. A chat whose write is being finalised is not waiting for the customer.
-- **Pilot cap.** The poller is off by default. When on, it keeps at most `PILOT_CAP` (default 60)
-  pilot chats open, does not read the feed at all when the cap is reached, and only opens NDRs
-  attempted in the last 48 hours. Reading the whole feed is 40 calls.
+- **Pilot cap.** The feed watch runs whenever `TMS_API_KEY` is set (`FEED_WATCH=0` turns it off).
+  It keeps at most `PILOT_CAP` (default 60) pilot chats open, reads no pages when the cap is
+  reached, and only opens NDRs attempted in the last 48 hours. Reading the whole feed is 40 calls;
+  after the first check, a grown feed costs one call per new page.
 - **Address then slot.** An address update leaves the shipment in status NDR with no next attempt
   (checked live). The bot asks for a slot after the address is saved, but books nothing unless the
   customer gives one.
@@ -173,16 +212,19 @@ TMS write, the status, and that a desk message is then refused (403). Fix: while
 each message is still checked for an opt-out by the rules; one is handled exactly as it would be
 without the desk.
 
-## Adding a language (Telugu next)
+## Adding a language
 
 A language is one entry in `src/lang.ts`: a `Pack` with its locale, slot names, the words the parser
-looks for (yes, no, opt-out, weekdays, months, "near", pincode cues, promise words, ...) and every
-template. TypeScript refuses a pack that misses a template. Then:
+looks for (yes, no, opt-out, weekdays, months, hours spelled out, busy words, "near", pincode cues,
+promise words, ...) and every template. TypeScript refuses a pack that misses a template. Telugu was
+added this way:
 
-1. Add `te` (Telugu script) to `Lang` and `LANGS`; set `suffixes: true` (Telugu, like Tamil, glues
-   case endings onto words).
-2. Romanised "Tenglish": add its words to the `te` pack (the parser matches every pack's words) and
-   a marker list like `HINGLISH_MARKERS` so detection can tell Tenglish from Hinglish.
-3. Add the Telugu digit range to `normalize()` and the script range to `detectLanguage()`.
-4. Map Telugu cities in `CITY_LANG`; add `te` to the language enum in `src/llm.ts`.
-5. Add Telugu sample conversations to the eval and run it.
+1. `te` in `Lang` and `LANGS`, `suffixes: true` (Telugu, like Tamil, glues case endings onto words, so
+   its words match as stems).
+2. Romanised words in the same pack (the parser matches every pack's words) and a marker list
+   (`TELUGU_MARKERS`) so detection can tell it from Hinglish and romanised Tamil.
+3. The digit range in `normalize()` and the script range in `detectLanguage()`.
+4. Cities in `CITY_LANG` (not Hyderabad or Secunderabad: many customers there read Urdu, Hindi or English); `te` in the language
+   enum in `src/llm.ts`; `migrations/003_telugu.sql` adds it to every brand's languages.
+5. Sample conversations in the held-out eval, written **before** the parser work, then a blind batch
+   written after it to get an honest unseen score.

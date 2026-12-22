@@ -370,7 +370,7 @@ describe('metrics', () => {
   })
 })
 
-describe('timers and poller', () => {
+describe('timers and feed watch', () => {
   const at = (min: number) => new Date(NOW.getTime() + min * 60_000)
   const agentTypes = async (id: string) => (await sql`select type from events where conversation_id = ${id} and actor = 'agent'`).map((e) => e.type)
 

@@ -64,15 +64,18 @@ their pending writes. Generate each once, e.g. `openssl rand -hex 32`.
 | `SESSION_SECRET` | random per start (dev) | Signs the session cookie. Required in production |
 | `EVAL_KEY_SECRET` | random per start (dev) | Encrypts stored grader TMS keys. Required in production |
 | `NODE_ENV` | | `production` makes the cookie `Secure` (needs HTTPS) and the two secrets required |
-| `TMS_API_KEY` | | Sandbox key for the poller and the demo endpoint |
+| `TMS_API_KEY` | | Sandbox key for the feed watch and the demo endpoint |
 | `TMS_BASE_URL` | sandbox URL | |
 | `TMS_RATE_PER_MIN` | 30 | Client-side limit per key |
-| `ANTHROPIC_API_KEY` | | Optional; unset means rules only. The model sits behind `src/llm.ts` alone |
-| `LLM_TIMEOUT_MS` | 4000 | After this the rules result is used |
-| `LLM_DAILY_CAP_INR` | 100 | Model spend per IST day; after it, rules only |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | | Optional model, any OpenAI-compatible `/chat/completions` endpoint. Unset: rules only. Free choice: Cloudflare Workers AI, `https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast` |
+| `LLM_FALLBACK_BASE_URL` / `LLM_FALLBACK_API_KEY` / `LLM_FALLBACK_MODEL` | | Optional second provider, tried when the first fails, inside the same deadline. Free choice: Groq, `https://api.groq.com/openai/v1`, `openai/gpt-oss-120b` |
+| `LLM_USD_PER_MTOK` / `LLM_FALLBACK_USD_PER_MTOK` | `0,0` | Price per million input,output tokens, for the cost on the desk. 0 on free tiers |
+| `LLM_TIMEOUT_MS` | 4000 | One deadline for both providers; after it the rules result is used |
+| `LLM_DAILY_CALLS` | 300 | Model calls per IST day; after it, rules only |
+| `LLM_REST_MINUTES` | 5 | A provider that failed 3 times in a row, or answered 429, is skipped this long |
 | `USD_INR` | 92 | For the cost shown on the desk |
 | `EVAL_HOOKS` | 0 | `1` enables `POST /api/eval/...` |
-| `POLLER` / `POLL_MINUTES` / `PILOT_CAP` | 0 / 10 / 60 | Poll the TMS feed (keeps the database awake) and keep at most `PILOT_CAP` pilot chats open |
+| `FEED_WATCH` / `FEED_CHECK_MINUTES` / `PILOT_CAP` | on with `TMS_API_KEY` / 4 / 60 | Check the TMS feed for new NDRs (`FEED_WATCH=0` turns it off) and keep at most `PILOT_CAP` pilot chats open |
 | `REMIND_AFTER_MIN` / `HANDOFF_AFTER_MIN` | 60 / 60 | One reminder after silence (9:00-21:00 IST), then hand to the desk |
 | `OPS_CONTACT` | support@dellivery.example | Given to abusive customers and on failed writes |
 | `CLIENT_IP_HEADER` | | Header your proxy puts the client IP in (e.g. `x-forwarded-for`). Unset: the socket address is used, which behind a proxy is the proxy's |
@@ -81,13 +84,38 @@ their pending writes. Generate each once, e.g. `openssl rand -hex 32`.
 
 ## Running on free tiers
 
-- An idle app sends the database no queries (no polling loops), so a free database can suspend.
-  On startup the app finishes pending writes and sends reminders that fell due while it slept.
-  The first query retries for 10 s while a suspended database wakes.
+- An idle app sends the database no queries, so a free database can suspend. On startup the app
+  finishes pending writes and sends reminders that fell due while it slept. The first query retries
+  for 10 s while a suspended database wakes.
+- **Feed watch.** With `TMS_API_KEY` set, every `FEED_CHECK_MINUTES` (4) the app makes one TMS call:
+  the first open NDR, one per page. It compares the feed's `total` and first NDR id with the last
+  check, kept in memory. Unchanged: nothing else happens and the database is not touched. Changed:
+  it reads the pages that may hold new NDRs (only those after the old total when the feed just grew)
+  and opens chats for the new ones. Two reasons for 4 minutes: the bot's job is to reach a customer
+  within 30 minutes of a failed attempt, and the free host (Railway) puts a service to sleep after 5
+  to 10 minutes without outbound traffic, which stops the in-memory timers. The check is that
+  traffic; there is no other self-ping. Its calls leave a third of each minute's TMS budget free for
+  chats, and a check gives up rather than wait for room. The first check after a start has no
+  stored value: it reads the feed, but opens chats only for NDRs attempted in the last 48 hours and
+  never more than `PILOT_CAP` open at once. The TMS docs do not promise `total`; without it the
+  check compares the first NDR id alone.
 - `/api/health` touches no database (for the host's restart check); `/api/health/db` runs
   `select 1` and returns 503 if the database does not answer in 3 s (for uptime monitoring).
 - On SIGTERM the app stops taking work, lets in-flight messages and writes finish (up to 25 s) and exits.
-- The poller is off by default; turning it on keeps the database awake.
+
+**How this runs on ₹0, and what that costs in reliability.** Host, database and model are free
+tiers with no card, so nothing can be billed; the price is that nothing is promised. There is no
+SLA: a free service can be restarted, throttled or changed at any time. Free plans stop hard at
+their limits (the host's monthly usage credit, the database's compute hours) instead of charging,
+so a busy month can end with the app down until the next period. If the host does sleep (no
+`TMS_API_KEY`, so no feed watch), the next request waits for a cold start and may get an error
+once. The model quotas are small (about 230 calls a day on Workers AI, 100 a day and 10 a minute on Groq),
+so the model is asked only when the rules are unsure, at most `LLM_DAILY_CALLS` times a day, and a
+provider that fails or says 429 is rested; past any of those the bot is rules-only, which is what
+the eval scores measure anyway. Workers AI keeps no inputs for standard inference; Groq keeps none
+by default apart from up to 30 days of abuse logs, which its Zero Data Retention setting turns off
+(turn it on). Messages are masked before either sees them (Privacy, below). **Neither provider has been
+called live:** no key exists, so the adapter is tested only against a fake `fetch`.
 
 ## Limits on the public endpoints
 
@@ -100,7 +128,7 @@ memory, per process.
 
 | Feature | Status | Evidence |
 |---|---|---|
-| Rules parser: dates (kal/parso, weekdays, "28 Dec", "28/12", tonight, "after 6"), slots, address, intents in 4 languages | Works | `pnpm eval`: 300/300 outcomes, all field checks exact; `test/engine.test.ts` |
+| Rules parser: dates (kal/parso, weekdays, "28 Dec", "28/12", tonight, "after 6"), slots, address, intents in 5 languages (English, Hinglish, Hindi, Tamil, Telugu, plus romanised Tamil and Telugu) | Works | `pnpm eval`: 300/300; `pnpm eval:heldout`: 275/275 (conversations written before the fixes they test; a blind Telugu batch scored 22/24 before its two misses were fixed); `test/engine.test.ts` |
 | State machine: confirm before write, corrections, "no", multi-intent, mind changes, Sunday / range / past-slot rules | Works | `test/engine.test.ts` |
 | STOP vs "stop wasting my time", nothing sent after opt-out | Works | `test/engine.test.ts`, `test/flow.test.ts`, eval |
 | TMS client: retries with jitter, Retry-After, per-key limiter, pagination, timeouts | Works | `test/tms.test.ts` |
@@ -110,10 +138,11 @@ memory, per process.
 | Eval hooks | Works | eval harness; five live conversations against the sandbox |
 | Masking: the LLM request has no phone, name, address, pincode or email | Works for what the test covers | `test/flow.test.ts` asserts on the exact request body |
 | No model call while an address is being collected | Works | `test/flow.test.ts` |
-| LLM adapter (Claude Haiku 5.5, structured output) | **Never run against a real API.** No key exists and none will be bought; the provider may change. Request shape, merging and cost recording are tested with a fake fetch | `src/llm.ts` |
+| No model call when the rules are sure (ARCHITECTURE.md, "When the model is asked") | Works | `test/flow.test.ts` |
+| Model adapter: OpenAI-compatible fetch, primary then fallback in one deadline, output validated field by field, provider rested after failures, daily call cap | **Never run against a real API.** No key exists. 429, fallback, rest, malformed output and the cap are tested with a fake `fetch` | `src/llm.ts`, `test/flow.test.ts` |
+| Feed watch: one TMS call per check, no database query when nothing changed | Works against a fake TMS; never run against the live feed's `total` | `test/flow.test.ts` |
 | Idle app makes no database queries; startup recovery; graceful shutdown | Works | `test/flow.test.ts` |
 | Desk retry for a write the worker gave up on (`POST /api/conversations/:id/retry-write`) | Works | `test/flow.test.ts` |
-| Telugu | Not built. Planned as one more language pack | ARCHITECTURE.md |
 
 ## Privacy: what is and is not covered
 
@@ -124,13 +153,15 @@ memory, per process.
 - Limits: masking is pattern-based. A name the NDR does not carry (a relative's), numbers written in
   words, or an address the parser did not recognise, sent outside an address step, could reach the
   model. Logs never hold message text, but the database does (the desk needs it).
-- Without a model key nothing leaves the server except TMS calls.
+- The model sees a message only when the rules are unsure of it, so most messages never leave the server.
+- Without `LLM_*` settings nothing leaves the server except TMS calls.
 
 ## Metrics
 
 The desk's numbers leave out grader (eval) chats and include pilot and demo chats, so a judge's demo
-moves them. A rescue is a write the TMS confirmed, not an outcome marked by hand. Definitions are in
-ARCHITECTURE.md.
+moves them. A rescue is a write the TMS confirmed, not an outcome marked by hand. `readers` says how
+many customer messages the rules read alone, how many each model provider read, and how many fell
+back to the rules after a model failure. Definitions are in ARCHITECTURE.md.
 
 ## AI usage log
 

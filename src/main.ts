@@ -21,14 +21,14 @@ let polling: Promise<unknown> = Promise.resolve()
 const watch = () => { polling = polling.then(() => checkFeed()).catch((e) => console.error('feed check failed:', e instanceof Error ? e.message : e)) }
 const watching = Boolean(process.env.TMS_API_KEY) && process.env.FEED_WATCH !== '0'
 if (watching) watch() // the first check after a start reads the feed (cap and 48-hour rule apply)
-const poller = watching ? setInterval(watch, Number(process.env.FEED_CHECK_MINUTES ?? 4) * 60_000) : undefined
+const feedTimer = watching ? setInterval(watch, Number(process.env.FEED_CHECK_MINUTES ?? 4) * 60_000) : undefined
 
 const port = Number(process.env.PORT ?? 3000)
 const server = serve({ fetch: app.fetch, port }, () => console.log(`listening on :${port}`))
 
 // On a deploy or a sleep: stop taking work, let in-flight messages and writes finish (up to 25 s), exit.
 async function shutdown() {
-  clearInterval(poller)
+  clearInterval(feedTimer)
   server.close()
   await Promise.race([stopBackground(25_000), polling])
   console.log('stopped')
