@@ -1,7 +1,7 @@
 // The conversation rules, without a database: parse a message, decide, check the decision.
 import { describe, it, expect } from 'vitest'
 import { decide, newState, type Conv, type State, type Decision } from '../src/engine.ts'
-import { parseRules, hasPromiseWords } from '../src/understand.ts'
+import { parseRules, hasPromiseWords, resolveDay } from '../src/understand.ts'
 import { LANGS } from '../src/lang.ts'
 
 const TUE_9AM = new Date('2026-12-22T03:30:00Z') // IST
@@ -22,6 +22,7 @@ function run(turns: string[], o: { reason?: string; now?: Date; state?: State } 
   return out
 }
 const keys = (d: Decision) => d.say.map((s) => s.key)
+const parse = (t: string, asked?: string) => parseRules(t, { city: 'Chennai', brand: 'Plum', name: 'Kavya Sharma', asked, now: TUE_9AM })
 
 describe('dates', () => {
   it('a Sunday is explained and the nearest valid day offered', () => {
@@ -138,3 +139,133 @@ describe('templates', () => {
     for (const pack of Object.values(LANGS)) expect(Object.keys(pack.t).sort()).toEqual(want)
   })
 })
+
+// Classes of customer phrasing, each in every language. Written from the held-out failures, not from samples.
+describe('message classes', () => {
+  it.each([
+    ['not tomorrow, day after. before noon', '2026-12-24', 'morning'], ['kal nahi, parso subah 11 se pehle', '2026-12-24', 'morning'],
+    ['कल नहीं, परसों दोपहर से पहले', '2026-12-24', 'morning'], ['நாளை வேண்டாம், நாளை மறுநாள் மதியம்', '2026-12-24', 'afternoon'],
+    ['tomorrow before 12', '2026-12-23', 'morning'], ['कल 12 बजे से पहले', '2026-12-23', 'morning'],
+    ['நாளைக்கு சாயங்காலம் 6 மணிக்கு மேல வாங்க', '2026-12-23', 'evening'], ['Thursday works, anytime after 5', '2026-12-24', 'evening'],
+    ['வியாழக்கிழமை காலையில் கொண்டு வாங்க', '2026-12-24', 'morning'], ['புதன்கிழமை மதியத்துல', '2026-12-23', 'afternoon'],
+    ['naalaiku kaalai vaanga', '2026-12-23', 'morning'], ['vyazhakizhamai madhiyam', '2026-12-24', 'afternoon'],
+    ['the bus stop is near my house. come tomorrow evening', '2026-12-23', 'evening'],
+    ['बस स्टॉप मेरे घर के पास है, कल शाम आइए', '2026-12-23', 'evening'],
+  ])('time: %s -> %s %s', (text, date, slot) => {
+    expect(run([text])[0].state.pending).toEqual([{ type: 'reattempt', date, slot }])
+  })
+  it('a ruled-out day alone is asked again, never booked', () => {
+    for (const t of ["I won't be home tomorrow", 'kal nahi ho payega', 'நாளைக்கு முடியாது']) {
+      const [d] = run([t])
+      expect(d.state.pending).toBeUndefined()
+      expect(d.commit).toBeUndefined()
+    }
+    const [d] = run(['நாளை வேண்டாம்'], { reason: 'CUSTOMER_REFUSED' }) // "not tomorrow" is not "I don't want it"
+    expect(d.state.pending).toBeUndefined()
+  })
+  it.each(['STOP', 'please stop', 'stop stop stop', "please don't message me again", 'Stop sending these texts', 'no more messages',
+    'message mat karo yaar', 'mujhe aur msg mat bhejna', 'band karo ye sab messages', 'please mujhe message na bhejein', 'मैसेज मत भेजो',
+    'कृपया मुझे मैसेज न करें', 'मुझे संदेश भेजना बंद कीजिए', 'மெசேஜ் அனுப்பாதீங்க', 'இனிமே எனக்கு மெசேஜ் பண்ணாதீங்க', 'மெசேஜ் வேண்டாம்',
+    'message anupadheenga', 'ஸ்டாப்'])('opt-out: %s', (t) => {
+    expect(run([t])[0].commit).toEqual([{ type: 'opt-out' }])
+  })
+  it.each(["don't stop, please deliver tomorrow morning", 'Where is the nearest bus stop?', 'delivery band mat karo, kal shaam ko de do',
+    'डिलीवरी बंद मत करो, कल सुबह दे दो', 'நிறுத்தாதீங்க, நாளைக்கு காலையில டெலிவரி பண்ணுங்க', 'phone band tha isliye msg nahi dekha',
+    'I never got any message, come tomorrow evening', "don't send it back, I want it", 'பஸ் ஸ்டாப் பக்கத்துல வீடு'])('not opt-out: %s', (t) => {
+    expect(run([t])[0].commit).toBeUndefined()
+  })
+  it.each(['gpay ok?', 'can I pay through phonepe instead', 'paytm se kar dunga', 'गूगल पे चलेगा?', 'ஜிபே பண்ணலாமா?', 'gpay pannalama',
+    'UPI-ல கட்டுறேன்'])('pays online: %s', (t) => {
+    expect(run([t], { reason: 'COD_NOT_READY' })[0].state.pending).toEqual([{ type: 'payment-mode' }])
+  })
+  it('"pay with cash" is not paying online', () => {
+    expect(parse("I'll pay with cash tomorrow").payOnline).toBe(false)
+  })
+  it.each([
+    ['CUSTOMER_REFUSED', "I didn't order anything", 'yes return it'], ['CUSTOMER_REFUSED', 'maine order hi nahi kiya', 'haan wapas kar do'],
+    ['CUSTOMER_REFUSED', 'मैंने यह ऑर्डर नहीं किया', 'हाँ वापस भेज दो'], ['CUSTOMER_REFUSED', 'enakku vendam', 'aama return pannunga'],
+    ['COD_NOT_READY', 'can I pay online?', 'yes pay online'], ['CUSTOMER_NOT_REACHABLE', 'tomorrow evening', 'yes tomorrow evening is fine'],
+    ['ADDRESS_ISSUE', 'Flat 4, MG Road, near City Mall, 400021', 'yes 400021'],
+  ])('agreement that repeats the action is a yes (%s)', (reason, first, agree) => {
+    const [d1, d2] = run([first, agree], { reason })
+    expect(d2.commit).toEqual(d1.state.pending)
+  })
+  it.each(['👍', '👌', '✅', 'aama seri', 'சரிங்க', 'हांजी', 'ha theek h'])('yes at confirmation: %s', (t) => {
+    expect(run(['tomorrow morning', t])[1].commit).toEqual([{ type: 'reattempt', date: '2026-12-23', slot: 'morning' }])
+  })
+  it('"yes I want it" while a return waits is a change of mind, not a yes to the return', () => {
+    const [, d2] = run(['send it back', 'yes I want it'], { reason: 'CUSTOMER_REFUSED' })
+    expect(d2.commit).toBeUndefined()
+    expect(keys(d2)).toEqual(['ask_day_slot'])
+  })
+  it('"no" at confirmation keeps the day, so a new slot alone is enough', () => {
+    const [, , d3] = run(['tomorrow 10am', 'no', '11 am is better'])
+    expect(d3.state.pending).toEqual([{ type: 'reattempt', date: '2026-12-23', slot: 'morning' }])
+  })
+  it('spaced pincodes and house words in every script', () => {
+    expect(parse('House 9, Lake View, near temple, pin 4 1 1 0 2 1').address).toEqual({ line1: 'House 9, Lake View', landmark: 'temple', pincode: '411021' })
+    expect(parse('मकान नंबर 15, गांधी नगर, शिव मंदिर के पास, पिन 302 015').address.line1).toBe('मकान नंबर 15, गांधी नगर')
+    expect(parse('No 5, Gandhi Street, T Nagar', 'line1').address.line1).toBe('No 5, Gandhi Street, T Nagar')
+    expect(parse('bus stand பக்கத்துல', 'landmark').address.landmark).toBe('bus stand')
+    expect(parse('pata nahi', 'line1').address).toEqual({}) // "I don't know" is not a house line
+  })
+  it('a landmark outside an address context is not an address', () => {
+    expect(parse('the bus stop is near my house. come tomorrow evening').address).toEqual({})
+  })
+})
+
+describe('never loop', () => {
+  it('two unclear answers get simple choices, a third goes to the desk, then the bot stays quiet', () => {
+    const ds = run(['asdfgh', '???', 'hmm', 'lol'])
+    expect(ds.map((d) => keys(d).at(-1))).toEqual(['off_topic', 'choice_slot', 'handoff', undefined])
+    expect(ds[2].status).toBe('needs_human')
+    expect(ds[3].status).toBe('needs_human')
+    expect(ds.every((d) => !d.commit)).toBe(true)
+  })
+  it('a numbered choice is confirmed before anything is written', () => {
+    const [, d2, d3, d4] = run(['hello', 'what', '3', 'yes'])
+    expect(keys(d2)).toEqual(['choice_slot'])
+    expect(d3.commit).toBeUndefined()
+    expect(d3.state.pending).toEqual([{ type: 'reattempt', date: '2026-12-23', slot: 'evening' }])
+    expect(d4.commit).toEqual(d3.state.pending)
+  })
+  it('COD and refusal choices', () => {
+    expect(run(['hmm', 'what', '1'], { reason: 'COD_NOT_READY' })[2].state.pending).toEqual([{ type: 'payment-mode' }])
+    expect(run(['hmm', 'what', '2'], { reason: 'CUSTOMER_REFUSED' })[2].state.pending).toEqual([{ type: 'rto' }])
+  })
+  it('a second bad pincode gets an example; a third goes to the desk', () => {
+    const ds = run(['the address is wrong', 'Flat 9, Hill Road', 'no landmark', '4000', '40001', '400'], { reason: 'ADDRESS_ISSUE' })
+    expect(ds.slice(3).map((d) => keys(d).at(-1))).toEqual(['bad_pincode', 'hint_pincode', 'handoff'])
+  })
+})
+
+describe('review fixes', () => {
+  it('"31 Dec" said on 1 Jan is a past day, "2 Jan" said on 28 Dec is next year', () => {
+    expect(resolveDay({ kind: 'date', month: 12, date: 31 }, new Date('2027-01-01T05:00:00Z'))).toBe('2026-12-31')
+    expect(resolveDay({ kind: 'date', month: 1, date: 2 }, new Date('2026-12-28T05:00:00Z'))).toBe('2027-01-02')
+    expect(keys(run(['31 Dec evening'], { now: new Date('2027-01-01T05:00:00Z') })[0])[0]).toBe('past_day')
+  })
+  it('a second yes after a booking says it is already booked', () => {
+    const [, d2] = run(['tomorrow morning', 'yes'])
+    const state: State = { ...d2.state, booked: { date: '2026-12-23', slot: 'morning' }, done: ['reattempt'] }
+    const [again] = run(['yes'], { state })
+    expect(keys(again)).toEqual(['already_booked'])
+    expect(again.say[0].vars).toEqual({ date: '2026-12-23', slot: 'morning' })
+  })
+})
+
+describe('masking for the model', () => {
+  it.each([
+    ['मेरा नाम कव्या शर्मा है, कल शाम आइए', 'कव्या'], ['என் பெயர் காவ்யா, நாளை காலை வாங்க', 'காவ்யா'],
+    ['my brother Ramesh Iyer will take it tomorrow', 'Ramesh'], ['call me on nine eight seven six five four three two one zero', 'nine eight'],
+    ['mera number nau aath saat chhe paanch hai', 'nau aath'], ['என் நம்பர் ஒன்பது எட்டு ஏழு ஆறு', 'ஒன்பது'],
+    ['मेरा पता गांधी नगर, शिव मंदिर के पास है', 'गांधी'], ['deliver to 12 MG Road Indiranagar', 'MG Road'],
+    ['என் முகவரி காந்தி தெரு', 'காந்தி'],
+  ])('%s hides %s', (text, secret) => {
+    expect(parse(text).masked).not.toContain(secret)
+  })
+  it('ordinary delivery talk is left for the model', () => {
+    expect(parse('I am home tomorrow evening').masked).toBe('I am home tomorrow evening')
+  })
+})
+
