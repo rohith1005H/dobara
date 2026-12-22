@@ -262,7 +262,7 @@ describe('masking for the model', () => {
     ['my brother Ramesh Iyer will take it tomorrow', 'Ramesh'], ['call me on nine eight seven six five four three two one zero', 'nine eight'],
     ['mera number nau aath saat chhe paanch hai', 'nau aath'], ['என் நம்பர் ஒன்பது எட்டு ஏழு ஆறு', 'ஒன்பது'],
     ['मेरा पता गांधी नगर, शिव मंदिर के पास है', 'गांधी'], ['deliver to 12 MG Road Indiranagar', 'MG Road'],
-    ['என் முகவரி காந்தி தெரு', 'காந்தி'],
+    ['என் முகவரி காந்தி தெரு', 'காந்தி'], ['my upi is kavya.s@okaxis', 'okaxis'],
   ])('%s hides %s', (text, secret) => {
     expect(parse(text).masked).not.toContain(secret)
   })

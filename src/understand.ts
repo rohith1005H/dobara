@@ -489,7 +489,7 @@ export function maskForModel(text: string, addressSpan: [number, number] | undef
     !clause.includes('[ADDRESS]') && (has(R.streetWord, clause) || HOUSE_RE.test(clause) || has(R.nearBefore, clause) || has(R.nearAfter, clause)
       || has(R.addressCue, clause)) ? clause.replace(/^(\s*).*?(\s*[,.;!?।\n]?)$/su, '$1[ADDRESS]$2') : clause).join('')
   text = text
-    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[EMAIL]')
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w.]+)?/g, '[EMAIL]') // emails and UPI ids ("kavya@okaxis")
     .replace(/\+?\d[\d\s-]{8,}\d/g, '[PHONE]')
     .replace(NUMBER_WORDS, '[PHONE]')
     .replace(/\d{4,}/g, '[NUMBER]')
