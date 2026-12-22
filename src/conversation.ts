@@ -286,7 +286,11 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
     }
 
     const { texts, blocked } = await sendAgent(c, lang, says, now)
+    // Why the desk takes over: the engine says (unclear answers, an action this brand does not allow), else a
+    // blocked reply or a failed write.
+    let handoff: string = d.handoff ?? 'write_failed'
     if (blocked) {
+      handoff = 'output_blocked'
       // The customer may not have seen what they would be agreeing to: nothing stays up for a yes.
       Object.assign(st, { pending: undefined, asked: undefined })
       status = 'needs_human'
@@ -298,7 +302,7 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
       resolved_at = ${status === 'resolved' ? c.resolved_at ?? now : c.resolved_at}
       where id = ${id}`
     if (waiting) remindLater(c.tenant, now)
-    if (status === 'needs_human' && c.status !== 'needs_human') await logEvent(id, 'handoff', 'system', null, { reason: d.status === 'needs_human' ? 'not_allowed' : 'write_failed' })
+    if (status === 'needs_human' && c.status !== 'needs_human') await logEvent(id, 'handoff', 'system', null, { reason: handoff })
     return texts
   }))
   bus.emit('conversation', id)

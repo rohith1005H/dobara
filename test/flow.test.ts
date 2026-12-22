@@ -529,6 +529,20 @@ describe('the output guard', () => {
   })
 })
 
+describe('handoff reasons', () => {
+  it('three unclear answers hand off as unclear; an action the brand does not allow as not_allowed', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    for (const t of ['asdf', 'qwer', 'zxcv']) await c.say(t)
+    const [h] = await sql`select data from events where conversation_id = ${c.id} and type = 'handoff'`
+    expect(h.data).toMatchObject({ reason: 'unclear' })
+    await sql`insert into brands (name, allowed_actions) values ('NoRto', '{reattempt}') on conflict (name) do update set allowed_actions = '{reattempt}'`
+    const r = await start({ reason_code: 'CUSTOMER_REFUSED', brand: 'NoRto' })
+    await r.say('I never ordered this')
+    const [n] = await sql`select data from events where conversation_id = ${r.id} and type = 'handoff'`
+    expect(n.data).toMatchObject({ reason: 'not_allowed' })
+  })
+})
+
 describe('a write the worker gave up on', () => {
   it('hands the chat to the desk, and the desk can requeue it with the same key', async () => {
     const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })

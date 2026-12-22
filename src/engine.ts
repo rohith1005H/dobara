@@ -28,7 +28,8 @@ export type State = {
 }
 export type Status = 'awaiting_customer' | 'active' | 'needs_human' | 'human' | 'resolved' | 'closed' | 'opted_out'
 export type Conv = { reason: string; paymentMode: string; city: string; allowed: string[]; state: State }
-export type Decision = { say: Say[]; state: State; commit?: Action[]; status?: Status; outcome?: string }
+// handoff: why the desk takes over when status is needs_human (logged with the handoff event).
+export type Decision = { say: Say[]; state: State; commit?: Action[]; status?: Status; outcome?: string; handoff?: 'unclear' | 'not_allowed' }
 export type PincodeStatus = 'ok' | 'invalid' | 'not_serviceable'
 
 export const newState = (): State => ({ draft: {}, seq: 0, done: [] })
@@ -189,7 +190,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     // Handed to the desk: say so once, then stay quiet on further unclear messages until the desk answers.
     if (st.fails >= 3) {
       Object.assign(st, { pending: undefined, asked: undefined })
-      return reply(fails >= 3 ? say : [...say, { key: 'handoff' }], { status: 'needs_human' })
+      return reply(fails >= 3 ? say : [...say, { key: 'handoff' }], { status: 'needs_human', handoff: 'unclear' })
     }
     return reply([...say, st.fails === 2 ? simpler(s) : s])
   }
@@ -209,7 +210,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   }
   function notAllowed() {
     Object.assign(st, { pending: undefined, asked: undefined, draft: {} })
-    return reply([...say, { key: 'not_allowed' }], { status: 'needs_human' })
+    return reply([...say, { key: 'not_allowed' }], { status: 'needs_human', handoff: 'not_allowed' })
   }
   function question(): Say {
     if (st.asked === 'slot' && d.date) return { key: 'ask_slot', vars: { date: d.date, slots: validSlots(d.date, now) } }
