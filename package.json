@@ -11,6 +11,7 @@
     "dev": "tsx watch --env-file-if-exists=.env src/main.ts",
     "test": "vitest run",
     "eval": "tsx eval/run.ts",
+    "eval:heldout": "tsx eval/run.ts heldout.jsonl",
     "typecheck": "tsc --noEmit",
     "build:web": "cd web && npm ci && npm run build"
   },
