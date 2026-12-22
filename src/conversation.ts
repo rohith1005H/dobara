@@ -56,7 +56,7 @@ export async function brandSettings(name: string) {
 // --- rendering --------------------------------------------------------------------------
 function render(c: Row, lang: Lang, tone: string, s: Say, now: Date): string {
   const L = LANGS[lang]
-  const date = (iso: string) => new Intl.DateTimeFormat(L.locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(iso))
+  const date = (iso: string) => new Intl.DateTimeFormat(L.locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(iso)).replace(/,/g, '') // "Wed 23 Dec": a list of days already uses commas
   const slot = (x: Slot) => L.slots[x]
   const fill = (t: string, vars: Record<string, string | undefined>) => t.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '')
   const v = s.vars ?? {}
