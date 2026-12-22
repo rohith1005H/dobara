@@ -4,6 +4,7 @@ import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
 import { streamSSE } from 'hono/streaming'
 import { bodyLimit } from 'hono/body-limit'
 import { serveStatic } from '@hono/node-server/serve-static'
+import { getConnInfo } from '@hono/node-server/conninfo'
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { sql } from './db.ts'
@@ -40,6 +41,34 @@ function str(v: unknown, name: string, max = 1000) {
   return v.trim()
 }
 
+// --- abuse limits for the public endpoints ---------------------------------------------------
+// Fixed windows per key, in memory. Far above what a grader or a customer does.
+// ponytail: per process; several replicas would each allow the full amount.
+const counters = new Map<string, { n: number; until: number }>()
+export const resetLimits = () => counters.clear() // tests
+function hit(key: string, windowMs: number, add = 1) {
+  const now = Date.now()
+  if (counters.size > 50_000) for (const [k, v] of counters) if (v.until <= now) counters.delete(k)
+  let w = counters.get(key)
+  if (!w || w.until <= now) counters.set(key, (w = { n: 0, until: now + windowMs }))
+  w.n += add
+  return w.n
+}
+// The proxy's client-IP header is trusted only when CLIENT_IP_HEADER names it; its last entry is the one the proxy added.
+function clientIp(c: Context) {
+  const h = process.env.CLIENT_IP_HEADER
+  const v = h && c.req.header(h)
+  if (v) return v.split(',').at(-1)!.trim()
+  try { return getConnInfo(c).remote.address ?? 'unknown' } catch { return 'unknown' }
+}
+function limit(c: Context, what: string, max: number, windowMs = 60_000) {
+  if (hit(`${what}:${clientIp(c)}`, windowMs) > max) throw fail(429, 'RATE_LIMITED', 'Too many requests; slow down')
+}
+async function perConversationLimit(id: string) {
+  const [{ n }] = await sql`select count(*)::int as n from events where conversation_id = ${id} and type = 'message_in'`
+  if (n >= 200) throw fail(429, 'TOO_MANY_MESSAGES', 'This conversation has reached its message limit')
+}
+
 // A customer message: up to 5,000 characters accepted, the first 1,000 read. Empty is allowed (we ask again).
 function customerText(v: unknown) {
   if (typeof v !== 'string' || v.length > 5_000) throw fail(400, 'BAD_INPUT', 'text must be a string up to 5,000 characters')
@@ -54,7 +83,10 @@ const same = (a: string, b: string) => {
 app.post('/api/login', async (c) => {
   const { password } = await body(c)
   const expected = process.env.ADMIN_PASSWORD
+  const failures = `login:${clientIp(c)}`
+  if (hit(failures, 15 * 60_000, 0) >= 10) throw fail(429, 'LOCKED', 'Too many failed logins; try again in 15 minutes')
   if (!expected || typeof password !== 'string' || !same(password, expected)) {
+    hit(failures, 15 * 60_000)
     await new Promise((r) => setTimeout(r, 500)) // slows guessing
     throw fail(401, 'BAD_PASSWORD', 'Wrong password')
   }
@@ -231,8 +263,10 @@ async function chatView(token: string) {
 }
 app.get('/api/chat/:token', async (c) => c.json((await chatView(c.req.param('token'))).view))
 app.post('/api/chat/:token/messages', async (c) => {
+  limit(c, 'message', 180)
   const text = customerText((await body(c)).text)
   const { row } = await chatView(c.req.param('token'))
+  await perConversationLimit(row.id)
   await handleCustomerMessage(row.id, text)
   return c.json((await chatView(c.req.param('token'))).view)
 })
@@ -240,15 +274,18 @@ app.post('/api/chat/:token/messages', async (c) => {
 // --- eval hooks (exact shapes from the spec; only with EVAL_HOOKS=1) -----------------------------
 app.post('/api/eval/conversations', async (c) => {
   if (process.env.EVAL_HOOKS !== '1') throw fail(404, 'NOT_FOUND', 'Not found')
+  limit(c, 'eval-start', 60)
   const b = await body(c)
   const r = await startEval(str(b.awb, 'awb', 64), str(b.tms_api_key, 'tms_api_key', 200))
   return c.json({ conversation_id: r.conversation.id, messages: r.messages.map((text) => ({ text })) })
 })
 app.post('/api/eval/conversations/:id/messages', async (c) => {
   if (process.env.EVAL_HOOKS !== '1') throw fail(404, 'NOT_FOUND', 'Not found')
+  limit(c, 'message', 180)
   const text = customerText((await body(c)).text)
   const [r] = await sql`select tenant from conversations where id = ${c.req.param('id')}`
   if (!r?.tenant.startsWith('eval:')) throw fail(404, 'NOT_FOUND', 'No such eval conversation')
+  await perConversationLimit(c.req.param('id'))
   const texts = await handleCustomerMessage(c.req.param('id'), text)
   return c.json({ messages: texts.map((text) => ({ text })) })
 })

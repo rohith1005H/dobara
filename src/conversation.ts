@@ -16,6 +16,7 @@ const OPS_CONTACT = process.env.OPS_CONTACT ?? 'support@dellivery.example'
 const REMIND_AFTER_MIN = Number(process.env.REMIND_AFTER_MIN ?? 60)
 const HANDOFF_AFTER_MIN = Number(process.env.HANDOFF_AFTER_MIN ?? 60)
 const MAX_WRITE_ATTEMPTS = 30
+const LLM_DAILY_CAP_INR = Number(process.env.LLM_DAILY_CAP_INR ?? 100)
 
 export type Row = {
   id: string; tenant: string; ndr_id: string; awb: string; brand: string; customer_name: string; phone: string; city: string
@@ -162,8 +163,10 @@ async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
     day: p.day, slot: p.slot, address: Object.keys(p.address), language: p.language,
   })
   // While an address is being collected the message is mostly address, so it never goes to the model.
-  if (!llmEnabled() || asked) {
-    await logEvent(c.id, 'model_parse', 'system', null, { source: 'rules', ...(asked && { skipped: 'address' }), ...flags(rules) })
+  // Past the day's model budget (INR, IST day) the rules handle everything.
+  const skipped = !llmEnabled() ? undefined : asked ? 'address' : (await modelSpentToday()) >= LLM_DAILY_CAP_INR ? 'daily_cap' : undefined
+  if (!llmEnabled() || skipped) {
+    await logEvent(c.id, 'model_parse', 'system', null, { source: 'rules', ...(skipped && { skipped }), ...flags(rules) })
     return rules
   }
   try {
@@ -175,6 +178,12 @@ async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
     await logEvent(c.id, 'model_parse', 'system', null, { source: 'rules', fallback: String(e?.message ?? e).slice(0, 120), ...e?.usage, ...flags(rules) })
     return rules
   }
+}
+
+async function modelSpentToday() {
+  const [{ spent }] = await sql`select coalesce(sum((data->>'costInr')::numeric), 0)::float8 as spent from events
+    where type = 'model_parse' and at >= date_trunc('day', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata'`
+  return spent as number
 }
 
 async function pincodeStatus(c: Row, pin: string, deadline: number): Promise<PincodeStatus | undefined> {

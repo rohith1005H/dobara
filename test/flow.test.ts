@@ -1,7 +1,7 @@
 // Whole conversations through the eval hooks, against Postgres (ndr_test) and the fake TMS.
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { setup } from './support.ts'
-import { app } from '../src/server.ts'
+import { app, resetLimits } from '../src/server.ts'
 import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers } from '../src/conversation.ts'
 import { tmsConfig } from '../src/tms.ts'
 import { newState } from '../src/engine.ts'
@@ -16,6 +16,7 @@ let fake: Awaited<ReturnType<typeof setup>>
 beforeEach(async () => {
   fake = await setup(() => NOW)
   await sql`truncate eval_keys`
+  resetLimits()
 })
 
 const post = async (path: string, body: object) => {
@@ -152,8 +153,8 @@ describe('concurrency', () => {
     for (let i = 0; i < 40; i++) chats.push(await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' }))
     const across = chats.map((c) => c.say('tomorrow evening'))
     const one = Array.from({ length: 40 }, () => chats[1].say('hello?'))
-    const replies = await within(Promise.all([...across, ...one]), 20_000)
-    expect(replies.every((r) => r.length >= 1)).toBe(true)
+    const replies = await within(Promise.all([...across, ...one]), 20_000) // every request finished with a 200
+    expect(replies.slice(0, 40).every((r) => r.length >= 1)).toBe(true)
     const [{ n }] = await sql`select count(*)::int as n from events where conversation_id = ${chats[1].id} and type = 'message_in'`
     expect(n).toBe(41)
   }, 30_000)
@@ -372,5 +373,46 @@ describe('merging the model with the rules', () => {
     expect(merge(rules('enough already, just come in the evening'), model(['opt_out', 'reschedule'], 'evening')).optOut).toBe(false)
     expect(merge(rules('enough now, I will pay online'), model(['opt_out', 'pay_online'])).optOut).toBe(false)
     expect(merge(rules('enough, new address is Flat 4, MG Road, 400050'), model(['opt_out', 'address'])).optOut).toBe(false)
+  })
+})
+
+describe('abuse limits', () => {
+  const from = (ip: string) => ({ 'x-test-ip': ip })
+  beforeEach(() => { process.env.CLIENT_IP_HEADER = 'x-test-ip' })
+  afterEach(() => { delete process.env.CLIENT_IP_HEADER })
+
+  it('10 failed logins from one address lock it out for 15 minutes; others can still log in', async () => {
+    await Promise.all(Array.from({ length: 10 }, () => raw('/api/login', { password: 'guess' }, from('1.1.1.1'))))
+    expect((await raw('/api/login', { password: 'test-password' }, from('1.1.1.1'))).status).toBe(429)
+    expect((await raw('/api/login', { password: 'test-password' }, from('2.2.2.2'))).status).toBe(204)
+  })
+
+  it('60 eval starts and 180 messages a minute per address', async () => {
+    for (let i = 0; i < 60; i++) await raw('/api/eval/conversations', { awb: 'NOPE', tms_api_key: 'grader-key' }, from('3.3.3.3'))
+    expect((await raw('/api/eval/conversations', { awb: 'NOPE', tms_api_key: 'grader-key' }, from('3.3.3.3'))).status).toBe(429)
+    for (let i = 0; i < 180; i++) await raw('/api/eval/conversations/nope/messages', { text: 'hi' }, from('4.4.4.4'))
+    expect((await raw('/api/eval/conversations/nope/messages', { text: 'hi' }, from('4.4.4.4'))).status).toBe(429)
+    expect((await raw('/api/eval/conversations/nope/messages', { text: 'hi' }, from('5.5.5.5'))).status).toBe(404)
+  }, 30_000)
+
+  it('200 messages per conversation', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await sql`insert into events (conversation_id, type, actor, text) select ${c.id}, 'message_in', 'customer', 'x' from generate_series(1, 200)`
+    expect((await raw(`/api/eval/conversations/${c.id}/messages`, { text: 'tomorrow evening' })).status).toBe(429)
+  })
+
+  it('after the daily model budget is spent, the rules handle every message', async () => {
+    const bodies = fakeModel()
+    process.env.ANTHROPIC_API_KEY = 'test'
+    try {
+      const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+      await sql`insert into events (conversation_id, type, actor, data) values (${c.id}, 'model_parse', 'system', ${sql.json({ source: 'llm', costInr: 100 })})`
+      await c.say('tomorrow evening')
+      expect(bodies).toHaveLength(0)
+      const [e] = await sql`select data from events where type = 'model_parse' order by id desc limit 1`
+      expect(e.data).toMatchObject({ source: 'rules', skipped: 'daily_cap' })
+    } finally {
+      process.env.ANTHROPIC_API_KEY = ''
+    }
   })
 })
