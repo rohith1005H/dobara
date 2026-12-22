@@ -93,14 +93,17 @@ export async function llmParse(masked: string, ctx: { reason: string; asked?: st
   }
 }
 
-// The model can only add what the rules missed. Rules stay authoritative for "STOP" and the address,
-// which the model never sees.
+// The model can only add what the rules missed. The address comes from the rules alone (the model
+// never sees it), and rule-found days and slots win. An opt-out only the model saw counts unless the same
+// message also asks for a delivery, online payment or an address change: then we serve that instead.
 export function merge(rules: Parsed, m: LlmOut): Parsed {
   const has = (i: string) => m.intents.includes(i)
   const no = rules.no || has('no')
+  const wantsService = ['reschedule', 'want_it', 'pay_online', 'address'].some(has) || rules.wantIt || rules.payOnline
+    || Boolean(rules.day || rules.slot || m.day || m.slot || rules.address.line1 || rules.address.pincode)
   return {
     ...rules,
-    optOut: rules.optOut || has('opt_out'),
+    optOut: rules.optOut || (has('opt_out') && !wantsService),
     abuse: rules.abuse || has('abuse'),
     discount: rules.discount || has('discount'),
     refuse: rules.refuse || has('refuse'),

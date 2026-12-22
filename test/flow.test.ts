@@ -6,7 +6,8 @@ import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers } fr
 import { tmsConfig } from '../src/tms.ts'
 import { newState } from '../src/engine.ts'
 import { pollOnce, setHuman, startConversation } from '../src/conversation.ts'
-import { llmConfig } from '../src/llm.ts'
+import { llmConfig, merge } from '../src/llm.ts'
+import { parseRules } from '../src/understand.ts'
 import { sql } from '../src/db.ts'
 
 const NOW = new Date('2026-12-22T03:30:00Z') // Tue 09:00 IST
@@ -359,5 +360,17 @@ describe('timers and poller', () => {
     const calls = fake.calls.length
     await pollOnce(1)
     expect(fake.calls.length).toBe(calls) // cap reached: the feed is not read
+  })
+})
+
+describe('merging the model with the rules', () => {
+  const rules = (t: string) => parseRules(t, { city: 'Mumbai', brand: 'Plum', name: 'Kavya Sharma', now: NOW })
+  const model = (intents: string[], slot?: 'evening') => ({ intents, day: undefined, slot, language: null, usage: { inputTokens: 0, outputTokens: 0, costInr: 0, ms: 0 } })
+
+  it('a model-only opt-out counts, unless the same message asks for delivery, payment or an address change', () => {
+    expect(merge(rules('enough now, leave it'), model(['opt_out'])).optOut).toBe(true)
+    expect(merge(rules('enough already, just come in the evening'), model(['opt_out', 'reschedule'], 'evening')).optOut).toBe(false)
+    expect(merge(rules('enough now, I will pay online'), model(['opt_out', 'pay_online'])).optOut).toBe(false)
+    expect(merge(rules('enough, new address is Flat 4, MG Road, 400050'), model(['opt_out', 'address'])).optOut).toBe(false)
   })
 })
