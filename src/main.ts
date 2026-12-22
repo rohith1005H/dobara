@@ -1,8 +1,8 @@
-// One process: API, outbox worker, reminder timer, and (optional) NDR poller.
+// One process: API, outbox worker, reminder timer, and the TMS feed watch.
 import { serve } from '@hono/node-server'
 import { app } from './server.ts'
 import { migrate } from './db.ts'
-import { pollOnce, startBackground, stopBackground } from './conversation.ts'
+import { checkFeed, startBackground, stopBackground } from './conversation.ts'
 
 // Secrets that must survive restarts in production: a new SESSION_SECRET logs the desk out, a new
 // EVAL_KEY_SECRET makes stored eval keys unreadable. Neither may change while the app is live.
@@ -15,13 +15,13 @@ if (missing.length) {
 await migrate() // retries while a suspended database wakes
 startBackground() // finishes pending writes and due reminders, then sleeps until something is due
 
-// The poller is off by default: it reads the TMS feed and keeps the database awake.
+// Feed watch (conversation.ts checkFeed): one TMS call every FEED_CHECK_MINUTES, on whenever TMS_API_KEY is set.
+// It finds new failed deliveries in time, and its outbound call keeps a free host from sleeping. FEED_WATCH=0 turns it off.
 let polling: Promise<unknown> = Promise.resolve()
-const poller = process.env.POLLER === '1'
-  ? setInterval(() => {
-    polling = polling.then(() => pollOnce()).catch((e) => console.error('poller failed:', e instanceof Error ? e.message : e))
-  }, Number(process.env.POLL_MINUTES ?? 10) * 60_000)
-  : undefined
+const watch = () => { polling = polling.then(() => checkFeed()).catch((e) => console.error('feed check failed:', e instanceof Error ? e.message : e)) }
+const watching = Boolean(process.env.TMS_API_KEY) && process.env.FEED_WATCH !== '0'
+if (watching) watch() // the first check after a start reads the feed (cap and 48-hour rule apply)
+const poller = watching ? setInterval(watch, Number(process.env.FEED_CHECK_MINUTES ?? 4) * 60_000) : undefined
 
 const port = Number(process.env.PORT ?? 3000)
 const server = serve({ fetch: app.fetch, port }, () => console.log(`listening on :${port}`))

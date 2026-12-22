@@ -5,7 +5,7 @@ import { app, resetLimits } from '../src/server.ts'
 import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers, scheduled, startBackground, stopBackground } from '../src/conversation.ts'
 import { tmsConfig } from '../src/tms.ts'
 import { newState } from '../src/engine.ts'
-import { pollOnce, setHuman, startConversation } from '../src/conversation.ts'
+import { checkFeed, resetFeed, setHuman, startConversation } from '../src/conversation.ts'
 import { llmConfig, merge, resetCircuits, validate } from '../src/llm.ts'
 import { parseRules } from '../src/understand.ts'
 import { LANGS } from '../src/lang.ts'
@@ -20,6 +20,7 @@ beforeEach(async () => {
   await sql`truncate eval_keys`
   resetLimits()
   resetCircuits()
+  resetFeed()
 })
 
 const post = async (path: string, body: object) => {
@@ -409,23 +410,50 @@ describe('timers and poller', () => {
     expect(fake.writes.map((w) => w.action)).toEqual(['reattempt'])
   })
 
-  it('the poller skips the feed when the cap is reached and opens only NDRs attempted in the last 48 h', async () => {
+  it('the feed watch opens only NDRs attempted in the last 48 h; at the cap it makes one TMS call and reads nothing', async () => {
     const fresh = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
     const old = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
     fake.ndrs.get(old.awb)!.attempted_at = at(-49 * 60).toISOString()
-    await pollOnce(60)
+    expect(await checkFeed(60)).toBe('read') // first check after a start
     expect((await sql`select awb from conversations where tenant = 'pilot'`).map((r) => r.awb)).toEqual([fresh.awb])
+    fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
     const calls = fake.calls.length
-    await pollOnce(1)
-    expect(fake.calls.length).toBe(calls) // cap reached: the feed is not read
+    expect(await checkFeed(1)).toBe('cap')
+    expect(fake.calls.slice(calls).map((c) => c.path)).toEqual(['/v1/ndr?status=open&page=1&per_page=1'])
+  })
+
+  it('when nothing changed, a check is one TMS call and no database query', async () => {
+    fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await checkFeed(60)
+    const calls = fake.calls.length, queries = dbStats.queries
+    expect(await checkFeed(60)).toBe('same')
+    expect(dbStats.queries).toBe(queries)
+    expect(fake.calls.length).toBe(calls + 1)
+  })
+
+  it('when the feed only grew, the watch reads just the pages after the old total', async () => {
+    for (let i = 0; i < 55; i++) fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await checkFeed(100)
+    const late = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    const calls = fake.calls.length
+    await checkFeed(100)
+    expect(fake.calls.slice(calls).map((c) => c.path)).toEqual(['/v1/ndr?status=open&page=1&per_page=1', '/v1/ndr?status=open&page=2&per_page=50'])
+    expect((await sql`select count(*)::int as n from conversations where tenant = 'pilot' and awb = ${late.awb}`)[0].n).toBe(1)
+  })
+
+  it('a check gives up instead of taking budget a chat needs', async () => {
+    tmsConfig.perMinute = 3 // background calls may use 2 of every 3
+    fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await checkFeed(60) // 2 calls: the check and page 1
+    expect(await checkFeed(60)).toBe('busy')
   })
 
   it('the pilot cap counts open chats, not every chat ever opened', async () => {
     const first = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
-    await pollOnce(1)
+    await checkFeed(1)
     await sql`update conversations set status = 'resolved' where awb = ${first.awb}`
     const second = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
-    await pollOnce(1)
+    await checkFeed(1)
     expect((await sql`select awb from conversations where tenant = 'pilot' order by created_at, awb`).map((r) => r.awb)).toEqual([first.awb, second.awb])
   })
 })

@@ -115,10 +115,13 @@ export function tms(apiKey: string) {
     async ndrByAwb(awb: string, b: Budget = {}) {
       return (await call<{ data: Ndr[] }>(apiKey, 'GET', `/v1/ndr?awb=${enc(awb)}`, b)).data[0] ?? null
     },
-    // Follows next_page to the end. 2,000 NDRs = 40 calls, so the limiter spreads this over ~2 min.
-    async allNdrs(status = 'open', b: Budget = {}) {
+    // One page. `total` is what the sandbox returns today; the API docs do not promise it, so it may be missing.
+    ndrPage: (status: string, page: number, perPage: number, b: Budget = {}) =>
+      call<{ data: Ndr[]; next_page: number | null; total?: number }>(apiKey, 'GET', `/v1/ndr?status=${status}&page=${page}&per_page=${perPage}`, b),
+    // Follows next_page to the end, from page `from`. 2,000 NDRs = 40 calls, so the limiter spreads this over ~2 min.
+    async allNdrs(status = 'open', b: Budget = {}, from = 1) {
       const out: Ndr[] = []
-      for (let page: number | null = 1; page;) {
+      for (let page: number | null = from; page;) {
         const r: { data: Ndr[]; next_page: number | null } = await call(apiKey, 'GET', `/v1/ndr?status=${status}&page=${page}&per_page=50`, b)
         out.push(...r.data)
         page = r.next_page
