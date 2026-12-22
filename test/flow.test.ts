@@ -28,6 +28,10 @@ async function start(seed: Parameters<typeof fake.seed>[0]) {
   const say = async (text: string) => ((await post(`/api/eval/conversations/${r.conversation_id}/messages`, { text })).messages as { text: string }[]).map((m) => m.text)
   return { awb, id: r.conversation_id as string, opener: r.messages, say }
 }
+async function login() {
+  const res = await app.request('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'test-password' }) })
+  return res.headers.get('set-cookie')!.split(';')[0]
+}
 const status = async (id: string) => (await sql`select status, outcome from conversations where id = ${id}`)[0]
 
 describe('conversation flow', () => {
@@ -191,5 +195,20 @@ describe('idempotency keys', () => {
     expect(row.status).toBe('human')
     expect(row.state.seq).toBe(1)
     expect(row.state.done).toEqual(['reattempt'])
+  })
+})
+
+describe('desk takeover', () => {
+  it('an opt-out while the desk has the chat is recorded, sent to the TMS, and blocks the desk', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await setHuman(c.id, true)
+    expect(await c.say('hello?')).toEqual([]) // the desk answers ordinary messages
+    expect(await c.say('unsubscribe')).toHaveLength(1) // "STOP" takes the same path
+    expect(fake.writes.map((w) => w.action)).toEqual(['opt-out'])
+    expect(await status(c.id)).toMatchObject({ status: 'opted_out' })
+    const res = await app.request(`/api/conversations/${c.id}/messages`, {
+      method: 'POST', headers: { 'content-type': 'application/json', cookie: await login() }, body: JSON.stringify({ text: 'hi' }),
+    })
+    expect(res.status).toBe(403)
   })
 })

@@ -209,10 +209,14 @@ export async function handleCustomerMessage(id: string, text: string, budgetMs =
     await logEvent(id, 'message_in', 'customer', text)
     await tx`update conversations set last_customer_at = ${now}, waiting_since = null, last_message = ${text}, last_message_at = ${now} where id = ${id}`
     if (c.status === 'opted_out' || (await isOptedOut(c.tenant, c))) return [] // never message an opted-out customer again
-    if (c.status === 'human') return [] // the desk is answering
+    let parsed: Parsed & { pincodeStatus?: PincodeStatus }
+    if (c.status === 'human') {
+      // The desk is answering; only an opt-out still needs us: record it, tell the TMS, and block the desk.
+      parsed = parseRules(text, { city: c.city, brand: c.brand, name: c.customer_name, now })
+      if (!(parsed.optOut && (parsed.strongOptOut || !parsed.abuse))) return []
+    } else parsed = await understand(c, text, now)
 
     const brand = await brandSettings(c.brand)
-    const parsed: Parsed & { pincodeStatus?: PincodeStatus } = await understand(c, text, now)
     const lang = parsed.language && brand.languages.includes(parsed.language) ? parsed.language : c.language
     if (parsed.address.pincode) parsed.pincodeStatus = await pincodeStatus(c, parsed.address.pincode, deadline)
 
