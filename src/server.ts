@@ -3,6 +3,7 @@ import { Hono, type Context } from 'hono'
 import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
 import { streamSSE } from 'hono/streaming'
 import { bodyLimit } from 'hono/body-limit'
+import { compress } from 'hono/compress'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto'
@@ -311,6 +312,11 @@ app.post('/api/eval/conversations/:id/messages', async (c) => {
 app.all('/api/*', () => { throw fail(404, 'NOT_FOUND', 'Not found') })
 
 // --- the built web app (web/dist), with client-side routes falling back to index.html ---------------
+// Built files carry a hash in their name, so a browser can keep them for good.
+app.use('/assets/*', compress(), serveStatic({
+  root: './web/dist',
+  onFound: (_path, c) => c.header('Cache-Control', 'public, max-age=31536000, immutable'),
+}))
 app.use('/*', serveStatic({ root: './web/dist' }))
 app.get('*', async (c) => {
   try {

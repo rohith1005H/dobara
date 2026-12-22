@@ -1,0 +1,56 @@
+/* The open delivery on a flat paper label, ink print. The customer's latest words are the biggest thing on it.
+   Head on top, messages scroll in the middle, the actions always stay visible at the bottom. */
+.convo { display: flex; flex-direction: column; gap: 0; height: 100%; max-height: 100dvh; min-height: 0; padding: 22px 28px 18px; overflow: hidden; }
+.convo .back { display: none; align-items: center; align-self: flex-start; min-height: 44px; margin: 0 0 4px; font-size: 17px; }
+.convo-head h2 { font-size: 44px; font-weight: 800; font-stretch: 75%; line-height: 1; }
+.convo-head p { margin-top: 6px; font-size: 18px; }
+.convo-head .convo-facts { margin-top: 2px; font-size: 15px; color: var(--fg-dim); }
+.convo-head .convo-facts .status { font-size: 15px; }
+.convo-stuck { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 16px; color: var(--accent); font-size: 19px; font-weight: 700; }
+
+.convo-talk { flex: 1; min-height: 120px; list-style: none; margin: 14px 0 0; padding: 14px 0 8px; overflow-y: auto; scrollbar-width: thin; mask: linear-gradient(#0000, #000 20px); }
+.convo-talk:focus-visible { outline-offset: -3px; }
+.convo-talk > li + li { margin-top: 14px; }
+.said strong { display: block; font-size: 15px; font-weight: 700; }
+.said strong time { margin-left: 6px; font-weight: 500; color: var(--fg-dim); }
+.said p { font-size: 18px; line-height: 1.32; white-space: pre-wrap; overflow-wrap: anywhere; }
+.said.from-customer p { font-size: 22px; font-weight: 650; line-height: 1.2; }
+.said.latest p { font-size: 30px; font-weight: 700; line-height: 1.15; margin: 2px 0 4px; }
+.said.from-human strong { color: var(--accent); }
+
+.convo-talk .ev { display: block; margin: 0; padding: 0; border: 0; background: none; font-size: 15px; line-height: 1.35; color: var(--fg-dim); }
+.convo-talk .ev time { margin-right: 4px; }
+.convo-talk .ev.warn { color: var(--accent); }
+.convo-talk .ev.day { font-weight: 700; color: var(--fg); padding-top: 6px; }
+.convo-talk .ev.write.bad b { color: var(--accent); }
+.convo-talk .ev details { display: inline; margin-left: 8px; }
+.convo-talk .ev summary { display: inline; cursor: pointer; text-decoration: underline; text-underline-offset: 0.2em; }
+.convo-talk .ev details[open] > :not(summary) { display: block; margin: 4px 0 0 14px; }
+.convo-talk .ev details ol { list-style: none; padding: 0; }
+.convo-talk .ev dl div { display: flex; gap: 8px; }
+.convo-talk .ev dt { font-weight: 700; }
+.convo-talk .ev dd { margin: 0; overflow-wrap: anywhere; }
+
+.convo-reply { display: flex; align-items: flex-end; gap: 12px; margin-top: 10px; }
+.convo-reply textarea { flex: 1; resize: none; min-height: 52px; font-size: 18px; }
+.convo-note { margin-top: 10px; color: var(--fg-dim); }
+.convo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 14px; }
+.convo-close { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.convo-close .select { width: 220px; }
+.convo-state { display: grid; gap: 12px; justify-items: start; padding-top: 8px; }
+.convo .inline-error { margin-top: 8px; }
+
+@media (max-width: 860px) { .convo .back { display: inline-flex; } }
+@media (max-width: 600px) {
+  .convo { padding: 8px 16px 12px; }
+  .convo-head h2 { font-size: 34px; }
+  .convo-head p { font-size: 17px; }
+  .said.latest p { font-size: 25px; }
+  .convo-actions { gap: 8px; margin-top: 8px; }
+  .convo-close { margin-left: 0; flex: 1; }
+  .convo-close .select { flex: 1; width: auto; }
+}
+@media (max-height: 800px) {
+  .convo-head h2 { font-size: 36px; }
+  .convo-talk { margin-top: 8px; }
+}

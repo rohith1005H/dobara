@@ -55,6 +55,8 @@ export type Metrics = {
   costPerRescueInr: number | null
   byReason: { reason: string; contacted: number; rescued: number }[]
   byOutcome: { outcome: string; count: number }[]
+  /** Who read the customers' messages: the rules, a free model (per reader), or the rules after the model failed. Optional for older servers. */
+  readers?: { rules: number; model: { reader: string; messages: number }[]; modelFailedRulesUsed: number }
 }
 
 export type Brand = { brand: string; tone: 'formal' | 'friendly'; languages: Lang[]; allowedActions: Action[] }

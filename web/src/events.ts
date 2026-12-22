@@ -59,11 +59,13 @@ export function describeTry(e: TimelineEvent) {
 
 // ---- Everything else that happened to the shipment.
 const HANDOFF: Record<string, string> = {
-  not_allowed: 'This brand doesn’t let the bot do that on its own.',
-  write_failed: 'TMS didn’t save the change, so it needs a person.',
-  write_gave_up: 'TMS never saved the change. The customer thinks it’s done, so send it again.',
-  no_reply: 'No reply, even after a reminder.',
-  unsupported_request: 'They asked for something the bot can’t promise.',
+  unclear: 'Couldn’t follow the customer after three tries',
+  not_allowed: 'The brand doesn’t allow this without a person',
+  output_blocked: 'A reply was held back by the safety check',
+  write_failed: 'The courier’s system didn’t save the change',
+  write_gave_up: 'The courier’s system never saved the change. Send it again',
+  no_reply: 'No reply after a reminder',
+  unsupported_request: 'Asked for something the bot can’t promise',
 }
 const WANTS: Record<string, string> = {
   optOut: 'stop messages', opt_out: 'stop messages', abuse: 'abusive message', discount: 'wants a discount', refuse: 'doesn’t want it',

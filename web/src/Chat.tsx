@@ -1,15 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, fmtTime, scriptLang, CHAT_UI, type ApiError, type Chat as ChatData, type Lang } from './api.ts'
 import { Icon } from './icons.tsx'
-
-// Each brand gets a steady colour from its name, so a customer sees the same header every time.
-const BRAND_COLOURS = ['#a3442a', '#245c7a', '#8a5a00', '#b0386a', '#4a5568', '#6b4f2a']
-const brandColour = (brand: string) => BRAND_COLOURS[[...brand].reduce((n, ch) => n + ch.charCodeAt(0), 0) % BRAND_COLOURS.length]
 
 // The chat's language, read from the bot's first message: its script, or Hinglish words in Roman script.
 function chatLang(text: string): Lang {
   const script = scriptLang(text)
-  if (script === 'hi' || script === 'ta') return script
+  if (script) return script
   return /\b(aap|aapka|hai|nahi|kya|theek|kal)\b/i.test(text) ? 'hinglish' : 'en'
 }
 
@@ -24,7 +20,16 @@ export function Chat({ token }: { token: string }) {
   const [draft, setDraft] = useState('')
   // The message being sent right now. ponytail: one at a time, the server handles
   // one message per conversation anyway; queue them here if customers type in bursts.
-  const [sending, setSending] = useState<{ text: string; failed?: string } | null>(null)
+  // Offline, the message waits here (and in localStorage, so a reload keeps it) and goes out when the phone is back online.
+  const queueKey = 'dobara-queue:' + token
+  const [sending, setSending] = useState<{ text: string; failed?: string; queued?: boolean } | null>(() => {
+    try {
+      const text = localStorage.getItem(queueKey)
+      return text ? { text, queued: true } : null
+    } catch {
+      return null
+    }
+  })
   const [askStop, setAskStop] = useState(false)
   const log = useRef<HTMLOListElement>(null)
 
@@ -51,16 +56,49 @@ export function Chat({ token }: { token: string }) {
     log.current?.scrollTo({ top: log.current.scrollHeight, behavior: 'smooth' })
   }, [count, ended])
 
+  const remember = (text: string | null) => {
+    try {
+      if (text) localStorage.setItem(queueKey, text)
+      else localStorage.removeItem(queueKey)
+    } catch { /* private mode: the queue lives only in memory */ }
+  }
   const send = async (text: string) => {
     setAskStop(false)
+    if (!navigator.onLine) {
+      remember(text)
+      setSending({ text, queued: true })
+      return
+    }
     setSending({ text })
     try {
       setChat(await api<ChatData>(path + '/messages', { method: 'POST', body: { text } }))
       setSending(null)
+      remember(null)
     } catch (e) {
-      setSending({ text, failed: (e as Error).message })
+      if (!navigator.onLine) {
+        remember(text)
+        setSending({ text, queued: true })
+      } else setSending({ text, failed: (e as Error).message })
     }
   }
+  const sendRef = useRef(send)
+  sendRef.current = send
+  // The demo page holds this chat in a frame and can type for the customer. Only our own page, only its parent.
+  useEffect(() => {
+    const hear = (e: MessageEvent) => {
+      if (e.origin === location.origin && e.source === parent && typeof e.data?.say === 'string') sendRef.current(e.data.say.slice(0, 1000))
+    }
+    addEventListener('message', hear)
+    return () => removeEventListener('message', hear)
+  }, [])
+  const queued = sending?.queued ? sending.text : null
+  useEffect(() => {
+    if (!queued) return
+    const go = () => sendRef.current(queued)
+    if (navigator.onLine && chat) go()
+    addEventListener('online', go)
+    return () => removeEventListener('online', go)
+  }, [queued, !!chat])
 
   if (!chat) {
     return (
@@ -71,15 +109,16 @@ export function Chat({ token }: { token: string }) {
               <span className="skeleton" style={{ width: 220, height: 18 }} />
               <span className="skeleton" style={{ width: 160, height: 18 }} />
             </>
-          ) : loadError.status === 404 ? (
+          ) : loadError.status === 404 || loadError.status === 410 ? (
             <>
-              <Icon name="chat" size={28} />
-              <p>This chat link is not valid. Please use the latest link we sent you.</p>
+              <h1>{CHAT_UI.en.badLink}</h1>
+              <p>{CHAT_UI.en.badLinkSub}</p>
             </>
           ) : (
             <>
-              <p>Could not load the chat. Check your connection and try again.</p>
-              <button className="btn" onClick={() => location.reload()}>Try again</button>
+              <h1>{CHAT_UI.en.notLoaded}</h1>
+              <p>{CHAT_UI.en.notLoadedSub}</p>
+              <button className="chat-btn" onClick={() => location.reload()}>{CHAT_UI.en.again}</button>
             </>
           )}
         </div>
@@ -98,17 +137,15 @@ export function Chat({ token }: { token: string }) {
   // Quick replies only when it is the customer's turn. Slots only when the bot just asked about a time.
   const last = chat.messages[chat.messages.length - 1]
   const theirTurn = !ended && !sending && last && last.from !== 'customer'
-  const askedSlot = theirTurn && /morning|evening|slot|subah|shaam|सुबह|शाम|காலை|மாலை/i.test(last.text)
+  const askedSlot = theirTurn && /morning|evening|slot|subah|shaam|सुबह|शाम|காலை|மாலை|ఉదయం|సాయంత్రం/i.test(last.text)
   const quick = theirTurn ? [...(askedSlot ? ui.slots : []), ...ui.answers] : []
 
   return (
-    <div className="chat" lang={lang === 'hinglish' ? 'en' : lang} style={{ '--brand-hue': brandColour(chat.brand) } as CSSProperties}>
+    <div className="chat" lang={lang === 'hinglish' ? 'en' : lang}>
+      <title>{chat.brand}</title>
       <header className="chat-head">
-        <span className="avatar" aria-hidden="true">{chat.brand.slice(0, 1).toUpperCase()}</span>
-        <div>
-          <h1>{chat.brand}</h1>
-          <p>{ui.sub} · {chat.customerFirstName}</p>
-        </div>
+        <h1>{chat.brand}</h1>
+        <p>{ui.sub}</p>
       </header>
 
       <ol className="chat-log" ref={log} aria-live="polite" aria-label="Messages">
@@ -127,17 +164,19 @@ export function Chat({ token }: { token: string }) {
           <li className="chat-item">
             <div className={'bubble mine' + (sending.failed ? ' failed' : ' pending')}>
               <p lang={scriptLang(sending.text)}>{sending.text}</p>
-              {sending.failed ? (
+              {sending.queued ? (
+                <span className="bubble-note" role="status">{ui.offline}</span>
+              ) : sending.failed ? (
                 <button className="retry" onClick={() => send(sending.text)} title={sending.failed}>
                   {ui.notSent}
                 </button>
               ) : (
-                <time><Icon name="clock" size={11} /></time>
+                <time>…</time>
               )}
             </div>
           </li>
         )}
-        {sending && !sending.failed && (
+        {sending && !sending.failed && !sending.queued && (
           <li className="chat-item">
             <div className="bubble theirs typing" role="status" aria-label={ui.typing}>
               <span /><span /><span />
@@ -146,7 +185,6 @@ export function Chat({ token }: { token: string }) {
         )}
         {ended && (
           <li className={'chat-ended' + (chat.status === 'opted_out' ? ' opted-out' : '')} role="status">
-            <span className="ended-icon"><Icon name={chat.status === 'opted_out' ? 'bellOff' : 'check'} size={22} /></span>
             <b>{chat.status === 'opted_out' ? ui.optedOut : ui.ended}</b>
             <span>{chat.status === 'opted_out' ? ui.optedOutSub : ui.endedSub}</span>
           </li>
@@ -176,9 +214,9 @@ export function Chat({ token }: { token: string }) {
             onSubmit={(e) => {
               e.preventDefault()
               const text = draft.trim()
-              if (!text || (sending && !sending.failed)) return
+              if (!text || (sending && !sending.failed && !sending.queued)) return
               setDraft('')
-              send(text)
+              send(sending?.queued ? sending.text + '\n' + text : text)
             }}
           >
             <textarea
@@ -196,7 +234,7 @@ export function Chat({ token }: { token: string }) {
                 }
               }}
             />
-            <button className="send" disabled={!draft.trim() || (!!sending && !sending.failed)} aria-label={ui.send}>
+            <button className="send" disabled={!draft.trim() || (!!sending && !sending.failed && !sending.queued)} aria-label={ui.send}>
               <Icon name="send" size={20} />
             </button>
           </form>

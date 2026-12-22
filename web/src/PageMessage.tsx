@@ -1,15 +1,15 @@
 import { Component, type ReactNode } from 'react'
-import { Tempo, type TempoMood } from './art/Tempo.tsx'
 
-// A page with one drawing, one sentence and one way out: unknown page, dead link, crash.
-export function PageMessage({ mood, title, text, children }: { mood: TempoMood; title: string; text: string; children?: ReactNode }) {
+// A page with one sentence and one way out: unknown page, dead link, crash. `mood` is kept for callers; it only marks a crash as an alert.
+export function PageMessage({ mood, title, text, children }: { mood?: string; title: string; text: string; children?: ReactNode }) {
   return (
     <div className="empty page-message" role={mood === 'stuck' ? 'alert' : undefined}>
       <title>{`${title} · Dobara`}</title>
-      <Tempo mood={mood} width={340} />
-      <h1>{title}</h1>
-      <p>{text}</p>
-      {children}
+      <div className="paper page-label">
+        <h1>{title}</h1>
+        {text && <p>{text}</p>}
+        {children}
+      </div>
     </div>
   )
 }
@@ -24,8 +24,8 @@ export class CrashGuard extends Component<{ children: ReactNode }, { crashed: bo
     if (!this.state.crashed) return this.props.children
     return (
       <main className="page-message empty">
-        <PageMessage mood="stuck" title="This page broke down" text="The parcels are safe; only this screen stopped. Reload to carry on.">
-          <button className="btn primary" onClick={() => location.reload()}>Reload</button>
+        <PageMessage mood="stuck" title="Something broke" text="">
+          <button className="btn" onClick={() => location.reload()}>Reload</button>
         </PageMessage>
       </main>
     )

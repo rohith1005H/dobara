@@ -1,90 +1,47 @@
-/* Start a demo: a depot wall with five parcels on a shelf. The parcels are the star; the form is plain. */
-.demo { flex: 1; overflow-y: auto; display: grid; grid-template-rows: auto auto 1fr; background: var(--paper); }
-.demo-head { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 36px 24px 12px; background: #d8efe6; }
-.demo-head h1 { font-size: clamp(30px, 3.4vw, 46px); }
-.demo-head p { font-size: 18px; max-width: 58ch; color: var(--ink-2); }
-.demo fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-.depot { position: relative; background: #d8efe6; }
-.parcels { display: grid; grid-template-columns: repeat(5, minmax(0, 232px)); justify-content: center; gap: 0 12px; padding: 8px 24px 0; position: relative; z-index: 1; }
-.parcel { position: relative; display: grid; justify-items: center; cursor: pointer; }
-.parcel input { position: absolute; opacity: 0; pointer-events: none; }
-.parcel svg { width: 100%; height: auto; display: block; margin-bottom: -5px; overflow: visible; transform-origin: 50% 100%; transition: transform 260ms cubic-bezier(0.3, 1.5, 0.5, 1); }
-.parcel:hover svg { transform: rotate(-1.6deg); }
-.parcel:active svg { transform: scale(1.02, 0.96); }
-.parcel:has(input:checked) svg { transform: translateY(-16px) scale(1.07); }
-.parcel::before { content: ''; position: absolute; left: 18%; right: 18%; bottom: 46px; height: 9px; border-radius: 50%; background: #7d4a22; opacity: 0; transition: opacity 260ms; }
-.parcel:has(input:checked)::before { opacity: 0.55; }
-/* The tag hangs off the front of the shelf. */
-.parcel-tag { position: relative; z-index: 2; margin-top: 12px; padding: 7px 14px 5px; background: #fffaf0; border: 1.5px solid #a87b3c; border-radius: 4px; font-family: var(--display); font-size: 18px; line-height: 1.2; text-align: center; white-space: nowrap; transition: background var(--fast), color var(--fast); }
-.parcel:has(input:checked) .parcel-tag { background: var(--blue); border-color: var(--blue-deep); color: #fff; }
-.parcel:has(input:focus-visible) .parcel-tag { outline: 3px solid var(--blue); outline-offset: 3px; }
-.shelf { position: absolute; left: 0; right: 0; bottom: 17px; width: 100%; height: 34px; display: block; }
-.depot::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 18px; background: var(--paper); }
+/* Demo: the title on the wall, the choices on one paper label; then the phone beside the desk. */
+.demo { display: grid; gap: 22px; align-content: start; width: 100%; max-width: 980px; padding: 28px var(--edge) 48px; }
+.demo h1 { font-size: clamp(48px, 7vw, 84px); }
+.demo-label { display: grid; gap: 28px; padding: 28px 32px 32px; }
+.demo .field { border: 0; margin: 0; padding: 0; display: grid; gap: 10px; min-width: 0; }
+.demo legend, .demo .field > label { padding: 0; font-size: 18px; font-weight: 700; color: var(--fg-dim); }
+.choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px; }
+.choice { position: relative; display: flex; align-items: center; min-height: 56px; padding: 0 16px 2px; font-size: 24px; font-weight: 750; font-stretch: 85%; cursor: pointer; box-shadow: inset 0 0 0 2px var(--line); }
+.choice:hover { background: var(--wash); }
+.choice input { position: absolute; opacity: 0; pointer-events: none; }
+.choice:has(input:checked) { background: var(--block); color: var(--block-fg); box-shadow: none; }
+.choice:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
+.name-field input { max-width: 420px; font-size: 26px !important; font-weight: 700; }
+.demo-go { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
 
-.demo-form { display: grid; grid-template-columns: auto minmax(200px, 260px) auto; gap: 18px 28px; align-items: end; align-content: start; justify-content: center; padding: 26px 24px 40px; }
-.story { grid-column: 1 / -1; justify-self: center; text-align: center; font-size: 19px; min-height: 1.5em; max-width: 62ch; }
-.field legend, .field label[for] { display: block; padding: 0; margin-bottom: 8px; font-weight: 600; }
-.name-field input { min-height: 42px; }
-.demo-form .chip { min-height: 42px; }
-.demo-form .btn.big { min-height: 48px; }
-.demo-form .inline-error { grid-column: 1 / -1; text-align: center; }
-
-/* Running: phone, things to say, desk */
-.demo-run { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
-.run-head { display: flex; justify-content: space-between; align-items: center; gap: 12px 24px; flex-wrap: wrap; padding: 16px 24px; }
-.run-head h1 { font-size: 30px; }
-.run-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.demo-run { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px var(--edge) 10px; }
+.run-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .side-switch { display: none; }
-.run-grid { flex: 1; min-height: 620px; display: grid; grid-template-columns: 372px 212px minmax(0, 1fr); gap: 0 24px; padding: 0 0 0 24px; }
-.phone-col { padding-bottom: 20px; min-height: 0; }
-.phone { height: 100%; max-height: 780px; padding: 11px 9px 13px; border-radius: 34px; background: #1b1330; box-shadow: inset 0 0 0 2px #4b4263; }
-.phone iframe { width: 100%; height: 100%; border: 0; border-radius: 24px; background: #fff; display: block; }
-.say-col h2 { font-size: 20px; margin: 6px 0 10px; }
-.say-col ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.say-col button { display: grid; gap: 1px; width: 100%; padding: 9px 13px 10px; text-align: left; border: 0; border-radius: 14px 14px 3px 14px; background: var(--marigold-tint); cursor: pointer; transition: background var(--fast), transform var(--fast); }
-.say-col button:hover { background: #ffe7ad; }
-.say-col button:active { transform: scale(0.98); }
-.say-col button:disabled { background: var(--panel); color: var(--ink-3); cursor: not-allowed; }
-.say-col button span { font-size: 13px; color: var(--ink-2); }
-.say-col button:disabled span { color: inherit; }
-.say-col q { font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
-.say-col q::before { content: '“'; }
-.say-col q::after { content: '”'; }
-.desk-col { min-height: 0; display: flex; border-left: 1px solid var(--line); border-top: 1px solid var(--line); }
-.desk-col .detail { flex: 1; overflow-y: auto; }
-/* The desk column is narrow, so the waybill and history go under the chat here. */
-.desk-col .detail-body { flex: none; grid-template-columns: minmax(0, 1fr); }
-.desk-col .thread { overflow: visible; }
-.desk-col .side { overflow: visible; border-left: 0; border-top: 1px solid var(--line); }
+.run-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 24px; padding: 0 var(--edge) 16px; }
+.phone-col { display: flex; gap: 18px; min-height: 0; }
+.phone { width: 380px; height: min(760px, 100%); background: var(--white); flex-shrink: 0; }
+.phone iframe { display: block; width: 100%; height: 100%; border: 0; }
+.say { align-self: start; padding: 16px; }
+.say h2 { font-size: 26px; margin-bottom: 8px; }
+.say ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.say button { min-height: 44px; width: 100%; padding: 0 14px 2px; border: 0; background: none; color: var(--fg); text-align: left; font-size: 19px; font-weight: 700; font-stretch: 85%; cursor: pointer; box-shadow: inset 0 0 0 2px var(--line); white-space: nowrap; }
+.say button:hover:not(:disabled) { background: var(--block); color: var(--block-fg); }
+.say button:disabled { opacity: 0.5; cursor: not-allowed; }
+.desk-col { min-height: 0; min-width: 0; display: flex; }
+.desk-col .convo { max-width: 620px; }
 
-@media (max-width: 1360px) {
-  .run-grid { grid-template-columns: 350px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-  .phone-col { grid-row: 1; }
-  .desk-col { grid-row: 1 / 3; grid-column: 2; }
-  .say-col { grid-column: 1; padding-bottom: 20px; }
-  .say-col ul { display: flex; flex-wrap: wrap; }
-  .say-col li { flex: 1 1 auto; }
-  .phone { min-height: 600px; }
+@media (max-width: 1100px) {
+  .side-switch { display: inline-flex; margin-left: auto; }
+  .run-grid { grid-template-columns: minmax(0, 1fr); }
+  .show-phone .desk-col, .show-desk .phone-col { display: none; }
+  .phone-col { flex-direction: column; }
+  .phone { width: 100%; max-width: 420px; height: 70dvh; }
+  .say ul { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 }
-@media (max-width: 860px) {
-  .demo { display: block; }
-  .demo-head { padding: 24px 20px 4px; }
-  .demo-head p { font-size: 17px; }
-  /* A shelf you can swipe along. */
-  .parcels { display: flex; justify-content: flex-start; gap: 4px; overflow-x: auto; scroll-snap-type: x proximity; padding: 20px 20px 0; scrollbar-width: none; }
-  .parcel { flex: 0 0 152px; scroll-snap-align: center; }
-  .parcel-tag { font-size: 16px; padding: 7px 10px 5px; }
-  .demo-form { grid-template-columns: minmax(0, 1fr); padding: 20px 20px 36px; }
-  .story { font-size: 17px; min-height: 4.4em; }
-  .run-head { padding: 14px 16px 12px; }
-  .run-head h1 { font-size: 25px; }
-  .run-actions { order: 3; }
-  .run-actions .btn { flex: 1 1 auto; font-size: 14px; padding: 6px 12px; }
-  .side-switch { display: flex; width: 100%; order: 2; }
-  .side-switch button { flex: 1; justify-content: center; }
-  .run-grid { display: block; padding: 0; min-height: 0; }
-  .phone { height: 560px; max-height: none; min-height: 0; margin: 0 16px; }
-  .say-col { padding: 4px 16px 20px; }
-  .desk-col { border-left: 0; }
-  .show-phone .desk-col, .show-desk .phone-col, .show-desk .say-col { display: none; }
+@media (max-width: 600px) {
+  .demo-label { padding: 20px 16px 24px; }
+  .demo { gap: 24px; padding-top: 16px; }
+  .choice { font-size: 21px; min-height: 52px; }
+  .run-head { padding-inline: 16px; }
+  .run-grid { padding: 0 16px 16px; }
 }

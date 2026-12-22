@@ -1,29 +1,20 @@
 import { useState } from 'react'
 import { api, useFetch, ACTIONS, LANGS, type Action, type Brand, type Lang } from './api.ts'
-import { Icon } from './icons.tsx'
-import { Tempo } from './art/Tempo.tsx'
 
 export function Settings() {
   const brands = useFetch<Brand[]>('/brands')
   return (
     <div className="settings">
       <title>Brands · Dobara</title>
-      <header className="settings-head">
-        <h1>Brands</h1>
-        <p>How the bot talks for each brand, and what it may fix without asking a person. Changes apply from the next&nbsp;message.</p>
-      </header>
-      {brands.error && <p className="inline-error banner" role="alert">The brands didn’t load. {brands.error.message} <button className="link" onClick={brands.reload}>Try again</button></p>}
+      <h1>Brands</h1>
+      {brands.error && <p className="inline-error banner" role="alert">Didn’t load. {brands.error.message} <button className="link" onClick={brands.reload}>Try again</button></p>}
       {brands.loading && !brands.data && (
         <div aria-busy="true" aria-label="Loading brands">
-          {[0, 1, 2, 3].map((i) => <div key={i} className="brand"><span className="skeleton" style={{ height: 24, width: 130 }} /><span className="skeleton" style={{ height: 84 }} /></div>)}
+          {[0, 1, 2, 3].map((i) => <div key={i} className="brand paper"><span className="skeleton" style={{ height: 40, width: 200 }} /><span className="skeleton" style={{ height: 120 }} /></div>)}
         </div>
       )}
       {brands.data?.length === 0 && (
-        <div className="empty">
-          <Tempo mood="asleep" width={240} />
-          <h2>No brands yet</h2>
-          <p>A brand shows up here with its first failed delivery.</p>
-        </div>
+        <p className="settings-empty">No brands yet</p>
       )}
       {brands.data?.map((b) => <BrandForm key={b.brand} brand={b} />)}
     </div>
@@ -47,11 +38,11 @@ function BrandForm({ brand }: { brand: Brand }) {
 
   return (
     <form
-      className="brand"
+      className="brand paper"
       aria-labelledby={id}
       onSubmit={async (e) => {
         e.preventDefault()
-        if (form.languages.length === 0) return setState('Pick at least one language.')
+        if (form.languages.length === 0) return setState('At least one language')
         setState('saving')
         try {
           const { brand: name, ...body } = form
@@ -88,7 +79,7 @@ function BrandForm({ brand }: { brand: Brand }) {
           </div>
         </fieldset>
         <fieldset>
-          <legend>The bot may</legend>
+          <legend>Allowed without a person</legend>
           <div className="chips">
             {actions.map((a) => (
               <label key={a} className="chip">
@@ -101,11 +92,11 @@ function BrandForm({ brand }: { brand: Brand }) {
         <div className="brand-save" role="status">
           {(dirty || state === 'saving') && (
             <>
-              <button className="btn primary" disabled={state === 'saving'}>{state === 'saving' ? 'Saving…' : 'Save changes'}</button>
+              <button className="btn" disabled={state === 'saving'}>{state === 'saving' ? 'Saving…' : 'Save'}</button>
               <button type="button" className="btn ghost" disabled={state === 'saving'} onClick={() => edit(saved)}>Undo</button>
             </>
           )}
-          {state === 'saved' && !dirty && <span className="ok"><Icon name="check" /> Saved</span>}
+          {state === 'saved' && !dirty && <span className="ok">Saved</span>}
           {!['idle', 'saving', 'saved'].includes(state) && <span className="inline-error">{state}</span>}
         </div>
       </div>

@@ -1,0 +1,76 @@
+// The heavy half: three.js, the physics worker, and the clock that drives them. Only host.ts loads this file, and only when it is needed.
+import { readLandslide } from './landslide.ts';
+import { FAMILY } from './pack.ts';
+import { Show } from './show.ts';
+import recording from './landslide.bin?url';
+
+export type { Show };
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Sets everything up without showing it. Throws when this machine cannot do it; `fail` is for trouble later on. */
+export async function build(canvas: HTMLCanvasElement, calm: boolean, fail: (why: string) => void) {
+  const [file] = await Promise.all([
+    fetch(recording).then((r) => { if (!r.ok) throw new Error(`landslide.bin: ${r.status}`); return r.arrayBuffer(); }),
+    document.fonts.load(`800 40px ${FAMILY}`, 'DOBARA 0123456789'), document.fonts.load(`600 40px ${FAMILY}`, 'Aa ₹1'),
+  ]);
+  const show = new Show(canvas, readLandslide(file));
+  let scale = 1;                                                            // drawn pixels per CSS pixel
+  const fit = () => show.resize(innerWidth, innerHeight, scale);
+  await show.sim.ready; show.sim.onFailed = fail; fit();
+
+  // How fast is this machine? Draw as sharply as it can in about 10 of the 16.7 ms a frame has.
+  let cost = show.cost(); const full = Math.min(2, devicePixelRatio);
+  for (let k = 0; cost > 120 && k < 2; k++) { await wait(400); cost = Math.min(cost, show.cost()); }      // perhaps it was only busy with something else
+  if (cost > 120) throw new Error(`too slow: ${Math.round(cost)} ms a frame`);
+  scale = Math.min(Math.max(full, 1.5), Math.max(0.6, Math.sqrt(10.5 / cost)));
+  if (Math.abs(scale / full - 1) < 0.25) scale = full;                      // close enough: use the screen's own pixels, which look sharpest
+  fit(); addEventListener('resize', fit);
+  canvas.addEventListener('webglcontextlost', () => fail('the graphics chip was taken away'));
+  show.calm = show.sim.calm = calm;
+
+  // If the machine cannot keep up after all, draw fewer pixels.
+  let frames = 0, sum = 0, tried: { scale: number; gap: number } | null = null, watching = true;
+  const watch = (gap: number) => {
+    if (gap > 250) { frames = sum = 0; return; }                            // the tab was in the background
+    sum += gap; if (++frames < 60) return;
+    const average = sum / frames; frames = sum = 0;
+    if (tried && average > tried.gap * 0.9) { scale = tried.scale; watching = false; fit(); }      // it did not help, so something else is slow. Put it back and stop
+    else if (average > 21 && scale > 0.55) { tried = { scale, gap: average }; scale *= 0.8; fit(); }
+    else tried = null;
+  };
+
+  let last = Promise.resolve(), playing = 0;      // counts up with every start and stop, so an old loop knows that it is over
+  return {
+    show,
+    stop() { playing++; },
+    /** Runs the clock and calls `after` once per picture. */
+    play(after: () => void) {
+      const mine = ++playing;
+      if (calm) return void (last = last.then(() => pictures(show, after, () => mine === playing)));      // one after the other: they share the physics
+      let before = performance.now();
+      const loop = (now: number) => {
+        if (mine !== playing) return;
+        const gap = Math.max(0, now - before); before = now;      // the first frame can carry a time from before we started
+        show.frame(Math.min(0.05, gap / 1000)); after(); if (watching) watch(gap); requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    },
+  };
+}
+
+/**
+ * For people who asked for less motion: the same show as a series of still pictures. When something starts to move, the picture
+ * fades out, time runs on unseen, and the finished picture fades in.
+ */
+async function pictures(show: Show, after: () => void, on: () => boolean) {
+  const page = document.documentElement.classList; let shown = -1;
+  while (on()) {
+    if (show.changes === shown) { show.frame(0); after(); await new Promise(requestAnimationFrame); continue; }
+    page.add('turning'); await wait(200);
+    for (let k = 0; on() && show.restless && k < 80; k++) await show.exactFrame(0.1, true);
+    for (let k = 0; on() && k < 20; k++) await show.exactFrame(1 / 60);
+    if (!on()) break;
+    shown = show.changes; after(); page.remove('turning'); await wait(250);
+  }
+  page.remove('turning');
+}

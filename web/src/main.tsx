@@ -7,12 +7,11 @@ import { Chat } from './Chat.tsx'
 import { Login } from './Login.tsx'
 import { Demo } from './Demo.tsx'
 import { Settings } from './Settings.tsx'
+import { scrolled, useRoom, useSwarm } from './swarm/host.ts'
 import { CrashGuard, PageMessage } from './PageMessage.tsx'
-import { Wordmark } from './art/Wordmark.tsx'
 import './fonts.ts'
 import './styles/base.css'
 import './styles/login.css'
-import './styles/route.css'
 import './styles/console.css'
 import './styles/demo.css'
 import './styles/settings.css'
@@ -21,6 +20,7 @@ import './styles/chat.css'
 function App() {
   const url = useUrl()
   const path = url.pathname
+  useRoom(path === '/login' ? 'door' : path === '/' ? 'desk' : null)
   if (path.startsWith('/chat/')) return <Chat token={decodeURIComponent(path.slice('/chat/'.length))} />
   if (path === '/login') return <Login next={url.searchParams.get('next') || '/'} />
   return <Desk path={path} url={url} />
@@ -45,27 +45,28 @@ const subscribeOnline = (cb: () => void) => {
 function Desk({ path, url }: { path: string; url: URL }) {
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { playing } = useSwarm()
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine)
   useEffect(() => {
     api('/me').then(() => setReady(true), (e: { status?: number; message: string }) => e.status !== 401 && setError(e.message))
   }, [])
 
   return (
-    <div className="desk">
+    <div className={path === '/' ? 'desk room' : 'desk'} onScroll={(e) => path === '/' && e.target === e.currentTarget && scrolled(e.currentTarget.scrollTop)}>
       <header className="topbar">
         <a className="skip" href="#main">Skip to content</a>
-        <Link className="wordmark" href="/"><Wordmark height={42} /></Link>
+        <Link className="wordmark" href="/">Dobara</Link>
         <nav aria-label="Main">
           {NAV.map(([href, label]) => <Link key={href} href={href} aria-current={path === href ? 'page' : undefined}>{label}</Link>)}
         </nav>
         <button className="sign-out" onClick={() => api('/logout', { method: 'POST' }).finally(() => navigate('/login'))}>Sign out</button>
       </header>
-      {!online && <p className="offline" role="status">You’re offline. What you see may be old; it catches up when the connection is back.</p>}
+      {!online && <p className="offline" role="status">You’re offline. What you see may be old.</p>}
       <main id="main" tabIndex={-1}>
         {error ? (
-          <PageMessage mood="stuck" title="The desk won’t open" text={error}><button className="btn primary" onClick={() => location.reload()}>Try again</button></PageMessage>
+          <PageMessage mood="stuck" title="Didn’t load" text={error}><button className="btn primary" onClick={() => location.reload()}>Try again</button></PageMessage>
         ) : !ready ? (
-          <p className="empty" role="status">Opening the desk…</p>
+          !playing && <p className="empty" role="status">Loading</p>
         ) : path === '/' ? (
           <Console url={url} />
         ) : path === '/demo' ? (
@@ -73,7 +74,7 @@ function Desk({ path, url }: { path: string; url: URL }) {
         ) : path === '/settings' ? (
           <Settings />
         ) : (
-          <PageMessage mood="returning" title="Wrong address" text="There’s no page here. Even we can’t redeliver this one."><Link className="btn primary" href="/">Go to the console</Link></PageMessage>
+          <PageMessage title="Page not found" text=""><Link className="btn" href="/">Console</Link></PageMessage>
         )}
       </main>
     </div>

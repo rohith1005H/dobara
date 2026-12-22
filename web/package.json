@@ -10,21 +10,20 @@
     "check": "../node_modules/.bin/tsx mock/events.check.ts"
   },
   "dependencies": {
-    "@fontsource/anek-devanagari": "5.3.1",
-    "@fontsource/anek-latin": "5.3.1",
-    "@fontsource/anek-tamil": "5.3.1",
-    "@fontsource/anek-telugu": "5.3.1",
-    "@fontsource/atkinson-hyperlegible-mono": "5.3.1",
-    "@fontsource/baloo-tammudu-2": "5.3.1",
-    "@fontsource/baloo-thambi-2": "5.3.1",
-    "@fontsource/yatra-one": "5.2.8",
+    "@dimforge/rapier3d-simd-compat": "0.19.3",
+    "@fontsource-variable/anek-devanagari": "5.3.0",
+    "@fontsource-variable/anek-latin": "5.3.0",
+    "@fontsource-variable/anek-tamil": "5.3.0",
+    "@fontsource-variable/anek-telugu": "5.3.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@types/node": "24.19.4",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "@types/three": "0.187.0",
     "typescript": "7.0.2",
     "vite": "8.4.1"
   }

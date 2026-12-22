@@ -1,0 +1,117 @@
+// The light half of the swarm, loaded with every page. It owns the picture behind the sign-in form and the console, fetches the heavy
+// half (theatre.ts) the first time one of them is opened, and says when to fall back to the flat version. Without it both still work.
+import { useEffect, useSyncExternalStore } from 'react'
+import type { Show } from './theatre.ts'
+
+export type Person = { id: string; name: string; why: string }
+type Room = 'door' | 'desk' | null
+type View = {
+  mode: 'loading' | 'boxes' | 'flat'
+  /** The opening is playing, or the word is turning into the desk. Both can be skipped. */
+  playing: boolean
+  /** Which of the four languages the word is in. */
+  word: number
+}
+
+let view: View = { mode: 'loading', playing: false, word: 0 }
+const listeners = new Set<() => void>()
+const tell = (change: Partial<View>) => { view = { ...view, ...change }; listeners.forEach((l) => l()) }
+export const useSwarm = () => useSyncExternalStore((l) => (listeners.add(l), () => listeners.delete(l)), () => view)
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+const SEEN = 'dobara.opening-seen'
+const seen = () => { try { return localStorage.getItem(SEEN) !== null } catch { return false } }
+const remember = () => { try { localStorage.setItem(SEEN, '1') } catch { /* private window: the opening plays again next time */ } }
+
+let theatre: Awaited<ReturnType<typeof import('./theatre.ts')['build']>> | null = null
+let canvas: HTMLCanvasElement | null = null, started = false
+let wanted: Room = null, room: Room = null      // where the page is, and where the boxes are
+let count: { n: number; joins: boolean } | null = null, people: Person[] = []
+const frames = new Set<() => void>()
+
+/** The page is at the sign-in form, at the console, or (null) somewhere without boxes. */
+export function useRoom(next: Room) {
+  useEffect(() => {
+    wanted = next; queueMicrotask(arrive)
+    return () => { wanted = null; queueMicrotask(arrive) }
+  }, [next])
+}
+
+function arrive() {
+  if (wanted && !started) { started = true; void start() }
+  if (!theatre || !canvas) return
+  canvas.hidden = !wanted
+  if (!wanted) { theatre.stop(); stopIdle(); if (view.playing) tell({ playing: false }); return }
+  const { show } = theatre, from = room; room = wanted
+  if (from === room) { theatre.play(after); if (room === 'door') idle(); return }
+  if (room === 'desk') {
+    const see = from === 'door' && !canvas.classList.contains('dark')
+    stopIdle(); show.enter(see); send()
+    if (see && !calm) { const mine = Symbol(); turn = mine; tell({ playing: true }); setTimeout(() => turn === mine && done(), 1200) }      // by the clock on the wall, so a slow machine does not make anybody wait
+  } else if (from === 'desk') { count = null; people = []; show.leave(); tell({ word: 0 }); idle() }
+  else if (calm || seen()) { show.standing(); idle() }
+  else { tell({ playing: true }); show.opening(opened) }
+  theatre.play(after)
+}
+let turn: symbol | null = null
+const done = () => { turn = null; tell({ playing: false }) }
+const opened = () => { remember(); done(); idle() }
+const after = () => { canvas!.classList.remove('dark'); frames.forEach((f) => f()) }
+
+/** Straight to the end of whatever is playing. */
+export function skip() {
+  if (!view.playing || !theatre) return
+  if (room === 'desk') { theatre.show.hurry(); done() } else theatre.show.skipOpening(opened)
+}
+
+if (import.meta.env.DEV) Object.assign(window, { swarm: () => theatre?.show })      // to look inside while developing
+
+async function start() {
+  try {
+    if (new URLSearchParams(location.search).has('flat') || !document.createElement('canvas').getContext('webgl2')) throw new Error('no WebGL 2')
+    canvas = document.createElement('canvas')
+    canvas.className = 'swarm dark'; canvas.setAttribute('aria-hidden', 'true')
+    document.body.prepend(canvas)
+    theatre = await (await import('./theatre.ts')).build(canvas, calm, flat)
+    if (view.mode === 'flat') return
+    tell({ mode: 'boxes' }); arrive()
+    matchMedia('(max-aspect-ratio: 4/5)').addEventListener('change', () => location.reload())      // turning a phone changes the whole staging
+  } catch (e) { flat(e) }
+}
+function flat(why: unknown) {
+  console.warn('Dobara without 3D:', why)
+  theatre?.stop(); theatre = null; canvas?.remove(); stopIdle()
+  document.documentElement.classList.remove('turning')
+  tell({ mode: 'flat', playing: false, word: 0 })
+}
+
+// ---- the word takes turns in four languages while nobody touches anything
+let quiet = 0
+const stopIdle = () => clearTimeout(quiet)
+function idle() {
+  stopIdle(); if (calm) return
+  quiet = window.setTimeout(async () => {
+    if (!theatre || room !== 'door') return
+    const { show } = theatre, next = show.words[(show.word + 1) % 4]
+    await document.fonts.load('800 40px "Anek Devanagari Variable", "Anek Tamil Variable", "Anek Telugu Variable"', next)
+    if (!theatre || wanted !== 'door' || view.playing) return
+    show.nextWord(); show.at(0.4, () => tell({ word: show.word })); idle()
+  }, 6500)
+}
+addEventListener('pointermove', (e) => {
+  if (!theatre || wanted !== 'door' || view.playing) return
+  theatre.show.touch(e.clientX, e.clientY, !(e.target as HTMLElement).closest?.('form')); idle()
+})
+document.addEventListener('pointerleave', () => { if (wanted === 'door') theatre?.show.touch(0, 0, false) })
+
+// ---- what the console tells the boxes
+function send() { if (theatre && room === 'desk') { if (count) theatre.show.number(count.n, count.joins); theatre.show.people(people); if (count) count.joins = false } }
+/** The number to stand there. `joins`: it went up because somebody was rescued just now. */
+export function showNumber(n: number, joins: boolean) { count = { n, joins }; send() }
+export function showPeople(list: Person[]) { people = list; send() }
+export function scrolled(y: number) { if (theatre) { theatre.show.scrolled = y / innerHeight; theatre.show.stage.refresh() } }
+/** Calls back after every drawn picture; `where` tells where somebody's label is on the screen. */
+export function onFrame(f: (where: Show['label']) => void) {
+  const call = () => theatre && f((id) => theatre!.show.label(id))
+  frames.add(call); return () => { frames.delete(call) }
+}

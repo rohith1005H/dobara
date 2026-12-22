@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, ago, scriptLang, useFetch, LANGS, REASONS, STATUSES, type Brand, type ConversationSummary } from './api.ts'
+import { api, ago, useFetch, LANGS, REASONS, STATUSES, type Brand, type ConversationSummary } from './api.ts'
 import { Link, navigate } from './router.tsx'
 import { Icon } from './icons.tsx'
-import { MetricsBand, type LiveMode } from './Metrics.tsx'
+import { Numbers, type LiveMode } from './Metrics.tsx'
 import { ConversationView, StatusBadge } from './Conversation.tsx'
-import { Tempo } from './art/Tempo.tsx'
+import { onFrame, showPeople, skip, useSwarm } from './swarm/host.ts'
+import { onto } from './swarm/onto.ts'
 
 type SetParams = (changes: Record<string, string | null>, push?: boolean) => void
 
 // The ops console. All of its state that matters (filters, selected conversation,
 // metrics range) lives in the URL, so a link to it shows the same screen.
+// The boxes behind it are drawn by swarm/; everything that can be read or pressed is here.
 export function Console({ url }: { url: URL }) {
   const params = url.searchParams
   const selected = params.get('c')
   const live = useLive()
+  const { mode, playing } = useSwarm()
 
   // Reads the live URL, not `params`, so a delayed call (the search box) never undoes a newer change.
   const set: SetParams = (changes, push = false) => {
@@ -25,33 +28,80 @@ export function Console({ url }: { url: URL }) {
     const qs = next.toString()
     navigate('/' + (qs ? '?' + qs : ''), !push)
   }
+  const hrefFor = (id: string) => {
+    const next = new URLSearchParams(params)
+    next.set('c', id)
+    return '/?' + next.toString()
+  }
+
+  // Escape: the shortest way out of whatever is in front.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector(':popover-open')) return
+      if (playing) skip()
+      else if ((e.target as HTMLElement).closest('input, textarea, select')) (e.target as HTMLElement).blur()
+      else if (selected) set({ c: null }, true)
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  })
+
+  // The keyboard and the screen reader follow into an opened conversation, except from the list, where j and k go on.
+  const reader = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (selected && !document.activeElement?.closest('.list-pane')) reader.current?.focus({ preventScroll: true })
+  }, [selected])
 
   return (
-    <div className={'console' + (selected ? ' has-selection' : '')}>
+    <div className={'console ' + mode + (playing ? ' arriving' : '')}>
       <title>Dobara console</title>
-      <MetricsBand
-        range={params.get('range') || 'today'}
-        version={live.version}
-        mode={live.mode}
-        onRange={(r) => set({ range: r === 'today' ? null : r })}
-        onNeedsHuman={() => set({ status: 'needs_human', c: null })}
-      />
-      <div className="panes">
-        <ConversationList params={params} version={live.version} set={set} />
-        {selected ? (
-          <ConversationView key={selected} id={selected} version={live.version} onChanged={live.refresh} onBack={() => set({ c: null }, true)} />
-        ) : (
-          <section className="pane detail-empty">
-            <div className="empty">
-              <Tempo mood="waiting" width={300} />
-              <h2>Pick a parcel to follow</h2>
-              <p>You’ll see the chat, how far the rescue has got, and every change saved in TMS.</p>
-              <p className="keys"><kbd>j</kbd> <kbd>k</kbd> move through the list <kbd>/</kbd> search</p>
-            </div>
-          </section>
-        )}
-      </div>
+      <Numbers range={params.get('range') || 'all'} version={live.version} live={live.mode} onRange={(r) => set({ range: r === 'all' ? null : r })} />
+      <People version={live.version} hrefFor={hrefFor} onMore={(status) => set({ status, c: null }, true)} />
+      <ConversationList params={params} version={live.version} set={set} hrefFor={hrefFor} />
+      {selected && (
+        <div className="reader" ref={reader} tabIndex={-1} key={selected}>
+          <ConversationView id={selected} version={live.version} onChanged={live.refresh} onBack={() => set({ c: null }, true)} />
+          <button className="reader-close" onClick={() => set({ c: null }, true)}><Icon name="x" size={26} label="Close this sheet" /></button>
+        </div>
+      )}
+      {playing && <button className="skip-show" onClick={skip}>Skip</button>}
     </div>
+  )
+}
+
+// Who needs a person, then who the desk already has. The first five stand at the front as white boxes with their names printed on them; the links here lie
+// exactly on those labels. Without 3D the same links are plain white cards.
+function People({ version, hrefFor, onMore }: { version: number; hrefFor: (id: string) => string; onMore: (status: string) => void }) {
+  const waiting = useFetch<Page>('/conversations?status=needs_human', version)
+  const taken = useFetch<Page>('/conversations?status=human', version)
+  const all = [...(waiting.data?.items ?? []), ...(taken.data?.items ?? [])]
+  const front = all.slice(0, 5).map((c) => ({ id: c.id, name: c.customerName, why: REASONS[c.reasonCode] ?? c.reasonCode }))
+  const more = all.length - front.length, open = waiting.data?.nextCursor || taken.data?.nextCursor ? '+' : ''
+  const loaded = !!waiting.data && !!taken.data
+
+  const key = JSON.stringify(front)
+  useEffect(() => { if (loaded) showPeople(front) }, [key, loaded])
+  const boxes = useRef<HTMLElement>(null)
+  useEffect(() => onFrame((where) => {
+    const down = document.querySelector('.room')?.scrollTop ?? 0
+    boxes.current?.querySelectorAll<HTMLElement>('.front-box').forEach((a) => {
+      const c = where(a.dataset.id!)
+      a.style.visibility = c ? 'visible' : 'hidden'
+      if (c) a.style.transform = onto(460, 342, c.map(([x, y]) => [x, y + down]))
+    })
+  }), [])
+
+  if (!all.length) return null
+  return (
+    <section className="people" aria-labelledby="people-title" ref={boxes}>
+      <h2 id="people-title"><b>{all.length}{open}</b> <span>for the <br />desk</span></h2>
+      {(more > 0 || open) && <button className="link people-more" onClick={() => onMore((waiting.data?.items.length ?? 0) > 5 || !taken.data?.items.length ? 'needs_human' : 'human')}>{more}{open} more</button>}
+      {front.map((p) => (
+        <Link key={p.id} href={hrefFor(p.id)} className="front-box" data-id={p.id}>
+          <b>{p.name}</b> <span>{p.why}</span>
+        </Link>
+      ))}
+    </section>
   )
 }
 
@@ -97,7 +147,7 @@ const TABS = [[null, 'All'], ['needs_human', 'Needs a person'], ['human', 'Desk 
 const FILTER_KEYS = ['status', 'reason', 'brand', 'language', 'q'] as const
 type Page = { items: ConversationSummary[]; nextCursor: string | null }
 
-function ConversationList({ params, version, set }: { params: URLSearchParams; version: number; set: SetParams }) {
+function ConversationList({ params, version, set, hrefFor }: { params: URLSearchParams; version: number; set: SetParams; hrefFor: (id: string) => string }) {
   const query = new URLSearchParams()
   for (const k of FILTER_KEYS) if (params.get(k)) query.set(k, params.get(k)!)
   const path = '/conversations?' + query.toString()
@@ -163,14 +213,10 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
     return () => removeEventListener('keydown', onKey)
   })
 
-  const hrefFor = (id: string) => {
-    const next = new URLSearchParams(params)
-    next.set('c', id)
-    return '/?' + next.toString()
-  }
   const filtered = FILTER_KEYS.some((k) => params.get(k))
   const inTabs = TABS.some(([value]) => value === status)
   const moreSet = ['reason', 'brand', 'language'].filter((k) => params.get(k)).length + (inTabs ? 0 : 1)
+  const [moreOpen, setMoreOpen] = useState(moreSet > 0)
 
   return (
     <section className="pane list-pane" aria-label="Conversations">
@@ -188,20 +234,18 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
           />
           <kbd aria-hidden="true">/</kbd>
         </label>
-        <div className="segmented tabs" role="group" aria-label="Show">
-          {TABS.map(([value, label]) => (
-            <button key={label} className={value === 'needs_human' ? 'alert' : undefined} aria-pressed={status === value} onClick={() => set({ status: value })}>{label}</button>
-          ))}
+        <div className="filter-row" role="group" aria-label="Show">
+          {TABS.map(([value, label]) => <button key={label} aria-pressed={status === value} onClick={() => set({ status: value })}>{label}</button>)}
+          <button aria-expanded={moreOpen} aria-controls="more-filters" onClick={() => setMoreOpen(!moreOpen)}>Filters{moreSet > 0 && ` (${moreSet})`}</button>
         </div>
-        <details className="more-filters" open={moreSet > 0 || undefined}>
-          <summary>More filters{moreSet > 0 && ` (${moreSet} on)`}</summary>
-          <div className="select-grid">
+        {moreOpen && (
+          <div className="select-grid" id="more-filters">
             <Select label="Any status" value={params.get('status')} onChange={(v) => set({ status: v })} options={Object.entries(STATUSES)} />
             <Select label="Any reason" value={params.get('reason')} onChange={(v) => set({ reason: v })} options={Object.entries(REASONS)} />
             <Select label="Any brand" value={params.get('brand')} onChange={(v) => set({ brand: v })} options={(brands.data ?? []).map((b) => [b.brand, b.brand])} />
             <Select label="Any language" value={params.get('language')} onChange={(v) => set({ language: v })} options={Object.entries(LANGS)} />
           </div>
-        </details>
+        )}
         <div className="list-meta">
           <span>{list.loading && !list.data ? 'Loading…' : `${items.length.toLocaleString('en-IN')}${cursor ? '+' : ''} ${items.length === 1 ? 'conversation' : 'conversations'}`}</span>
           {filtered && (
@@ -218,6 +262,7 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
         </div>
       </div>
 
+      <div className="list-scroll">
       {list.error && (
         <div className="inline-error banner" role="alert">
           The list didn’t load. {list.error.message} <button className="link" onClick={list.reload}>Try again</button>
@@ -226,20 +271,8 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
       {list.loading && !list.data && !list.error && <ListSkeleton />}
       {!list.loading && !list.error && items.length === 0 && (
         <div className="empty">
-          {filtered ? (
-            <>
-              {status === 'needs_human' && <Tempo mood="asleep" width={210} />}
-              <h2>{status === 'needs_human' ? 'All clear. Chai time.' : 'Nothing matches'}</h2>
-              <p>{status === 'needs_human' ? 'Nobody needs a person right now. New ones show up here on their own.' : 'No conversation fits this search and these filters.'}</p>
-            </>
-          ) : (
-            <>
-              <Tempo mood="asleep" width={210} />
-              <h2>No failed deliveries</h2>
-              <p>They show up here as soon as TMS reports one. Or make one yourself and see what happens.</p>
-              <Link className="btn primary" href="/demo">Start a demo</Link>
-            </>
-          )}
+          <p>{filtered ? 'Nothing matches.' : 'No failed deliveries yet.'}</p>
+          {!filtered && <Link className="btn" href="/demo">Start a demo</Link>}
         </div>
       )}
 
@@ -255,10 +288,6 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
                 <span className="clip">{REASONS[c.reasonCode] ?? c.reasonCode}, {c.brand}, {c.city}</span>
                 <time className="when" dateTime={c.lastMessageAt ?? c.createdAt}>{ago(c.lastMessageAt ?? c.createdAt)}</time>
               </span>
-              <span className="row-last">
-                <span className="mono">{c.awb}</span>
-                {c.lastMessage && <span className="clip" lang={scriptLang(c.lastMessage)}>{c.lastMessage}</span>}
-              </span>
             </Link>
           </li>
         ))}
@@ -271,6 +300,7 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
           </button>
         </div>
       )}
+      </div>
     </section>
   )
 }
@@ -298,7 +328,6 @@ function ListSkeleton() {
         <li key={i} className="row skeleton-row">
           <span className="skeleton" style={{ width: '55%', height: 14 }} />
           <span className="skeleton" style={{ width: '80%', height: 11 }} />
-          <span className="skeleton" style={{ width: '40%', height: 10 }} />
         </li>
       ))}
     </ul>
