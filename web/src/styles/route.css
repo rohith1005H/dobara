@@ -1,0 +1,62 @@
+/* The rescue route. Each stop's state is a class: done, waiting, stalled, desk, failed, ended, todo.
+   The line into a stop is drawn by that stop: solid once travelled, dashed while on the way. */
+.route { --done: var(--brand-600); --todo: #b7c5c7; --label: var(--ink-2); }
+.route.rescued { --done: var(--saved); }
+
+/* Large: five columns, dot on a line, label and time under it. */
+.route-lg { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.route-lg .stop { position: relative; display: grid; align-content: start; justify-items: center; text-align: center; gap: 2px; padding: 0 4px; }
+.route-lg .stop::before { content: ''; position: absolute; top: 13px; right: calc(50% + 17px); left: calc(-50% + 17px); height: 0; border-top: 3px dashed var(--todo); }
+.route-lg .stop:first-child::before { display: none; }
+.route-lg .dot { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: var(--raised); box-shadow: inset 0 0 0 3px var(--todo); margin-bottom: 4px; }
+.route-lg .stop-label { font-family: var(--display); font-weight: 600; font-size: 15px; line-height: 1.1; color: var(--label); }
+.route-lg .stop-meta { display: grid; font-size: 12px; color: var(--ink-3); min-height: 1.4em; }
+.route-lg .stop-note { font-weight: 700; }
+
+.route-lg .stop.done::before { border-top-style: solid; border-color: var(--done); }
+.route-lg .stop.done .dot { background: var(--done); box-shadow: none; animation: stop-in 320ms ease-out; }
+.route-lg .stop.done .stop-label { color: var(--ink); }
+
+.route-lg .stop.waiting::before { border-top: 0; height: 3px; background: linear-gradient(90deg, var(--done) 50%, transparent 0) 0 0 / 12px 3px repeat-x; animation: march 0.9s linear infinite; }
+.route-lg .stop.waiting .dot { box-shadow: inset 0 0 0 3px var(--done), 0 0 0 5px color-mix(in srgb, var(--done) 18%, transparent); }
+.route-lg .stop.waiting .stop-note { color: var(--brand-700); }
+
+.route-lg .stop.stalled::before { border-color: var(--attention-edge); }
+.route-lg .stop.stalled .dot { background: var(--attention-edge); color: var(--ink); box-shadow: 0 0 0 5px var(--attention-bg); }
+.route-lg .stop.stalled .stop-note { color: var(--attention); }
+
+.route-lg .stop.desk::before { border-top-style: solid; border-color: var(--desk); }
+.route-lg .stop.desk .dot { background: var(--desk); box-shadow: none; }
+.route-lg .stop.desk .stop-note { color: var(--desk); }
+
+.route-lg .stop.failed::before { border-color: var(--failed); }
+.route-lg .stop.failed .dot { background: var(--failed); box-shadow: 0 0 0 5px var(--failed-bg); }
+.route-lg .stop.failed .stop-note { color: var(--failed); }
+
+.route-lg .stop.ended .dot { background: var(--ink-3); box-shadow: none; }
+.route-lg .stop.ended .stop-note { color: var(--ink-2); }
+
+/* The first stop is where the delivery failed: always the same mark. */
+.route-lg .stop:first-child .dot { background: var(--ink); box-shadow: none; }
+.route.rescued .stop:last-child .dot { box-shadow: 0 0 0 5px var(--saved-bg); }
+.route.rescued .stop:last-child .stop-note { color: var(--saved); }
+
+@keyframes stop-in { from { transform: scale(0.55); } to { transform: scale(1); } }
+/* Dashes travel toward the stop we are waiting at. */
+@keyframes march { to { background-position: 12px 0; } }
+
+/* Small: five dots joined by short lines, for list rows. */
+.route-sm { display: inline-flex; align-items: center; gap: 0; }
+.route-sm .stop { position: relative; width: 9px; height: 9px; border-radius: 50%; background: var(--raised); box-shadow: inset 0 0 0 2px var(--todo); margin-left: 9px; }
+.route-sm .stop:first-child { margin-left: 0; background: var(--ink); box-shadow: none; }
+.route-sm .stop::before { content: ''; position: absolute; right: 9px; top: 3.5px; width: 9px; height: 2px; background: var(--todo); }
+.route-sm .stop:first-child::before { display: none; }
+.route-sm .stop.done:not(:first-child) { background: var(--done); box-shadow: none; }
+.route-sm .stop.done::before, .route-sm .stop.waiting::before, .route-sm .stop.desk::before { background: var(--done); }
+.route-sm .stop.waiting { box-shadow: inset 0 0 0 2px var(--done); }
+.route-sm .stop.stalled { background: var(--attention-edge); box-shadow: 0 0 0 2px var(--attention-bg); }
+.route-sm .stop.stalled::before { background: var(--attention-edge); }
+.route-sm .stop.desk { background: var(--desk); box-shadow: none; }
+.route-sm .stop.failed { background: var(--failed); box-shadow: none; }
+.route-sm .stop.ended { background: var(--ink-3); box-shadow: none; }
+.route-sm .stop.ended::before { background: var(--ink-3); }

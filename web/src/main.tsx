@@ -2,10 +2,17 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api } from './api.ts'
 import { Link, navigate, useUrl } from './router.tsx'
+import { Icon, type IconName } from './icons.tsx'
 import { Console } from './Console.tsx'
 import { Chat } from './Chat.tsx'
-import { Login, Demo, Settings } from './Pages.tsx'
-import './styles.css'
+import { Login } from './Login.tsx'
+import { Demo, Settings } from './Pages.tsx'
+import './fonts.ts'
+import './styles/base.css'
+import './styles/route.css'
+import './styles/console.css'
+import './styles/pages.css'
+import './styles/chat.css'
 
 function App() {
   const url = useUrl()
@@ -15,6 +22,12 @@ function App() {
   return <Desk path={path} url={url} />
 }
 
+const NAV: [string, string, IconName][] = [
+  ['/', 'Console', 'truck'],
+  ['/demo', 'Start a demo', 'phone'],
+  ['/settings', 'Brands', 'box'],
+]
+
 // Everything the desk sees. Checks the session once; api() sends a 401 to /login.
 function Desk({ path, url }: { path: string; url: URL }) {
   const [ready, setReady] = useState(false)
@@ -22,33 +35,25 @@ function Desk({ path, url }: { path: string; url: URL }) {
     api('/me').then(() => setReady(true), () => {})
   }, [])
 
-  const nav = [
-    ['/', 'Console'],
-    ['/demo', 'Start a demo'],
-    ['/settings', 'Brands'],
-  ]
   return (
     <div className="desk">
       <header className="topbar">
         <a className="skip" href="#main">Skip to content</a>
         <span className="wordmark">NDR Rescue</span>
         <nav aria-label="Main">
-          {nav.map(([href, label]) => (
+          {NAV.map(([href, label, icon]) => (
             <Link key={href} href={href} aria-current={path === href ? 'page' : undefined}>
-              {label}
+              <Icon name={icon} /> <span>{label}</span>
             </Link>
           ))}
         </nav>
-        <button
-          className="btn quiet"
-          onClick={() => api('/logout', { method: 'POST' }).finally(() => navigate('/login'))}
-        >
+        <button className="btn on-dark" onClick={() => api('/logout', { method: 'POST' }).finally(() => navigate('/login'))}>
           Sign out
         </button>
       </header>
       <main id="main" tabIndex={-1}>
         {!ready ? (
-          <p className="state">Checking your session…</p>
+          <p className="empty">Checking your session…</p>
         ) : path === '/' ? (
           <Console url={url} />
         ) : path === '/demo' ? (
@@ -56,9 +61,9 @@ function Desk({ path, url }: { path: string; url: URL }) {
         ) : path === '/settings' ? (
           <Settings />
         ) : (
-          <div className="state">
-            <h1>Page not found</h1>
-            <Link href="/">Go to the console</Link>
+          <div className="empty">
+            <h1>No page here</h1>
+            <Link className="btn" href="/">Go to the console</Link>
           </div>
         )}
       </main>
