@@ -97,17 +97,11 @@ describe('conversation flow', () => {
   })
 
   it('the exact LLM request carries no phone, address, pincode or name', async () => {
-    const bodies: string[] = []
-    llmConfig.fetch = (async (_url: any, init: any) => {
-      bodies.push(String(init.body))
-      const out = { intents: ['want_it'], day: { kind: 'offset', offset: 1, weekday: 0, month: 0, date: 0 }, slot: 'evening', language: 'en' }
-      return Response.json({ id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', stop_reason: 'end_turn', stop_sequence: null,
-        content: [{ type: 'text', text: JSON.stringify(out) }], usage: { input_tokens: 400, output_tokens: 40 } })
-    }) as typeof fetch
+    const bodies = fakeModel()
     process.env.ANTHROPIC_API_KEY = 'test'
     try {
-      const c = await start({ reason_code: 'ADDRESS_ISSUE', name: 'Kavya Sharma' })
-      await c.say('Kavya here. New address: Flat 302, Shanti Apartments, Sector 21, near Lotus Temple, 110019. Call 9876543210 or kavya@mail.com')
+      const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE', name: 'Kavya Sharma' })
+      await c.say('Kavya here. Moved to Flat 302, Shanti Apartments, Sector 21, near Lotus Temple, 110019. Call 9876543210 or kavya@mail.com')
       expect(bodies).toHaveLength(1)
       for (const secret of ['9876543210', '110019', 'Shanti', 'Flat 302', 'Lotus', 'Kavya', 'kavya@mail.com', '9000000001']) expect(bodies[0]).not.toContain(secret)
       const [e] = await sql`select data from events where conversation_id = ${c.id} and type = 'model_parse'`
@@ -117,7 +111,36 @@ describe('conversation flow', () => {
       process.env.ANTHROPIC_API_KEY = ''
     }
   })
+
+  it('never calls the model while an address is being collected', async () => {
+    const bodies = fakeModel()
+    process.env.ANTHROPIC_API_KEY = 'test'
+    try {
+      const c = await start({ reason_code: 'ADDRESS_ISSUE' })
+      await c.say('Flat 302, Shanti Apartments, Sector 21, near Lotus Temple, 110019')
+      const n = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+      await n.say('the address is wrong') // asked for the house and street line next
+      await n.say('Flat 9, Rose Villa')
+      expect(bodies.some((b) => b.includes('Shanti') || b.includes('Rose'))).toBe(false)
+      const [{ calls }] = await sql`select count(*)::int as calls from events where type = 'model_parse' and data->>'source' = 'llm' and conversation_id = ${c.id}`
+      expect(calls).toBe(0)
+    } finally {
+      process.env.ANTHROPIC_API_KEY = ''
+    }
+  })
 })
+
+// Points the model adapter at a fake that records each request body.
+function fakeModel() {
+  const bodies: string[] = []
+  llmConfig.fetch = (async (_url: any, init: any) => {
+    bodies.push(String(init.body))
+    const out = { intents: ['want_it'], day: { kind: 'offset', offset: 1, weekday: 0, month: 0, date: 0 }, slot: 'evening', language: 'en' }
+    return Response.json({ id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', stop_reason: 'end_turn', stop_sequence: null,
+      content: [{ type: 'text', text: JSON.stringify(out) }], usage: { input_tokens: 400, output_tokens: 40 } })
+  }) as typeof fetch
+  return bodies
+}
 
 const within = <T>(p: Promise<T>, ms: number) =>
   Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error(`still waiting after ${ms} ms`)), ms))])

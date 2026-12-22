@@ -161,8 +161,9 @@ async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
     intents: (['optOut', 'abuse', 'discount', 'refuse', 'payOnline', 'wantIt', 'yes', 'no'] as const).filter((k) => p[k]),
     day: p.day, slot: p.slot, address: Object.keys(p.address), language: p.language,
   })
-  if (!llmEnabled()) {
-    await logEvent(c.id, 'model_parse', 'system', null, { source: 'rules', ...flags(rules) })
+  // While an address is being collected the message is mostly address, so it never goes to the model.
+  if (!llmEnabled() || asked) {
+    await logEvent(c.id, 'model_parse', 'system', null, { source: 'rules', ...(asked && { skipped: 'address' }), ...flags(rules) })
     return rules
   }
   try {

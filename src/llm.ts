@@ -60,7 +60,7 @@ let client: Anthropic | undefined
 export const llmEnabled = () => Boolean(process.env.ANTHROPIC_API_KEY)
 
 export async function llmParse(masked: string, ctx: { reason: string; asked?: string }): Promise<LlmOut> {
-  client ??= new Anthropic({ fetch: llmConfig.fetch, maxRetries: 0, timeout: llmConfig.timeoutMs })
+  client ??= new Anthropic({ fetch: (url, init) => llmConfig.fetch(url, init), maxRetries: 0, timeout: llmConfig.timeoutMs })
   const started = Date.now()
   const res = await client.messages.parse({
     model: MODEL,
