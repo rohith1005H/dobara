@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest'
 import { decide, newState, type Conv, type State, type Decision } from '../src/engine.ts'
 import { parseRules, hasPromiseWords, resolveDay } from '../src/understand.ts'
 import { LANGS } from '../src/lang.ts'
+import { merge } from '../src/llm.ts'
 
 const TUE_9AM = new Date('2026-12-22T03:30:00Z') // IST
 const FRI_9AM = new Date('2026-12-25T03:30:00Z')
@@ -387,5 +388,16 @@ describe('Telugu', () => {
   })
   it('every Telugu template fills in', () => {
     for (const [k, v] of Object.entries(LANGS.te.t)) expect(v, k).not.toMatch(/\{(?!name|brand|awb|days|amount|greet|question|date|slots|pincode|alt|last|slot|summary|address|line1|landmark|city|link|ops)\w+\}/)
+  })
+})
+
+describe('merging the model with the rules', () => {
+  const model = (o: object) => ({ intents: [], language: null, usage: { inputTokens: 0, outputTokens: 0, costInr: 0, ms: 0 }, ...o })
+  it('a day or slot the rules saw ruled out is not brought back by the model', () => {
+    const m = merge(parse('not tomorrow'), model({ day: { kind: 'offset', days: 1 }, slot: 'evening' }))
+    expect(m.day).toBeUndefined()
+    expect(m.slot).toBeUndefined()
+    expect(merge(parse('not tomorrow, day after'), model({ day: { kind: 'offset', days: 1 } })).day).toEqual({ kind: 'offset', days: 2 })
+    expect(merge(parse('come then'), model({ day: { kind: 'offset', days: 1 } })).day).toEqual({ kind: 'offset', days: 1 })
   })
 })

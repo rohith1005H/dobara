@@ -12,6 +12,7 @@ const { app, resetLimits } = await import('../src/server.ts')
 const { clock, runTimers } = await import('../src/conversation.ts')
 const { addDays } = await import('../src/understand.ts')
 const { sql } = await import('../src/db.ts')
+const { llmName } = await import('../src/llm.ts')
 
 // Tue 22 Dec 2026, 08:00 IST: every slot is still open today, and +1/+2 are not Sundays.
 const NOW = new Date('2026-12-22T02:30:00Z')
@@ -127,7 +128,7 @@ for (const s of samples) {
 const pct = ([a, b]: [number, number]) => `${a}/${b} (${((100 * a) / b).toFixed(1)}%)`
 const table = (title: string, m: Map<string, [number, number]>) => console.log(`\n${title}\n` + [...m].map(([k, v]) => `  ${k.padEnd(16)} ${pct(v)}`).join('\n'))
 if (failures.length) console.log('FAILURES\n\n' + failures.join('\n\n'))
-console.log(`\n${file}: ${samples.length} conversations\nmode: ${process.env.ANTHROPIC_API_KEY ? 'rules + claude-haiku-5-5' : 'rules only (no ANTHROPIC_API_KEY)'}; clock ${NOW.toISOString()}`)
+console.log(`\n${file}: ${samples.length} conversations\nmode: ${process.env.ANTHROPIC_API_KEY ? `rules + ${llmName}` : 'rules only (no ANTHROPIC_API_KEY)'}; clock ${NOW.toISOString()}`)
 table('outcome accuracy by action', byAction)
 table('outcome accuracy by language', byLang)
 table('field accuracy', fields)
