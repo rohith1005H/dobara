@@ -57,7 +57,7 @@ Sources: Dellivery's client brief, the kick-off call transcript, and the sandbox
 |---|---|
 | A retried write double-books a courier | Every write is saved first with one idempotency key per intent, and retries reuse that key. The customer is told it is done only after the TMS confirms. |
 | The TMS is slow or returns 500s; a write succeeds but the response is lost | Retry with the same key. A background worker finishes writes that run out of time during the request. |
-| The 30 requests per minute limit is shared, including with graders | A cap on open chats, as few calls as possible, and respect for `Retry-After`. |
+| The 30 requests per minute limit is shared by polling, chats and write-backs | A cap on open chats, as few calls as possible, and respect for `Retry-After`. |
 | Customer phone numbers or addresses reach AI logs (legal) | Personal details are masked before any model call and in our logs. Addresses are parsed locally and never sent to the model. |
 | The bot promises something brands forbid | Replies come from reviewed templates. A guard blocks promise words. Discount requests, including injected ones, get the standard refusal. |
 | A customer who said STOP gets another message | Opt-out goes to the TMS, and later messages get no reply. |
