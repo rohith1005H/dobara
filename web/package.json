@@ -9,12 +9,14 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource/anek-devanagari": "5.3.1",
+    "@fontsource/anek-latin": "5.3.1",
+    "@fontsource/anek-tamil": "5.3.1",
+    "@fontsource/anek-telugu": "5.3.1",
     "@fontsource/atkinson-hyperlegible-mono": "5.3.1",
-    "@fontsource/atkinson-hyperlegible-next": "5.3.1",
-    "@fontsource/barlow-condensed": "5.3.1",
-    "@fontsource/noto-sans-devanagari": "5.3.2",
-    "@fontsource/noto-sans-tamil": "5.3.1",
-    "@fontsource/noto-sans-telugu": "5.3.1",
+    "@fontsource/baloo-2": "5.3.1",
+    "@fontsource/baloo-tammudu-2": "5.3.1",
+    "@fontsource/baloo-thambi-2": "5.3.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

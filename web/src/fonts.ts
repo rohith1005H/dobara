@@ -1,11 +1,16 @@
-// Self-hosted fonts, only the weights the CSS uses.
-// Barlow Condensed (headings, numbers): drawn from highway-sign lettering, narrow enough for dense figures.
-// Atkinson Hyperlegible (text, AWBs): keeps 0/O and 1/l/I apart, which matters in AWBs and pincodes.
-// Noto Sans for Hindi, Tamil and Telugu; each file loads only when a page shows that script.
-import '@fontsource/barlow-condensed/latin-600.css'
-import '@fontsource/atkinson-hyperlegible-next/latin-400.css'
-import '@fontsource/atkinson-hyperlegible-next/latin-700.css'
+// Self-hosted fonts, only the weights and scripts the CSS uses. Each file loads only when a page shows that script.
+// Baloo 2 (display): round, friendly lettering like a hand-painted truck sign. Thambi 2 and Tammudu 2 are the
+// same design for Tamil and Telugu, so every language gets the same personality.
+import '@fontsource/baloo-2/latin-700.css'
+import '@fontsource/baloo-2/latin-800.css'
+import '@fontsource/baloo-2/devanagari-700.css'
+import '@fontsource/baloo-thambi-2/tamil-700.css'
+import '@fontsource/baloo-tammudu-2/telugu-700.css'
+// Anek (text): one calm family with matching Latin, Devanagari, Tamil and Telugu cuts, easy to read all day.
+import '@fontsource/anek-latin/latin-400.css'
+import '@fontsource/anek-latin/latin-600.css'
+import '@fontsource/anek-devanagari/devanagari-400.css'
+import '@fontsource/anek-tamil/tamil-400.css'
+import '@fontsource/anek-telugu/telugu-400.css'
+// Atkinson Hyperlegible Mono (AWBs, times, keys): keeps 0/O and 1/l/I apart.
 import '@fontsource/atkinson-hyperlegible-mono/latin-400.css'
-import '@fontsource/noto-sans-devanagari/devanagari-400.css'
-import '@fontsource/noto-sans-tamil/tamil-400.css'
-import '@fontsource/noto-sans-telugu/telugu-400.css'
