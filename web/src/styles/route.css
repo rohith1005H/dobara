@@ -1,82 +1,49 @@
-/* The rescue route as a road. Stops 1 to 4 are roadside milestones, stop 5 is the customer's house.
-   Positions are fifths of the width: stop i sits at (i + 0.5) × 20%, and the tempo at --at on the same scale. */
-.road { position: relative; display: block; }
-.tarmac { position: absolute; left: 0; right: 0; background: var(--road); }
-.house { position: absolute; left: 90%; transform: translateX(-50%); color: var(--ink); }
-.road-tempo { position: absolute; left: calc((var(--at) + 0.5) * 20%); transform: translateX(-50%); transition: left 1.1s ease-in-out; z-index: 1; line-height: 0; }
+/* The rescue route as a road. Stop i sits at (i + 0.5) fifths of the width; --at uses the same scale. */
+.road { position: relative; height: 150px; overflow: hidden; }
+.terrain { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lane { position: absolute; left: 0; right: 0; bottom: 19px; height: 3px; background: repeating-linear-gradient(90deg, var(--marigold) 0 26px, transparent 26px 48px); }
+.prop { position: absolute; bottom: 44px; transform: translateX(-50%); overflow: visible; }
+.prop.palm { left: 19%; height: 86px; }
+.prop.stall { left: 40.5%; height: 58px; }
+.prop.tree { left: 60%; height: 84px; }
+.prop.casa { left: 90%; height: 100px; }
+.milestone, .barrier, .road-tempo { position: absolute; left: calc((var(--at) + 0.5) * 20%); transform: translateX(-50%); }
+.milestone { bottom: 41px; line-height: 0; transform-origin: 50% 100%; }
+.milestone:is(.done, .stalled, .failed, .desk) { animation: stone 420ms cubic-bezier(0.3, 1.6, 0.5, 1) backwards; }
+@keyframes stone { from { transform: translateX(-50%) scale(1, 0.3); } }
+
+/* The tempo rolls in when a conversation opens and drives on when the rescue moves. Always the front layer. */
+.road-tempo { bottom: 5px; line-height: 0; z-index: 2; transition: left 1.2s cubic-bezier(0.45, 0.05, 0.25, 1); animation: roll-in 900ms cubic-bezier(0.2, 0.7, 0.2, 1); }
 .road-tempo.back .tempo { transform: scaleX(-1); }
+@keyframes roll-in { from { transform: translateX(calc(-50% - 130px)); } }
 
-/* Large: road, then a row of labels under the stops */
-.route-lg { display: grid; gap: 4px; }
-.route-lg .road { height: 84px; }
-.route-lg .tarmac { bottom: 10px; height: 30px; border-radius: 8px; }
-.route-lg .tarmac::after { content: ''; position: absolute; left: 12px; right: 12px; top: 50%; margin-top: -1.5px; border-top: 3px dashed var(--marigold); }
-.route-lg .house { bottom: 8px; width: 46px; height: 46px; z-index: 2; }
-.route-lg .road-tempo { bottom: 16px; }
+.barrier { bottom: 24px; width: 52px; height: 14px; border-radius: 2px; background: repeating-linear-gradient(-45deg, var(--red) 0 8px, #fffaf0 8px 16px); outline: 1.5px solid var(--red-deep); outline-offset: -1px; }
+.barrier::before, .barrier::after { content: ''; position: absolute; top: 14px; width: 4px; height: 13px; background: var(--red-deep); }
+.barrier::before { left: 6px; }
+.barrier::after { right: 6px; }
 
-/* A milestone: white stone with a painted top, numbered like the ones on Indian highways. */
-.milestone {
-  --top: var(--paper);
-  position: absolute; left: calc((var(--i) + 0.5) * 20%); bottom: 0; z-index: 2; transform: translateX(-50%);
-  width: 28px; height: 34px; padding-bottom: 2px; display: grid; place-items: end center;
-  border: 2.5px solid var(--ink); border-radius: 14px 14px 3px 3px;
-  background: linear-gradient(var(--top) 0 48%, var(--paper) 48%);
-  font: 800 14px/1 var(--display); color: var(--ink);
-}
-.milestone.done { --top: var(--green); }
-.milestone.stalled, .milestone.failed { --top: var(--vermilion); }
-.milestone.desk { --top: var(--blue); }
-.milestone.ended { --top: var(--ink-3); }
-.milestone.todo { border-style: dashed; border-color: var(--line-strong); color: var(--ink-3); }
-
-/* Road barrier just before the stop where the rescue is stuck */
-.barrier {
-  position: absolute; left: calc((var(--i) + 0.15) * 20%); transform: translateX(-50%); z-index: 2;
-  bottom: 32px; width: 46px; height: 13px; border: 2px solid var(--ink); border-radius: 3px;
-  background: repeating-linear-gradient(-45deg, var(--vermilion) 0 7px, var(--paper) 7px 14px);
-}
-.barrier::before, .barrier::after { content: ''; position: absolute; top: 9px; width: 3px; height: 13px; background: var(--ink); }
-.barrier::before { left: 4px; }
-.barrier::after { right: 4px; }
-
-.route-lg .stops { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.route-lg .stop { display: grid; align-content: start; justify-items: center; text-align: center; padding: 0 4px; }
-.stop-label { font-weight: 600; font-size: 15px; line-height: 1.15; }
+.stops { list-style: none; margin: 0; padding: 8px 0 10px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.stop { display: grid; align-content: start; justify-items: center; text-align: center; padding: 0 6px; font-size: 14px; line-height: 1.25; }
+.stop-label { font-weight: 600; }
 .stop.todo .stop-label { color: var(--ink-3); font-weight: 400; }
-.stop-time { font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
-.stop-note { font-size: 13px; font-weight: 600; line-height: 1.2; color: var(--ink-2); }
-.stop.stalled .stop-note, .stop.failed .stop-note { color: var(--vermilion); }
+.stop-time, .stop-note { font-size: 13px; color: var(--ink-3); }
+.stop-note { font-weight: 600; color: var(--ink-2); }
+.stop.stalled .stop-note, .stop.failed .stop-note { color: var(--red); }
 .stop.desk .stop-note { color: var(--blue); }
-.route.rescued .stop:last-child .stop-note { color: var(--green-text); }
-
-/* Small, for list rows: a short road, the tempo, the house. No motion here, so a long list stays calm. */
-.route-sm { display: inline-block; width: 132px; flex-shrink: 0; }
-.route-sm .road { height: 30px; }
-.route-sm .tarmac { bottom: 2px; height: 6px; border-radius: 3px; }
-.route-sm .house { bottom: 1px; width: 22px; height: 22px; }
-.route-sm .road-tempo { bottom: 2px; }
-.route-sm .barrier { bottom: 9px; width: 15px; height: 9px; border-width: 1.5px; background: repeating-linear-gradient(-45deg, var(--vermilion) 0 3px, var(--paper) 3px 6px); }
-.route-sm .barrier::before, .route-sm .barrier::after { display: none; }
-.route-sm .tempo * { animation: none !important; }
-
-/* Tempo motion: wheels turn and the body bobs while driving; the z's float while asleep. */
-.t-driving .t-wheel { animation: spin 0.8s linear infinite; }
-.t-driving .t-body { animation: bob 0.45s ease-in-out infinite alternate; }
-.t-driving .t-speed { animation: bob 0.3s ease-in-out infinite alternate; }
-.t-asleep .t-zz { animation: drift 1.6s ease-in-out infinite alternate; }
-.road.still .tempo * { animation: none; }
-@keyframes spin { to { transform: rotate(360deg); } }
-@keyframes bob { to { transform: translateY(-1.5px); } }
-@keyframes drift { to { transform: translate(2px, -3px); } }
+.stop.done .stop-note { color: var(--green); }
 
 @media (max-width: 860px) {
-  .route-lg .road { height: 70px; }
-  .route-lg .tarmac { height: 24px; }
-  .route-lg .road-tempo { bottom: 13px; }
-  .route-lg .road-tempo .tempo { width: 56px; height: auto; }
-  .route-lg .house { width: 38px; height: 38px; }
-  .milestone { width: 24px; height: 30px; font-size: 13px; }
-  .barrier { width: 34px; bottom: 24px; }
-  .stop-label { font-size: 13px; }
-  .stop-note { font-size: 12px; }
+  .road { height: 128px; }
+  .lane { bottom: 15px; }
+  .prop, .prop.palm { bottom: 36px; }
+  .prop.palm { left: 22%; height: 66px; }
+  .prop.stall, .prop.tree { display: none; }
+  .prop.casa { left: 88%; height: 84px; }
+  .milestone { bottom: 34px; }
+  .milestone svg { width: 28px; height: 35px; }
+  .road-tempo .tempo { width: 92px; height: auto; }
+  /* No room for the barrier between two stops here; the red milestone and its label say the same. */
+  .barrier { display: none; }
+  .stop { font-size: 12.5px; padding: 0 3px; }
+  .stop-time, .stop-note { font-size: 12px; }
 }

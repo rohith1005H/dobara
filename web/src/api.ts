@@ -64,25 +64,26 @@ export type Chat = { brand: string; customerFirstName: string; status: Status; m
 
 // Labels shared by several screens.
 export const REASONS: Record<string, string> = {
-  CUSTOMER_NOT_REACHABLE: 'Not reachable',
-  ADDRESS_ISSUE: 'Address issue',
-  FUTURE_DELIVERY_REQUESTED: 'Wants later date',
-  COD_NOT_READY: 'COD not ready',
+  CUSTOMER_NOT_REACHABLE: 'Nobody reachable',
+  ADDRESS_ISSUE: 'Address problem',
+  FUTURE_DELIVERY_REQUESTED: 'Wants a later day',
+  COD_NOT_READY: 'Cash not ready',
   CUSTOMER_REFUSED: 'Refused',
 }
-// The one list of chat languages. Adding Telugu later = one line here (te: 'తెలుగు')
-// plus backend templates; fonts for Telugu script are already in styles.css.
-export const LANGS = { en: 'English', hinglish: 'Hinglish', hi: 'हिन्दी', ta: 'தமிழ்' } as const
+// The one list of chat languages. A new one needs a line here, its words in CHAT_UI, and a font in fonts.ts.
+export const LANGS = { en: 'English', hinglish: 'Hinglish', hi: 'हिन्दी', ta: 'தமிழ்', te: 'తెలుగు' } as const
 export type Lang = keyof typeof LANGS
 // Words on the customer chat screen around the messages, chosen by the language the bot writes in.
 // `slots` and `answers` are quick replies; they send plain text, exactly as if typed.
-// Telugu later: add a `te` entry. Hindi, Hinglish and Tamil wording needs a native speaker's review.
+// `booked` titles the card shown when a delivery is sorted. The non-English wording needs a native speaker's review.
 export const CHAT_UI = {
   en: {
     locale: 'en-IN', sub: 'Delivery update', intro: 'Messages about your order. Reply STOP to stop them.',
     placeholder: 'Type a message', send: 'Send', today: 'Today', yesterday: 'Yesterday',
     ended: 'This chat has ended', endedSub: 'Thank you for replying.', optedOut: 'Messages stopped',
     optedOutSub: 'You will not get more messages from us about this order.',
+    booked: 'All set', booked2: 'We’re on our way back to you.', offline: 'No internet. Your message will wait here.',
+    badLink: 'This link has expired', badLinkSub: 'Open the newest link we sent you, or reply to that message.', notLoaded: 'The chat didn’t load', notLoadedSub: 'Check your internet and try again.', again: 'Try again',
     notSent: 'Not sent. Tap to try again.', team: 'Support team', typing: 'Typing…',
     slots: ['Tomorrow morning', 'Tomorrow evening'], answers: ['Yes', 'No'],
     stop: 'Stop messages', stopAsk: 'Stop all messages about this order?', stopYes: 'Yes, stop them', cancel: 'Keep them',
@@ -92,6 +93,8 @@ export const CHAT_UI = {
     placeholder: 'Message likhein', send: 'Bhejein', today: 'Aaj', yesterday: 'Kal',
     ended: 'Yeh chat khatam ho gayi', endedSub: 'Jawab dene ke liye dhanyavaad.', optedOut: 'Messages band',
     optedOutSub: 'Is order ke baare mein hum aapko ab message nahi karenge.',
+    booked: 'Ho gaya', booked2: 'Hum aapke paas dobara aa rahe hain.', offline: 'Internet nahi hai. Aapka message yahin rukega.',
+    badLink: 'Yeh link purana hai', badLinkSub: 'Humne jo naya link bheja hai, use kholein.', notLoaded: 'Chat nahi khuli', notLoadedSub: 'Internet check karke dobara koshish karein.', again: 'Dobara koshish karein',
     notSent: 'Nahi gaya. Dobara bhejne ke liye tap karein.', team: 'Support team', typing: 'Likh rahe hain…',
     slots: ['kal subah', 'kal shaam'], answers: ['haan', 'nahi'],
     stop: 'Messages band karein', stopAsk: 'Is order ke sabhi messages band karein?', stopYes: 'Haan, band karein', cancel: 'Rehne dein',
@@ -101,6 +104,8 @@ export const CHAT_UI = {
     placeholder: 'संदेश लिखें', send: 'भेजें', today: 'आज', yesterday: 'कल',
     ended: 'यह चैट समाप्त हो गई', endedSub: 'जवाब देने के लिए धन्यवाद।', optedOut: 'संदेश बंद',
     optedOutSub: 'इस ऑर्डर के बारे में हम आपको अब संदेश नहीं भेजेंगे।',
+    booked: 'हो गया', booked2: 'हम आपके पास दोबारा आ रहे हैं।', offline: 'इंटरनेट नहीं है। आपका संदेश यहीं रहेगा।',
+    badLink: 'यह लिंक पुराना है', badLinkSub: 'हमने जो नया लिंक भेजा है, उसे खोलें।', notLoaded: 'चैट नहीं खुली', notLoadedSub: 'इंटरनेट देखकर फिर कोशिश करें।', again: 'फिर कोशिश करें',
     notSent: 'नहीं भेजा गया। फिर से भेजने के लिए टैप करें।', team: 'सहायता टीम', typing: 'लिख रहे हैं…',
     slots: ['कल सुबह', 'कल शाम'], answers: ['हाँ', 'नहीं'],
     stop: 'संदेश बंद करें', stopAsk: 'इस ऑर्डर के सभी संदेश बंद करें?', stopYes: 'हाँ, बंद करें', cancel: 'रहने दें',
@@ -110,35 +115,48 @@ export const CHAT_UI = {
     placeholder: 'செய்தியை எழுதவும்', send: 'அனுப்பு', today: 'இன்று', yesterday: 'நேற்று',
     ended: 'இந்த உரையாடல் முடிந்தது', endedSub: 'பதில் அளித்ததற்கு நன்றி.', optedOut: 'செய்திகள் நிறுத்தப்பட்டன',
     optedOutSub: 'இந்த ஆர்டர் பற்றி இனி உங்களுக்கு செய்தி அனுப்ப மாட்டோம்.',
+    booked: 'முடிந்தது', booked2: 'உங்களிடம் மீண்டும் வருகிறோம்.', offline: 'இணையம் இல்லை. உங்கள் செய்தி இங்கேயே இருக்கும்.',
+    badLink: 'இந்த இணைப்பு பழையது', badLinkSub: 'நாங்கள் அனுப்பிய புதிய இணைப்பைத் திறக்கவும்.', notLoaded: 'உரையாடல் திறக்கவில்லை', notLoadedSub: 'இணையத்தைச் சரிபார்த்து மீண்டும் முயலவும்.', again: 'மீண்டும் முயல்க',
     notSent: 'அனுப்பப்படவில்லை. மீண்டும் முயல தட்டவும்.', team: 'உதவிக் குழு', typing: 'எழுதுகிறது…',
     slots: ['நாளை காலை', 'நாளை மாலை'], answers: ['ஆம்', 'இல்லை'],
     stop: 'செய்திகளை நிறுத்து', stopAsk: 'இந்த ஆர்டர் பற்றிய எல்லா செய்திகளையும் நிறுத்தவா?', stopYes: 'ஆம், நிறுத்து', cancel: 'வேண்டாம்',
+  },
+  te: {
+    locale: 'te-IN', sub: 'డెలివరీ సమాచారం', intro: 'మీ ఆర్డర్ గురించిన సందేశాలు. ఆపడానికి STOP అని పంపండి.',
+    placeholder: 'సందేశం రాయండి', send: 'పంపు', today: 'ఈరోజు', yesterday: 'నిన్న',
+    ended: 'ఈ చాట్ ముగిసింది', endedSub: 'సమాధానం ఇచ్చినందుకు ధన్యవాదాలు.', optedOut: 'సందేశాలు ఆపేశాం',
+    optedOutSub: 'ఈ ఆర్డర్ గురించి ఇకపై మీకు సందేశాలు పంపము.',
+    booked: 'అయిపోయింది', booked2: 'మేము మళ్ళీ మీ దగ్గరికి వస్తున్నాం.', offline: 'ఇంటర్నెట్ లేదు. మీ సందేశం ఇక్కడే ఉంటుంది.',
+    badLink: 'ఈ లింక్ పాతది', badLinkSub: 'మేము పంపిన కొత్త లింక్ తెరవండి.', notLoaded: 'చాట్ తెరుచుకోలేదు', notLoadedSub: 'ఇంటర్నెట్ చూసి మళ్ళీ ప్రయత్నించండి.', again: 'మళ్ళీ ప్రయత్నించండి',
+    notSent: 'పంపలేదు. మళ్ళీ పంపడానికి నొక్కండి.', team: 'సహాయ బృందం', typing: 'రాస్తున్నారు…',
+    slots: ['రేపు ఉదయం', 'రేపు సాయంత్రం'], answers: ['అవును', 'వద్దు'],
+    stop: 'సందేశాలు ఆపండి', stopAsk: 'ఈ ఆర్డర్ గురించి అన్ని సందేశాలు ఆపాలా?', stopYes: 'అవును, ఆపండి', cancel: 'వద్దు',
   },
 } satisfies Record<Lang, Record<string, string | string[]>>
 
 export const STATUSES: Record<Status, string> = {
   needs_human: 'Needs a person',
-  human: 'Taken over',
-  active: 'Active',
-  awaiting_customer: 'Waiting on customer',
-  resolved: 'Resolved',
+  human: 'Desk has it',
+  active: 'Bot is chatting',
+  awaiting_customer: 'Waiting for a reply',
+  resolved: 'Sorted',
   closed: 'Closed',
   opted_out: 'Opted out',
 }
 export const OUTCOMES: Record<Outcome, string> = {
-  reattempt: 'Re-attempt booked',
-  address_update: 'Address updated',
-  prepaid: 'Switched to prepaid',
-  rto: 'Return to origin',
-  refused_abuse: 'Closed: abuse',
+  reattempt: 'New slot booked',
+  address_update: 'Address fixed',
+  prepaid: 'Switched to online payment',
+  rto: 'Going back to the seller',
+  refused_abuse: 'Closed after abuse',
   no_reply: 'No reply',
-  opted_out: 'Opted out',
+  opted_out: 'Asked us to stop',
 }
 export const ACTIONS: Record<Action, string> = {
-  reattempt: 'Book a re-attempt',
-  address_update: 'Update address',
-  prepaid: 'Switch to prepaid',
-  rto: 'Mark return to origin',
+  reattempt: 'Book a new slot',
+  address_update: 'Fix the address',
+  prepaid: 'Switch to online payment',
+  rto: 'Send it back to the seller',
 }
 
 export class ApiError extends Error {
@@ -159,7 +177,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
       credentials: 'same-origin',
     })
   } catch {
-    throw new ApiError(0, 'NETWORK', 'Cannot reach the server. Check your connection and try again.')
+    throw new ApiError(0, 'NETWORK', 'Can’t reach the server. Check your connection and try again.')
   }
   if (res.status === 401 && !path.startsWith('/chat/') && path !== '/login') {
     const next = location.pathname + location.search
@@ -179,10 +197,15 @@ export const fmtTime = (iso: string) =>
 export const fmtDateTime = (iso: string) =>
   new Date(iso).toLocaleString('en-IN', { timeZone: IST, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
 
+// Rupees with Indian digit grouping: ₹1,49,999. `paise` keeps two decimals.
+export const rupees = (n: number, paise = false) =>
+  '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: paise ? 2 : 0, maximumFractionDigits: paise ? 2 : 0 })
+
 // "4 min", "2 h", "3 d": how long ago, for the conversation list.
 export function ago(iso: string | null, now = Date.now()) {
   if (!iso) return ''
   const m = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000))
+  if (m < 1) return 'now'
   if (m < 60) return m + ' min'
   if (m < 60 * 24) return Math.round(m / 60) + ' h'
   return Math.round(m / 1440) + ' d'

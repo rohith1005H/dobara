@@ -1,53 +1,40 @@
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore, useState } from 'react'
 import { api } from './api.ts'
 import { navigate } from './router.tsx'
-import { Route, STOP_LABELS, type Stop } from './Route.tsx'
-import { Tempo } from './Tempo.tsx'
+import { Scene } from './art/Scene.tsx'
+import { PAINT, type Paint } from './art/brush.ts'
+import { Petal } from './art/ornament.tsx'
+import { Wordmark } from './art/Wordmark.tsx'
 
-// A made-up rescue that the tempo drives through under the sign-in board.
-const EXAMPLE = [
-  { at: '10:41', text: 'The courier could not reach Asha. Cash on delivery, ₹749.' },
-  { at: '10:43', text: 'The bot writes in Hinglish: “Aapka order aaj deliver nahi ho paya. Kab theek rahega?”' },
-  { at: '10:51', text: 'Asha replies: “kal shaam theek hai”.' },
-  { at: '10:51', text: 'The bot restates “tomorrow, evening” and Asha says “haan”.' },
-  { at: '10:52', text: 'Re-attempt saved in the TMS. The parcel gets another go tomorrow evening.' },
-]
-
-function useExampleStep() {
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches
-  const [step, setStep] = useState(still ? EXAMPLE.length : 1)
-  useEffect(() => {
-    if (still) return
-    // One stop every 2 s; hold the rescued state a little longer, then start again.
-    const t = setTimeout(() => setStep((s) => (s >= EXAMPLE.length ? 1 : s + 1)), step >= EXAMPLE.length ? 4500 : 2000)
-    return () => clearTimeout(t)
-  }, [step, still])
-  return step
-}
+const wideQuery = matchMedia('(min-width: 861px)')
+const useWide = () => useSyncExternalStore((cb) => (wideQuery.addEventListener('change', cb), () => wideQuery.removeEventListener('change', cb)), () => wideQuery.matches)
 
 export function Login({ next }: { next: string }) {
+  const wide = useWide()
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const step = useExampleStep()
   // Only follow local paths after login, never another site.
   const target = next.startsWith('/') && !next.startsWith('//') ? next : '/'
-  const stops: Stop[] = STOP_LABELS.map((label, i) => ({
-    label,
-    at: EXAMPLE[i].at,
-    state: i < step ? 'done' : i === step ? 'waiting' : 'todo',
-  }))
 
   return (
     <main className="login">
-      <div className="band" />
-      <div className="scene">
-        <Flower className="phool phool-left" />
-        <Flower className="phool phool-right" />
+      <title>Sign in to Dobara</title>
+      <div className="street"><Scene wide={wide} /></div>
+      <p className="sr-only">
+        The painted street shows what Dobara does: a delivery finds nobody home, Dobara messages the customer in their language, they
+        pick a time, and the parcel goes again.
+      </p>
+      <div className="hoarding">
+        <span className="legs" aria-hidden="true"><i /><i /></span>
+        <Crown />
         <form
-          className="signboard"
+          className="sign-form"
+          noValidate
           onSubmit={async (e) => {
             e.preventDefault()
+            if (busy) return
+            if (!password) return setError('Type the desk password first.')
             setBusy(true)
             setError(null)
             try {
@@ -55,56 +42,51 @@ export function Login({ next }: { next: string }) {
               navigate(target, true)
             } catch (err) {
               const status = (err as { status?: number }).status
-              setError(status === 401 || status === 403 ? 'That password is not right. Check it and try again.' : (err as Error).message)
+              setError(status === 401 || status === 403 ? 'That’s not the desk password. Check it and try again.' : (err as Error).message)
               setBusy(false)
             }
           }}
         >
-          <h1 className="login-title">
-            <Tempo width={70} /> Dobara
-          </h1>
-          <p className="login-sub">NDR rescue for Dellivery</p>
-          <p className="login-line">When a delivery fails, Dobara chats with the customer in their own language and books another try.</p>
+          <p className="pitch">When a delivery fails, Dobara messages the customer in their own language and gets the parcel moving&nbsp;again.</p>
           <label htmlFor="password">Desk password</label>
           <input
             id="password"
             type="password"
             autoComplete="current-password"
-            autoFocus
+            autoFocus={wide}
             required
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value)
+              setError(null)
+            }}
             aria-invalid={!!error}
             aria-describedby={error ? 'login-error' : 'login-hint'}
           />
           {error && <p id="login-error" className="inline-error" role="alert">{error}</p>}
-          <button className="btn primary wide" disabled={busy || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
-          <p id="login-hint" className="muted">The shared demo password is in the project README.</p>
+          <button className="btn primary wide" aria-busy={busy}>{busy ? 'Opening the desk…' : 'Sign in'}</button>
+          <p id="login-hint" className="hint">Judging? The demo password is in the&nbsp;README.</p>
         </form>
-
-        <figure className="example">
-          <figcaption aria-live="off">
-            <b>Example rescue, {EXAMPLE[step - 1].at}:</b> {EXAMPLE[step - 1].text}
-          </figcaption>
-          <Route stops={stops} size="lg" formatTime={(t) => t} />
-        </figure>
       </div>
-      <div className="band" />
     </main>
   )
 }
 
-// The flower painted on truck panels: six round petals around a centre. Decoration only.
-function Flower({ className }: { className: string }) {
-  const petals = ['#d9381e', '#1f4fb5', '#2f9e44', '#d9381e', '#1f4fb5', '#2f9e44']
+// The arched board on top of the hoarding, like the crown over a truck's cab, with petals hanging under it.
+function Crown() {
+  const paints: Paint[] = ['red', 'marigold', 'teal', 'pink']
+  const row = (n: number, y: number, length: number, shift: number) =>
+    Array.from({ length: n }, (_, i) => <g key={i + '-' + y} transform={`translate(${16 + (i + shift) * (428 / (n - 1 + shift * 2))} ${y}) rotate(180)`}><Petal length={length} width={34} paint={paints[(i + (shift ? 2 : 0)) % 4]} seed={i + y} comb={5} /></g>)
   return (
-    <svg className={className} viewBox="-50 -50 100 100" aria-hidden="true">
-      {petals.map((fill, i) => {
-        const a = (i * Math.PI) / 3
-        return <circle key={i} cx={27 * Math.cos(a)} cy={27 * Math.sin(a)} r="17" fill={fill} stroke="#1b1510" strokeWidth="4" />
-      })}
-      <circle r="15" fill="#fff" stroke="#1b1510" strokeWidth="4" />
-      <circle r="6" fill="#1b1510" />
+    <svg className="crown" viewBox="0 0 460 214">
+      <h1 className="sr-only">Dobara</h1>
+      {row(16, 152, 46, 0)}
+      {row(15, 146, 36, 0.5)}
+      <path d="M2 158V66Q230 -58 458 66V158Z" fill={PAINT.red.shade} stroke={PAINT.red.line} strokeWidth="2.5" />
+      <path d="M9 151V70Q230 -46 451 70V151Z" fill={PAINT.marigold.base} />
+      <path d="M14 146V74Q230 -38 446 74V146Z" fill={PAINT.blue.shade} />
+      <path d="M20 140V78Q230 -30 440 78V140Z" fill="none" stroke={PAINT.blue.light} strokeWidth="1.2" />
+      <g transform="translate(58 34)"><Wordmark height={108} /></g>
     </svg>
   )
 }

@@ -1,0 +1,47 @@
+/* Sign-in: the painted street fills the page; the sign-in is a hoarding standing in it. */
+.login { position: relative; min-height: 100dvh; display: block; overflow: hidden; background: #0c3352; }
+.login .street { position: absolute; inset: 0; }
+.scene { display: block; width: 100%; height: 100%; }
+
+.hoarding { position: absolute; left: clamp(24px, 5.2vw, 110px); bottom: 118px; width: 404px; z-index: 1; }
+.hoarding .crown { display: block; width: calc(100% + 28px); margin: 0 -14px -13px; height: auto; position: relative; z-index: 1; overflow: visible; }
+.hoarding .legs { position: absolute; left: 0; right: 0; top: 60%; bottom: -46px; z-index: -1; }
+.hoarding .legs i { position: absolute; top: 0; bottom: 0; width: 18px; background: linear-gradient(90deg, #9c6030 0 6px, #6f3f16 6px); }
+.hoarding .legs i:first-child { left: 40px; }
+.hoarding .legs i:last-child { right: 40px; }
+.sign-form { display: grid; gap: 10px; padding: 34px 32px 26px; background: #fffaf0; border: 2px solid var(--red-deep); border-radius: 0 0 6px 6px; box-shadow: inset 0 0 0 5px #fffaf0, inset 0 0 0 7px var(--marigold); }
+.sign-form .pitch { font-size: 19px; line-height: 1.35; margin-bottom: 6px; }
+.sign-form input { min-height: 48px; font-size: 18px; }
+.sign-form .hint { font-size: 14px; color: var(--ink-2); }
+
+/* The story on the street */
+.story-tempo { transition: transform 0ms cubic-bezier(0.45, 0.05, 0.25, 1); }
+.sign-text { font-family: var(--display); }
+.beat { font-family: var(--display); fill: #a99fd6; transition: fill 400ms; }
+.beat.on { fill: #ffd15c; }
+.say { transform-box: fill-box; transform-origin: 50% 100%; animation: pop 420ms cubic-bezier(0.3, 1.5, 0.5, 1); }
+.say path { fill: #fffaf0; stroke: var(--teal); stroke-width: 2.5; stroke-linejoin: round; }
+.say-asha path { stroke: #c42f6d; }
+.say text { font-family: var(--text); font-weight: 600; fill: var(--ink); }
+@keyframes pop { from { transform: scale(0.4); opacity: 0; } }
+.home-lit, .home-door-light, .asha { opacity: 0; transition: opacity 500ms; }
+.home.lit .home-lit { opacity: 1; }
+.home.open .home-door-light, .home.open .asha { opacity: 1; }
+.door-leaf { transform-origin: 0 0; transition: transform 600ms var(--ease); }
+.home.open .door-leaf { transform: scaleX(0.13); }
+.chai-steam { transform-box: fill-box; transform-origin: bottom; animation: steam 3s ease-in-out infinite; }
+
+/* Short laptop screens: a smaller board, so the road below it stays visible. */
+@media (min-width: 861px) and (max-height: 800px) {
+  .hoarding { width: 360px; bottom: 100px; }
+  .sign-form { padding: 28px 28px 20px; gap: 8px; }
+  .sign-form .pitch { font-size: 17px; }
+}
+@media (max-width: 860px) {
+  .login { display: flex; flex-direction: column; align-items: center; min-height: max(100dvh, 740px); }
+  .hoarding { position: relative; left: auto; bottom: auto; width: min(100% - 48px, 400px); margin-top: 22px; }
+  .hoarding .legs { bottom: -150px; top: 90%; }
+  .hoarding .legs i { width: 12px; }
+  .sign-form { padding: 28px 22px 20px; gap: 8px; }
+  .sign-form .pitch { font-size: 17px; margin-bottom: 2px; }
+}

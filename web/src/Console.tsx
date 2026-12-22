@@ -4,8 +4,7 @@ import { Link, navigate } from './router.tsx'
 import { Icon } from './icons.tsx'
 import { MetricsBand, type LiveMode } from './Metrics.tsx'
 import { ConversationView, StatusBadge } from './Conversation.tsx'
-import { Route, routeFromSummary } from './Route.tsx'
-import { Tempo } from './Tempo.tsx'
+import { Tempo } from './art/Tempo.tsx'
 
 type SetParams = (changes: Record<string, string | null>, push?: boolean) => void
 
@@ -29,6 +28,7 @@ export function Console({ url }: { url: URL }) {
 
   return (
     <div className={'console' + (selected ? ' has-selection' : '')}>
+      <title>Dobara console</title>
       <MetricsBand
         range={params.get('range') || 'today'}
         version={live.version}
@@ -43,12 +43,10 @@ export function Console({ url }: { url: URL }) {
         ) : (
           <section className="pane detail-empty">
             <div className="empty">
-              <Tempo width={120} />
-              <h2>Pick a conversation</h2>
-              <p>You will see the chat, the road the rescue has travelled and every write to the TMS.</p>
-              <p className="keys">
-                <kbd>j</kbd> <kbd>k</kbd> next and previous · <kbd>/</kbd> search
-              </p>
+              <Tempo mood="waiting" width={300} />
+              <h2>Pick a parcel to follow</h2>
+              <p>You’ll see the chat, how far the rescue has got, and every change saved in TMS.</p>
+              <p className="keys"><kbd>j</kbd> <kbd>k</kbd> move through the list <kbd>/</kbd> search</p>
             </div>
           </section>
         )}
@@ -94,7 +92,8 @@ export function useLive() {
   return { version, mode, refresh: () => setVersion((v) => v + 1) }
 }
 
-const STATUS_CHIPS = [null, 'needs_human', 'human', 'active', 'awaiting_customer', 'resolved', 'opted_out', 'closed'] as const
+// The three views the desk switches between all day; every other status is under "More filters".
+const TABS = [[null, 'All'], ['needs_human', 'Needs a person'], ['human', 'Desk has it']] as const
 const FILTER_KEYS = ['status', 'reason', 'brand', 'language', 'q'] as const
 type Page = { items: ConversationSummary[]; nextCursor: string | null }
 
@@ -170,6 +169,8 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
     return '/?' + next.toString()
   }
   const filtered = FILTER_KEYS.some((k) => params.get(k))
+  const inTabs = TABS.some(([value]) => value === status)
+  const moreSet = ['reason', 'brand', 'language'].filter((k) => params.get(k)).length + (inTabs ? 0 : 1)
 
   return (
     <section className="pane list-pane" aria-label="Conversations">
@@ -187,26 +188,22 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
           />
           <kbd aria-hidden="true">/</kbd>
         </label>
-        <div className="chip-row" role="group" aria-label="Status">
-          {STATUS_CHIPS.map((s) => (
-            <button
-              key={s ?? 'all'}
-              className={'chip' + (s === 'needs_human' ? ' chip-alert' : '')}
-              aria-pressed={status === s}
-              onClick={() => set({ status: s })}
-            >
-              {s === 'needs_human' && <Icon name="hand" size={13} />}
-              {s ? STATUSES[s] : 'All'}
-            </button>
+        <div className="segmented tabs" role="group" aria-label="Show">
+          {TABS.map(([value, label]) => (
+            <button key={label} className={value === 'needs_human' ? 'alert' : undefined} aria-pressed={status === value} onClick={() => set({ status: value })}>{label}</button>
           ))}
         </div>
-        <div className="select-row">
-          <Select label="Reason" value={params.get('reason')} onChange={(v) => set({ reason: v })} options={Object.entries(REASONS)} />
-          <Select label="Brand" value={params.get('brand')} onChange={(v) => set({ brand: v })} options={(brands.data ?? []).map((b) => [b.brand, b.brand])} />
-          <Select label="Language" value={params.get('language')} onChange={(v) => set({ language: v })} options={Object.entries(LANGS)} />
-        </div>
+        <details className="more-filters" open={moreSet > 0 || undefined}>
+          <summary>More filters{moreSet > 0 && ` (${moreSet} on)`}</summary>
+          <div className="select-grid">
+            <Select label="Any status" value={params.get('status')} onChange={(v) => set({ status: v })} options={Object.entries(STATUSES)} />
+            <Select label="Any reason" value={params.get('reason')} onChange={(v) => set({ reason: v })} options={Object.entries(REASONS)} />
+            <Select label="Any brand" value={params.get('brand')} onChange={(v) => set({ brand: v })} options={(brands.data ?? []).map((b) => [b.brand, b.brand])} />
+            <Select label="Any language" value={params.get('language')} onChange={(v) => set({ language: v })} options={Object.entries(LANGS)} />
+          </div>
+        </details>
         <div className="list-meta">
-          <span>{list.loading && !list.data ? 'Loading…' : `${items.length}${cursor ? '+' : ''} conversations`}</span>
+          <span>{list.loading && !list.data ? 'Loading…' : `${items.length.toLocaleString('en-IN')}${cursor ? '+' : ''} ${items.length === 1 ? 'conversation' : 'conversations'}`}</span>
           {filtered && (
             <button
               className="link"
@@ -223,7 +220,7 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
 
       {list.error && (
         <div className="inline-error banner" role="alert">
-          Conversations did not load: {list.error.message} <button className="link" onClick={list.reload}>Try again</button>
+          The list didn’t load. {list.error.message} <button className="link" onClick={list.reload}>Try again</button>
         </div>
       )}
       {list.loading && !list.data && !list.error && <ListSkeleton />}
@@ -231,14 +228,15 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
         <div className="empty">
           {filtered ? (
             <>
-              <h2>Nothing matches</h2>
-              <p>No conversation fits these filters right now.</p>
+              {status === 'needs_human' && <Tempo mood="asleep" width={210} />}
+              <h2>{status === 'needs_human' ? 'All clear. Chai time.' : 'Nothing matches'}</h2>
+              <p>{status === 'needs_human' ? 'Nobody needs a person right now. New ones show up here on their own.' : 'No conversation fits this search and these filters.'}</p>
             </>
           ) : (
             <>
-              <Tempo mood="asleep" width={110} />
-              <h2>All clear. Chai time.</h2>
-              <p>No failed deliveries yet. They appear here as soon as the TMS reports one.</p>
+              <Tempo mood="asleep" width={210} />
+              <h2>No failed deliveries</h2>
+              <p>They show up here as soon as TMS reports one. Or make one yourself and see what happens.</p>
               <Link className="btn primary" href="/demo">Start a demo</Link>
             </>
           )}
@@ -251,23 +249,16 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
             <Link href={hrefFor(c.id)} className={'row s-' + c.status} aria-current={c.id === selected ? 'true' : undefined}>
               <span className="row-top">
                 <span className="name">{c.customerName}</span>
-                <span className="city">{c.city}</span>
-                <time className="when" dateTime={c.lastMessageAt ?? c.createdAt}>{ago(c.lastMessageAt ?? c.createdAt)}</time>
-              </span>
-              <span className="row-mid">
-                <span className="mono">{c.awb}</span>
-                <span>{REASONS[c.reasonCode] ?? c.reasonCode}</span>
-                <span>{c.brand}</span>
-              </span>
-              <span className="row-route">
-                <Route stops={routeFromSummary(c)} size="sm" />
                 <StatusBadge status={c.status} />
               </span>
-              {c.lastMessage && (
-                <span className="row-last" lang={scriptLang(c.lastMessage)}>
-                  {c.lastMessage}
-                </span>
-              )}
+              <span className="row-mid">
+                <span className="clip">{REASONS[c.reasonCode] ?? c.reasonCode}, {c.brand}, {c.city}</span>
+                <time className="when" dateTime={c.lastMessageAt ?? c.createdAt}>{ago(c.lastMessageAt ?? c.createdAt)}</time>
+              </span>
+              <span className="row-last">
+                <span className="mono">{c.awb}</span>
+                {c.lastMessage && <span className="clip" lang={scriptLang(c.lastMessage)}>{c.lastMessage}</span>}
+              </span>
             </Link>
           </li>
         ))}
@@ -276,7 +267,7 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
         <div className="load-more">
           {more?.error && <p className="inline-error">{more.error}</p>}
           <button className="btn" onClick={loadMore} disabled={more?.busy}>
-            {more?.busy ? 'Loading…' : 'Load more'}
+            {more?.busy ? 'Loading…' : 'Show more'}
           </button>
         </div>
       )}

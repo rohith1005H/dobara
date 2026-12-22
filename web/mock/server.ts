@@ -18,21 +18,24 @@ const OPENER: Record<string, string> = {
   en: 'Hi {n}, your {b} order could not be delivered today. Which day and time suits you: morning, afternoon or evening?',
   hinglish: 'Namaste {n}, aapka {b} order aaj deliver nahi ho paya. Kaunsa din aur time theek rahega: subah, dopahar ya shaam?',
   hi: 'नमस्ते {n}, आपका {b} ऑर्डर आज डिलीवर नहीं हो पाया। कौन सा दिन और समय ठीक रहेगा: सुबह, दोपहर या शाम?',
+  te: 'నమస్తే {n}, మీ {b} ఆర్డర్ ఈరోజు డెలివరీ కాలేదు. ఏ రోజు, ఏ సమయం వీలవుతుంది: ఉదయం, మధ్యాహ్నం లేదా సాయంత్రం?',
   ta: 'வணக்கம் {n}, உங்கள் {b} ஆர்டர் இன்று டெலிவரி செய்ய முடியவில்லை. எந்த நாள், எந்த நேரம் வசதி: காலை, மதியம் அல்லது மாலை?',
 }
 const REPLY: Record<string, string> = {
-  en: 'Tomorrow evening works', hinglish: 'kal shaam theek hai', hi: 'कल शाम ठीक है', ta: 'நாளை மாலை சரி',
+  en: 'Tomorrow evening works', hinglish: 'kal shaam theek hai', hi: 'कल शाम ठीक है', ta: 'நாளை மாலை சரி', te: 'రేపు సాయంత్రం సరే',
 }
 const CONFIRM: Record<string, string> = {
   en: 'Please confirm: tomorrow, evening (4 pm to 8 pm). Reply yes to book.',
   hinglish: 'Confirm karein: kal, shaam (4 se 8 baje). Book karne ke liye haan likhein.',
   hi: 'कृपया पुष्टि करें: कल, शाम (4 से 8 बजे)। बुक करने के लिए हाँ लिखें।',
+  te: 'నిర్ధారించండి: రేపు, సాయంత్రం (4 నుండి 8). బుక్ చేయడానికి అవును అని పంపండి.',
   ta: 'உறுதிப்படுத்தவும்: நாளை, மாலை (4 முதல் 8 மணி). பதிவு செய்ய ஆம் என அனுப்பவும்.',
 }
 const DONE: Record<string, string> = {
   en: 'Done. Your delivery is booked for tomorrow evening.',
   hinglish: 'Ho gaya. Aapki delivery kal shaam ke liye book hai.',
   hi: 'हो गया। आपकी डिलीवरी कल शाम के लिए बुक है।',
+  te: 'అయిపోయింది. మీ డెలివరీ రేపు సాయంత్రానికి బుక్ అయింది.',
   ta: 'முடிந்தது. உங்கள் டெலிவரி நாளை மாலைக்கு பதிவு செய்யப்பட்டது.',
 }
 const PEOPLE = [
@@ -40,7 +43,7 @@ const PEOPLE = [
   ['Meena Iyer', 'Coimbatore', 'ta'], ['Arjun Singh', 'Lucknow', 'hinglish'], ['Pooja Nair', 'Bengaluru', 'en'], ['Suresh Kumar', 'Jaipur', 'hi'],
   ['Farhan Qureshi', 'Hyderabad', 'hinglish'], ['Lakshmi Sundaram', 'Chennai', 'ta'], ['Neha Joshi', 'Pune', 'en'], ['Manoj Tiwari', 'Patna', 'hi'],
   ['Divya Menon', 'Bengaluru', 'en'], ['Imran Khan', 'Lucknow', 'hinglish'], ['Anitha Raman', 'Coimbatore', 'ta'], ['Vikram Rathore', 'Jaipur', 'hinglish'],
-  ['Sunita Devi', 'Patna', 'hi'], ['Rohan Kulkarni', 'Pune', 'en'], ['Priya Venkatesh', 'Chennai', 'ta'], ['Amit Verma', 'Delhi', 'hinglish'],
+  ['Sunita Devi', 'Patna', 'hi'], ['Srinivasa Venkata Ramanujacharyulu', 'Hyderabad', 'te'], ['Priya Venkatesh', 'Chennai', 'ta'], ['Amit Verma', 'Delhi', 'hinglish'],
   ['Geeta Mishra', 'Lucknow', 'hi'], ['Siddharth Rao', 'Hyderabad', 'en'], ['Kalaiselvi M', 'Coimbatore', 'ta'], ['Nikhil Agarwal', 'Jaipur', 'hinglish'],
   ['Shabnam Ali', 'Mumbai', 'hinglish'], ['Ramesh Yadav', 'Delhi', 'hi'],
 ]
@@ -75,7 +78,7 @@ function makeConv(i: number, name: string, city: string, language: string, reaso
       c.timeline.push(ev('tms', 'write_failed', t(7 + n), undefined, { action: 'reattempt', idempotencyKey: key, status: 500 }))
     }
     c.timeline.push(ev('agent', 'message_out', t(11), 'We are finalising your booking and will confirm shortly.'))
-    c.timeline.push(ev('system', 'handoff', t(11), 'TMS write did not succeed after 3 tries.', { reason: 'write_failed' }))
+    c.timeline.push(ev('system', 'handoff', t(11), undefined, { reason: 'write_gave_up' }))
   } else if (status === 'needs_human') {
     c.timeline.push(ev('agent', 'message_out', t(5), 'Please confirm: tomorrow, evening (4 pm to 8 pm). Reply yes to book.'))
     c.timeline.push(ev('customer', 'message_in', t(9), 'yes but can the courier call me first? last time he did not come'))
@@ -98,7 +101,7 @@ const convs: Conv[] = Array.from({ length: 26 }, (_, i) => {
   const [name, city, lang] = PEOPLE[i % PEOPLE.length]
   return makeConv(i, name, city, lang, REASONS[i % REASONS.length], STATUSES[i % STATUSES.length], 20 + i * 37)
 })
-const brands = BRANDS.map((brand) => ({ brand, tone: 'friendly', languages: ['en', 'hinglish', 'hi', 'ta'], allowedActions: ['reattempt', 'address_update', 'prepaid', 'rto'] }))
+const brands = BRANDS.map((brand) => ({ brand, tone: 'friendly', languages: ['en', 'hinglish', 'hi', 'ta', 'te'], allowedActions: ['reattempt', 'address_update', 'prepaid', 'rto'] }))
 const streams = new Set<ServerResponse>()
 const changed = (c: Conv) => streams.forEach((s) => s.write(`event: conversation\ndata: ${JSON.stringify({ id: c.id })}\n\n`))
 
@@ -149,7 +152,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         // A tiny fake bot: anything is read as "tomorrow evening"; a yes books it, with one failed try first.
         await new Promise((r) => setTimeout(r, 1200))
         const now = () => new Date().toISOString()
-        if (/^(yes|haan|हाँ|ஆம்)/i.test(body.text.trim()) && c.status === 'active') {
+        if (/^(yes|haan|हाँ|ஆம்|అవును)/i.test(body.text.trim()) && c.status === 'active') {
           const key = c.id + ':reattempt:1'
           c.timeline.push(ev('tms', 'write_attempt', now(), undefined, { action: 'reattempt', idempotencyKey: key, attempt: 1 }))
           c.timeline.push(ev('tms', 'write_failed', now(), undefined, { action: 'reattempt', idempotencyKey: key, status: 500, retryInMs: 800 }))
@@ -221,7 +224,15 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (parts[2] === 'takeover') { c.status = 'human'; c.timeline.push(ev('human', 'takeover', now)) }
   else if (parts[2] === 'release') { c.status = 'active'; c.timeline.push(ev('human', 'release', now)) }
   else if (parts[2] === 'resolve') { c.status = 'resolved'; c.outcome = body.outcome; c.resolvedAt = now; c.timeline.push(ev('human', 'resolved', now, undefined, { outcome: body.outcome })) }
-  else if (parts[2] === 'messages') {
+  else if (parts[2] === 'retry-write') {
+    if (c.timeline.findLast((e) => e.type === 'handoff')?.data?.reason !== 'write_gave_up' || c.status === 'resolved') return fail(409, 'NOTHING_TO_RETRY', 'Nothing is waiting to be sent')
+    const key = c.id + ':reattempt:1'
+    c.timeline.push(ev('human', 'write_requeued', now, undefined, { requeued: 1 }), ev('system', 'write_attempt', now, undefined, { action: 'reattempt', key, attempt: 4 }))
+    c.timeline.push(ev('tms', 'write_ok', now, undefined, { action: 'reattempt', httpStatus: 200, tmsStatus: 'REATTEMPT_SCHEDULED' }), ev('agent', 'message_out', now, DONE[c.language]))
+    Object.assign(c, { status: 'resolved', outcome: 'reattempt', resolvedAt: now })
+    changed(c)
+    return send(202, { requeued: 1 })
+  } else if (parts[2] === 'messages') {
     if (c.status === 'opted_out') return fail(403, 'OPTED_OUT', 'Customer opted out')
     if (c.status !== 'human') return fail(409, 'NOT_TAKEN_OVER', 'Take over the conversation first')
     c.timeline.push(ev('human', 'message_out', now, body.text))

@@ -1,11 +1,12 @@
 // One conversation: the rescue route, the chat, the waybill and the shipment timeline.
 import { Fragment, useEffect, useRef, useState } from 'react'
 import {
-  api, fmtTime, scriptLang, useFetch, LANGS, OUTCOMES, REASONS, STATUSES,
+  api, fmtTime, rupees, scriptLang, useFetch, LANGS, OUTCOMES, REASONS, STATUSES,
   type ConversationDetail, type ConversationSummary, type Outcome, type TimelineEvent,
 } from './api.ts'
 import { Icon, type IconName } from './icons.tsx'
-import { Route, routeFromDetail, isWrite, isWriteFail, isWriteOk } from './Route.tsx'
+import { Route, routeFromDetail } from './Route.tsx'
+import { describeEvent, describeTry, groupTimeline, isWriteFail, isWriteOk, writeGaveUp, type Write } from './events.ts'
 
 const STATUS_ICON: Record<ConversationSummary['status'], IconName> = {
   needs_human: 'hand', human: 'user', active: 'chat', awaiting_customer: 'clock', resolved: 'check', closed: 'x', opted_out: 'bellOff',
@@ -13,14 +14,14 @@ const STATUS_ICON: Record<ConversationSummary['status'], IconName> = {
 export function StatusBadge({ status }: { status: ConversationSummary['status'] }) {
   return (
     <span className={'status s-' + status}>
-      <Icon name={STATUS_ICON[status] ?? 'clock'} size={15} />
+      <Icon name={STATUS_ICON[status] ?? 'clock'} size={16} />
       {STATUSES[status] ?? status}
     </span>
   )
 }
 
 const DONE = ['resolved', 'closed', 'opted_out']
-const WHO: Record<TimelineEvent['actor'], string> = { system: 'System', agent: 'Bot', customer: 'Customer', human: 'Desk', tms: 'TMS' }
+const WHO: Record<TimelineEvent['actor'], string> = { system: 'Dobara', agent: 'Bot', customer: 'Customer', human: 'Desk', tms: 'TMS' }
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' })
 
 export function ConversationView({ id, version, onChanged, onBack }: { id: string; version: number; onChanged: () => void; onBack?: () => void }) {
@@ -64,8 +65,8 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
         {back}
         {error ? (
           <div className="empty" role="alert">
-            <h2>{error.status === 404 ? 'No conversation with this link' : 'The conversation did not load'}</h2>
-            <p>{error.status === 404 ? 'It may belong to another environment. Pick one from the list.' : error.message}</p>
+            <h2>{error.status === 404 ? 'No such conversation' : 'This one didn’t load'}</h2>
+            <p>{error.status === 404 ? 'The link may be old. Pick a conversation from the list.' : error.message}</p>
             {error.status !== 404 && <button className="btn" onClick={reload}>Try again</button>}
           </div>
         ) : (
@@ -81,16 +82,17 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
 
   return (
     <section className="pane detail" aria-label={'Conversation with ' + c.customerName}>
+      <title>{`${c.customerName} · Dobara console`}</title>
       <header className="detail-head">
         {back}
         <div className="who">
           <h2>{c.customerName}</h2>
           <StatusBadge status={c.status} />
-          {c.outcome && <span className="outcome">{OUTCOMES[c.outcome] ?? c.outcome}</span>}
+          <p className="facts-line">
+            {REASONS[c.reasonCode] ?? c.reasonCode} · {c.brand} · <span lang={c.language === 'hinglish' ? 'en' : c.language}>{LANGS[c.language] ?? c.language}</span> · {c.city}
+            {c.outcome && c.outcome !== c.status && <> · {OUTCOMES[c.outcome] ?? c.outcome}</>}
+          </p>
         </div>
-        <p className="facts-line">
-          {REASONS[c.reasonCode] ?? c.reasonCode} · {c.brand} · {LANGS[c.language] ?? c.language} · {c.city}
-        </p>
         <div className="actions">
           {!done && !isHuman && (
             <button className={'btn' + (c.status === 'needs_human' ? ' danger' : ' primary')} disabled={!!busy} onClick={() => act('takeover', 'takeover')}>
@@ -99,7 +101,7 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
           )}
           {isHuman && (
             <button className="btn" disabled={!!busy} onClick={() => act('release', 'release')}>
-              {busy === 'release' ? 'Handing back…' : 'Hand back to bot'}
+              {busy === 'release' ? 'Handing back…' : 'Hand back to the bot'}
             </button>
           )}
           {!done && (
@@ -113,22 +115,29 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
               <label className="select">
                 <span className="sr-only">Outcome</span>
                 <select value={outcome} onChange={(e) => setOutcome(e.target.value)} required>
-                  <option value="">Choose an outcome…</option>
+                  <option value="">Close it as…</option>
                   {(Object.keys(OUTCOMES) as Outcome[]).map((o) => (
                     <option key={o} value={o}>{OUTCOMES[o]}</option>
                   ))}
                 </select>
               </label>
-              <button className="btn" disabled={!!busy || !outcome}>{busy === 'resolve' ? 'Resolving…' : 'Resolve'}</button>
+              <button className="btn" disabled={!!busy || !outcome}>{busy === 'resolve' ? 'Closing…' : 'Close'}</button>
             </form>
           )}
         </div>
         {actionError && <p className="inline-error" role="alert">{actionError}</p>}
       </header>
 
-      <div className="route-band">
-        <Route stops={routeFromDetail(c)} size="lg" formatTime={fmtTime} />
-      </div>
+      {writeGaveUp(c.timeline) && (
+        <div className="stuck-write" role="alert">
+          <p><b>TMS never saved this.</b> The customer said yes, but the change isn’t in the courier’s system.</p>
+          <button className="btn" disabled={!!busy} onClick={() => act('retry', 'retry-write')}>
+            <Icon name="retry" /> {busy === 'retry' ? 'Sending…' : 'Send again'}
+          </button>
+        </div>
+      )}
+
+      <Route stops={routeFromDetail(c)} formatTime={fmtTime} />
 
       <div className="detail-body">
         <div className="thread-col">
@@ -146,11 +155,11 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
             ))}
           </ol>
           {c.status === 'opted_out' ? (
-            <p className="composer-note"><Icon name="bellOff" /> The customer opted out. No more messages can be sent.</p>
+            <p className="composer-note"><Icon name="bellOff" /> The customer asked us to stop, so no more messages can go out.</p>
           ) : done ? (
-            <p className="composer-note"><Icon name="check" /> This conversation is finished.</p>
+            <p className="composer-note"><Icon name="check" /> This one is finished.</p>
           ) : !isHuman ? (
-            <p className="composer-note"><Icon name="chat" /> The bot is handling this chat. Take over to reply yourself.</p>
+            <p className="composer-note"><Icon name="chat" /> {c.status === 'needs_human' ? 'The bot has stepped back. Take over to reply.' : 'The bot has this chat. Take over to reply yourself.'}</p>
           ) : (
             <form
               className="composer"
@@ -164,7 +173,7 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
                 id="reply"
                 rows={2}
                 value={reply}
-                placeholder="Write to the customer. Enter sends, Shift+Enter adds a line."
+                placeholder={`Write to ${c.customerName.split(' ')[0]}. Enter sends, Shift + Enter adds a line.`}
                 onChange={(e) => setReply(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -189,78 +198,48 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
   )
 }
 
-// The shipment as a paper waybill: AWB on top, a perforation, then who and where.
+// The shipment as a paper waybill: number on top, a perforation, then who and where.
+const PAYMENT: Record<string, string> = { COD: 'Cash on delivery', PREPAID: 'Paid online', PREPAID_PENDING: 'Online payment, not paid yet' }
 function Waybill({ c, chatHref }: { c: ConversationDetail; chatHref: string }) {
-  const stamp = c.paymentMode === 'COD' ? `COD ₹${c.codAmount}` : c.paymentMode.replace(/_/g, ' ')
   return (
     <section className="waybill" aria-label="Waybill">
       <div className="waybill-top">
-        <span className="caption">Waybill · {c.brand}</span>
+        <span className="caption">Waybill, {c.brand}</span>
         <span className="awb">{c.awb}</span>
-        <span className="stamp">{stamp}</span>
+        <span className="stamp">{c.paymentMode === 'COD' ? `COD ${rupees(c.codAmount)}` : c.paymentMode === 'PREPAID' ? 'Paid' : 'To pay online'}</span>
       </div>
       <div className="waybill-body">
-        <span className="caption">Deliver to</span>
-        <p className="to-name">{c.customerName} <span className="mono">{c.customerPhoneMasked}</span></p>
         <address>
-          {c.address.line1}
+          <b>{c.customerName}</b> <span className="phone">{c.customerPhoneMasked}</span>
+          <br />{c.address.line1}
           {c.address.landmark && <><br />Near {c.address.landmark}</>}
-          <br />{c.address.city} <span className="pincode">{c.address.pincode}</span>
+          <br />{c.address.city} <b className="pincode">{c.address.pincode}</b>
         </address>
         <dl className="waybill-meta">
-          <div><dt className="caption">Contents</dt><dd>{c.items.map((i) => `${i.name} × ${i.qty}`).join(', ')}</dd></div>
-          <div><dt className="caption">Payment</dt><dd>{c.paymentMode.replace(/_/g, ' ')}</dd></div>
+          <div><dt className="caption">Inside</dt><dd>{c.items.map((i) => `${i.name} × ${i.qty}`).join(', ') || '–'}</dd></div>
+          <div><dt className="caption">Payment</dt><dd>{PAYMENT[c.paymentMode] ?? c.paymentMode.replace(/_/g, ' ')}</dd></div>
         </dl>
         <a className="btn small" href={chatHref} target="_blank" rel="noreferrer">
-          <Icon name="external" /> Open the customer's view
+          <Icon name="external" /> See what the customer sees
         </a>
       </div>
     </section>
   )
 }
 
-// Timeline items: a TMS write and all its retries become one item, keyed by idempotency key.
-type Item = { kind: 'event'; e: TimelineEvent } | { kind: 'write'; key: string; events: TimelineEvent[] }
-function group(events: TimelineEvent[]) {
-  const items: Item[] = []
-  const writes = new Map<string, Item & { kind: 'write' }>()
-  for (const e of events) {
-    if (!isWrite(e)) {
-      items.push({ kind: 'event', e })
-      continue
-    }
-    const key = String(e.data?.idempotencyKey ?? e.data?.key ?? e.id)
-    let g = writes.get(key)
-    if (!g) {
-      g = { kind: 'write', key, events: [] }
-      writes.set(key, g)
-      items.push(g)
-    }
-    g.events.push(e)
-  }
-  return items
-}
-
-const EVENT_ICON: Record<string, IconName> = { ndr: 'truck', parse: 'spark', takeover: 'user', release: 'chat', reminder: 'clock', opt: 'bellOff', resolv: 'check', handoff: 'hand' }
-const iconFor = (type: string) => Object.entries(EVENT_ICON).find(([k]) => type.includes(k))?.[1] ?? 'chat'
-const words = (type: string) => type.replace(/[_.]/g, ' ').replace(/^./, (s) => s.toUpperCase())
-const show = (v: unknown) => (typeof v === 'object' ? JSON.stringify(v) : String(v))
-
 function Timeline({ events }: { events: TimelineEvent[] }) {
-  const items = group(events)
+  const items = groupTimeline(events)
   return (
-    <section className="timeline-card" aria-label="Shipment timeline">
-      <h3 className="caption">Shipment timeline <span>{events.length} events</span></h3>
+    <section className="timeline-card" aria-label="What happened">
+      <h3>What happened</h3>
       <ol className="timeline">
         {items.map((it, i) => {
-          const at = it.kind === 'event' ? it.e.at : it.events[0].at
-          const prev = i > 0 ? items[i - 1] : null
-          const prevAt = prev ? (prev.kind === 'event' ? prev.e.at : prev.events[0].at) : null
-          const sep = !prevAt || day(prevAt) !== day(at) ? <li className="day-sep" aria-hidden="true">{day(at)}</li> : null
+          const at = (x: typeof it) => (x.kind === 'event' ? x.e.at : x.w.events[0].at)
+          const newDay = i === 0 || day(at(items[i - 1])) !== day(at(it))
           return (
-            <Fragment key={it.kind === 'event' ? it.e.id : it.key}>
-              {sep}
-              {it.kind === 'write' ? <WriteItem events={it.events} idemKey={it.key} /> : <EventItem e={it.e} />}
+            <Fragment key={it.kind === 'event' ? it.e.id : it.w.events[0].id}>
+              {newDay && <li className="day-sep">{day(at(it))}</li>}
+              {it.kind === 'write' ? <WriteItem w={it.w} /> : <EventItem e={it.e} />}
             </Fragment>
           )
         })}
@@ -268,6 +247,8 @@ function Timeline({ events }: { events: TimelineEvent[] }) {
     </section>
   )
 }
+
+const show = (v: unknown) => (typeof v === 'object' ? JSON.stringify(v) : String(v))
 
 function EventItem({ e }: { e: TimelineEvent }) {
   // Chat messages are already in the thread, so here they stay quiet: one line.
@@ -279,58 +260,42 @@ function EventItem({ e }: { e: TimelineEvent }) {
       </li>
     )
   }
-  const data = Object.entries(e.data ?? {})
+  const { title, text, tone } = describeEvent(e)
+  const data = Object.entries(e.data ?? {}).filter(([, v]) => v != null && v !== '')
   return (
-    <li className={'ev a-' + e.actor + (/fail|error/i.test(e.type) ? ' bad' : /handoff|reminder|opt/i.test(e.type) ? ' warn' : '')}>
+    <li className={'ev ' + (tone ?? '')}>
       <time dateTime={e.at}>{fmtTime(e.at)}</time>
       <div>
-        <p className="ev-title"><Icon name={iconFor(e.type)} size={14} /> {e.type.includes('parse') ? 'Understood the reply' : words(e.type)} <span className="who">{WHO[e.actor]}</span></p>
-        {e.text && <p className="ev-text" lang={scriptLang(e.text)}>{e.text}</p>}
+        <p className="ev-title">{title}</p>
+        {text && <p className="ev-text" lang={scriptLang(text)}>{text}</p>}
         {data.length > 0 && (
-          <dl className="chips-data">
-            {data.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{show(v)}</dd></div>)}
-          </dl>
+          <details className="raw">
+            <summary>Raw details</summary>
+            <dl>{data.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{show(v)}</dd></div>)}</dl>
+          </details>
         )}
       </div>
     </li>
   )
 }
 
-// One TMS write with every try under it. The shared idempotency key is why a retry
-// can never book the same re-attempt twice.
-function WriteItem({ events, idemKey }: { events: TimelineEvent[]; idemKey: string }) {
-  const ok = events.some(isWriteOk)
-  const failedLast = isWriteFail(events[events.length - 1])
-  const action = String(events[0].data?.action ?? 'write')
-  const tries = events.filter((e) => /attempt|retry/i.test(e.type)).length || events.length
-  const state = ok ? 'ok' : failedLast ? 'bad' : 'pending'
+// One change in TMS with every try under it. Every try carries the same key, so TMS can never apply it twice.
+function WriteItem({ w }: { w: Write }) {
+  const word = w.state === 'ok' ? 'Saved' : w.state === 'bad' ? 'Not saved' : 'Saving…'
   return (
-    <li className={'write ' + state}>
-      <div className="write-head">
-        <Icon name="db" />
-        <span className="write-title">TMS write: {action}</span>
-        <span className={'pill ' + state}>
-          <Icon name={ok ? 'check' : failedLast ? 'x' : 'retry'} size={12} />
-          {ok ? 'Saved' : failedLast ? 'Failed' : 'In progress'}
-          {tries > 1 ? ` after ${tries} tries` : ''}
+    <li className={'write ' + w.state}>
+      <p className="write-head">
+        <b>{w.title}</b>
+        <span className="write-state">
+          <Icon name={w.state === 'ok' ? 'check' : w.state === 'bad' ? 'x' : 'clock'} size={15} /> {word}{w.tries > 1 ? `, ${w.tries} tries` : ''}
         </span>
-      </div>
-      <ol className="tries">
-        {events.map((e) => {
-          // The key and action are shown once for the whole write, not on every try.
-          const rest = Object.entries(e.data ?? {}).filter(([k]) => !['idempotencyKey', 'key', 'action'].includes(k))
-          return (
-            <li key={e.id} className={isWriteFail(e) ? 'bad' : isWriteOk(e) ? 'ok' : ''}>
-              <time dateTime={e.at}>{fmtTime(e.at)}</time>
-              <span>{words(e.type.replace(/^write_?/, '') || e.type)}</span>
-              <span className="mono try-data">{rest.map(([k, v]) => `${k} ${show(v)}`).join(' · ')}</span>
-            </li>
-          )
-        })}
-      </ol>
-      <p className="write-key">
-        Same idempotency key on every try: <span className="mono">{idemKey}</span>
       </p>
+      <ol className="tries">
+        {w.events.map((e) => (
+          <li key={e.id} className={isWriteFail(e) ? 'bad' : isWriteOk(e) ? 'ok' : ''}><time dateTime={e.at}>{fmtTime(e.at)}</time> {describeTry(e)}</li>
+        ))}
+      </ol>
+      {w.key && <p className="write-key">Every try uses the same key, so TMS can’t apply it twice: <span className="mono">{w.key}</span></p>}
     </li>
   )
 }
@@ -338,9 +303,9 @@ function WriteItem({ events, idemKey }: { events: TimelineEvent[]; idemKey: stri
 function DetailSkeleton() {
   return (
     <div className="detail-skeleton" aria-busy="true" aria-label="Loading conversation">
-      <span className="skeleton" style={{ width: '40%', height: 24 }} />
-      <span className="skeleton" style={{ width: '60%', height: 14 }} />
-      <span className="skeleton" style={{ width: '100%', height: 64 }} />
+      <span className="skeleton" style={{ width: '36%', height: 26 }} />
+      <span className="skeleton" style={{ width: '52%', height: 14 }} />
+      <span className="skeleton" style={{ width: '100%', height: 150 }} />
       <div className="skeleton-cols">
         <span className="skeleton" style={{ height: 260 }} />
         <span className="skeleton" style={{ height: 260 }} />
