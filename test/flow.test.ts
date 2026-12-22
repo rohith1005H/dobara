@@ -273,9 +273,9 @@ describe('eval hooks: edges', () => {
     expect(((await empty.json()) as any).messages).toEqual([{ text: 'Which day and slot (morning, afternoon or evening) should we deliver?' }])
   })
 
-  it('rejects bodies over 16 KB', async () => {
+  it('rejects bodies over 64 KB', async () => {
     const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
-    const res = await raw(`/api/eval/conversations/${c.id}/messages`, JSON.stringify({ text: 'a', pad: 'x'.repeat(17_000) }))
+    const res = await raw(`/api/eval/conversations/${c.id}/messages`, JSON.stringify({ text: 'a', pad: 'x'.repeat(66_000) }))
     expect(res.status).toBe(413)
   })
 

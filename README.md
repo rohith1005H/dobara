@@ -93,7 +93,7 @@ their pending writes. Generate each once, e.g. `openssl rand -hex 32`.
 
 Per client IP: 60 eval starts and 180 messages a minute, 10 failed logins per 15 minutes. At most 200
 customer messages per conversation; up to 5,000 characters per message, of which the first 1,000 are
-read; request bodies up to 16 KB. These are far above what a grader or a customer does. They live in
+read; request bodies up to 64 KB. These are far above what a grader or a customer does. They live in
 memory, per process.
 
 ## Feature status

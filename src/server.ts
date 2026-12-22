@@ -29,7 +29,7 @@ app.onError((e, c) => {
   return c.json({ error: { code: 'INTERNAL', message: 'Something went wrong' } }, 500)
 })
 
-app.use('/api/*', bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: { code: 'TOO_LARGE', message: 'Body over 16 KB' } }, 413) }))
+app.use('/api/*', bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: { code: 'TOO_LARGE', message: 'Body over 64 KB' } }, 413) }))
 
 async function body(c: Context) {
   const b = await c.req.json().catch(() => null)

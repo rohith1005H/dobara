@@ -7,7 +7,7 @@
   grader ──/api/eval/...─────────┤            │
                                  ▼            ▼
                     ┌──────────── server.ts (Hono) ─────────────┐
-                    │  limits per IP · 16 KB bodies             │
+                    │  limits per IP · 64 KB bodies             │
                     │  conversation.ts  handleCustomerMessage   │
                     │   1. one message per chat at a time,      │
                     │      row lock (own small pool)            │

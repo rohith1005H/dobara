@@ -26,7 +26,7 @@ Sources: Dellivery's client brief, the kick-off call transcript, and the sandbox
 |---|---|---|---|
 | RTO rate, pilot brands | Shipments returned to origin ÷ shipments dispatched, for pilot brands. **Assumption:** this denominator; to confirm with Ritu. | 31% | Below 24% |
 | Re-attempt success | Re-attempts booked through the pilot that end in delivery ÷ all re-attempts booked through the pilot. | Not given | Above 70% |
-| Median time to resolve | Time from the failed attempt (`attempted_at`) to the TMS confirming the fix, or to the conversation closing. **Assumption:** this start and end point. | Not given | Under 2 hours |
+| Median time to resolve | For rescued shipments: time from the failed attempt (`attempted_at`) to the TMS confirming the fix. **Assumption:** this start and end point. | Not given | Under 2 hours |
 | Cost per rescue | Model spend ÷ rescued shipments. A rescue is a re-attempt, an address update or a prepaid switch that the TMS confirmed. **Assumption:** messaging fees are not counted yet. | Not measured | ₹10 or less |
 | Time to first contact | Failed attempt to the bot's first message. | Calls, usually after the return is marked | Within 30 minutes |
 | Reach rate | NDR customers who reply ÷ NDR customers contacted. | About 35% (calls) | Not set |
