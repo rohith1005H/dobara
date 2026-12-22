@@ -107,3 +107,19 @@ describe('conversation flow', () => {
     }
   })
 })
+
+const within = <T>(p: Promise<T>, ms: number) =>
+  Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error(`still waiting after ${ms} ms`)), ms))])
+
+describe('concurrency', () => {
+  it('40 messages at once, across chats and to one chat, all get answers', async () => {
+    const chats = []
+    for (let i = 0; i < 40; i++) chats.push(await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' }))
+    const across = chats.map((c) => c.say('tomorrow evening'))
+    const one = Array.from({ length: 40 }, () => chats[1].say('hello?'))
+    const replies = await within(Promise.all([...across, ...one]), 20_000)
+    expect(replies.every((r) => r.length >= 1)).toBe(true)
+    const [{ n }] = await sql`select count(*)::int as n from events where conversation_id = ${chats[1].id} and type = 'message_in'`
+    expect(n).toBe(41)
+  }, 30_000)
+})

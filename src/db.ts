@@ -1,7 +1,11 @@
 import postgres from 'postgres'
 import { readdir, readFile } from 'node:fs/promises'
 
-export const sql = postgres(process.env.DATABASE_URL ?? 'postgres://ndr:ndr@localhost:5433/ndr', { onnotice: () => {} })
+const url = process.env.DATABASE_URL ?? 'postgres://ndr:ndr@localhost:5433/ndr'
+export const sql = postgres(url, { onnotice: () => {} })
+// Only for the transactions that hold a conversation's row lock. Their inner queries use `sql`,
+// so a full lock pool can never starve the queries the lock holders are waiting on.
+export const lockSql = postgres(url, { max: 8, onnotice: () => {} })
 
 // Plain SQL files in migrations/, applied once each, in name order.
 export async function migrate() {

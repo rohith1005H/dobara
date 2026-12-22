@@ -2,7 +2,7 @@
 // do the TMS writes through the outbox, render templates, store everything as events.
 import { createHash, randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { sql, logEvent } from './db.ts'
+import { sql, lockSql, logEvent } from './db.ts'
 import { tms, TmsError, type Ndr, type Shipment, type WriteAction } from './tms.ts'
 import { decide, newState, type Action, type Say, type State, type Status, type PincodeStatus } from './engine.ts'
 import { parseRules, validDays, hasPromiseWords, type Parsed } from './understand.ts'
@@ -163,9 +163,20 @@ async function pincodeStatus(c: Row, pin: string): Promise<PincodeStatus | undef
 
 const RESCUED = ['reattempt', 'address_update', 'prepaid']
 
+// Messages to one conversation run one after another in this process, so a busy chat holds at most
+// one lock connection and cannot crowd out other chats. The row lock still guards across processes.
+const queues = new Map<string, Promise<unknown>>()
+function oneAtATime<T>(id: string, job: () => Promise<T>): Promise<T> {
+  const run = (queues.get(id) ?? Promise.resolve()).then(job, job)
+  const tail = run.catch(() => {})
+  queues.set(id, tail)
+  void tail.then(() => { if (queues.get(id) === tail) queues.delete(id) })
+  return run
+}
+
 export async function handleCustomerMessage(id: string, text: string, budgetMs = 25_000): Promise<string[]> {
   const deadline = Date.now() + budgetMs
-  const out = await sql.begin(async (tx) => {
+  const out = await oneAtATime(id, () => lockSql.begin(async (tx) => {
     // One in-flight message per conversation: the second waits here for the first.
     const [c] = (await tx`select * from conversations where id = ${id} for no key update`) as unknown as Row[]
     if (!c) throw new HttpError(404, 'NOT_FOUND', 'No such conversation')
@@ -223,7 +234,7 @@ export async function handleCustomerMessage(id: string, text: string, budgetMs =
       where id = ${id}`
     if (status === 'needs_human' && c.status !== 'needs_human') await logEvent(id, 'handoff', 'system', null, { reason: d.status === 'needs_human' ? 'not_allowed' : 'write_failed' })
     return texts
-  })
+  }))
   bus.emit('conversation', id)
   return out
 }
@@ -326,7 +337,7 @@ export async function runOutbox() {
 }
 
 async function finishLater(id: string, action: Action, r: Exclude<WriteResult, { kind: 'pending' }>) {
-  await sql.begin(async (tx) => {
+  await oneAtATime(id, () => lockSql.begin(async (tx) => {
     const [c] = (await tx`select * from conversations where id = ${id} for no key update`) as unknown as Row[]
     const now = clock.now()
     const st = c.state
@@ -341,7 +352,7 @@ async function finishLater(id: string, action: Action, r: Exclude<WriteResult, {
       last_message = ${texts.at(-1) ?? c.last_message}, last_message_at = ${texts.length ? now : c.last_message_at},
       resolved_at = ${status === 'resolved' ? c.resolved_at ?? now : c.resolved_at} where id = ${id}`
     if (status === 'needs_human' && c.status !== 'needs_human') await logEvent(id, 'handoff', 'system', null, { reason: 'write_failed' })
-  })
+  }))
   bus.emit('conversation', id)
 }
 
