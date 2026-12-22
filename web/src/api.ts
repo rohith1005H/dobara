@@ -1,0 +1,198 @@
+// Types and fetch helper for the App API in docs/SPEC.md.
+import { useEffect, useState } from 'react'
+
+export type Status = 'awaiting_customer' | 'active' | 'needs_human' | 'human' | 'resolved' | 'closed' | 'opted_out'
+export type Outcome = 'reattempt' | 'address_update' | 'prepaid' | 'rto' | 'refused_abuse' | 'no_reply' | 'opted_out'
+export type Action = 'reattempt' | 'address_update' | 'prepaid' | 'rto'
+export type Actor = 'system' | 'agent' | 'customer' | 'human' | 'tms'
+
+export type ConversationSummary = {
+  id: string
+  awb: string
+  brand: string
+  customerName: string
+  city: string
+  reasonCode: string
+  language: Lang
+  status: Status
+  outcome: Outcome | null
+  lastMessage: string | null
+  lastMessageAt: string | null
+  createdAt: string
+  resolvedAt: string | null
+}
+
+export type TimelineEvent = {
+  id: string
+  type: string
+  at: string
+  actor: Actor
+  text?: string
+  data?: Record<string, unknown>
+}
+
+export type ConversationDetail = ConversationSummary & {
+  customerPhoneMasked: string
+  address: { line1: string; landmark?: string; city: string; pincode: string }
+  codAmount: number
+  paymentMode: string
+  items: { name: string; qty: number }[]
+  chatUrl: string
+  timeline: TimelineEvent[]
+}
+
+export type Metrics = {
+  ndrs: number
+  contacted: number
+  replied: number
+  resolved: number
+  rescued: number
+  rescuedPct: number
+  medianResolveMinutes: number | null
+  needsHuman: number
+  optedOut: number
+  llmCostInr: number
+  costPerRescueInr: number | null
+  byReason: { reason: string; contacted: number; rescued: number }[]
+  byOutcome: { outcome: string; count: number }[]
+}
+
+export type Brand = { brand: string; tone: 'formal' | 'friendly'; languages: Lang[]; allowedActions: Action[] }
+
+export type ChatMessage = { id: string; from: 'agent' | 'customer' | 'human'; text: string; at: string }
+export type Chat = { brand: string; customerFirstName: string; status: Status; messages: ChatMessage[] }
+
+// Labels shared by several screens.
+export const REASONS: Record<string, string> = {
+  CUSTOMER_NOT_REACHABLE: 'Not reachable',
+  ADDRESS_ISSUE: 'Address issue',
+  FUTURE_DELIVERY_REQUESTED: 'Wants later date',
+  COD_NOT_READY: 'COD not ready',
+  CUSTOMER_REFUSED: 'Refused',
+}
+// The one list of chat languages. Adding Telugu later = one line here (te: 'తెలుగు')
+// plus backend templates; fonts for Telugu script are already in styles.css.
+export const LANGS = { en: 'English', hinglish: 'Hinglish', hi: 'हिन्दी', ta: 'தமிழ்' } as const
+export type Lang = keyof typeof LANGS
+// Words on the customer chat screen around the messages, by the script the bot writes in.
+// Hinglish customers read the English set. Telugu later: add a `te` entry.
+// Hindi and Tamil wording needs a native speaker's review before the pilot.
+export const CHAT_UI = {
+  en: {
+    sub: 'Delivery help', intro: 'Messages about your order. Reply STOP to stop them.', placeholder: 'Type a message', send: 'Send',
+    ended: 'This chat has ended. Thank you.', optedOut: 'You stopped messages about this order. We will not message you again.',
+    notSent: 'Not sent. Tap to try again.', team: 'Support team', typing: 'Typing…',
+  },
+  hi: {
+    sub: 'डिलीवरी सहायता', intro: 'आपके ऑर्डर के बारे में संदेश। बंद करने के लिए STOP लिखें।', placeholder: 'संदेश लिखें', send: 'भेजें',
+    ended: 'यह चैट समाप्त हो गई है। धन्यवाद।', optedOut: 'आपने इस ऑर्डर के संदेश बंद कर दिए हैं। हम आपको दोबारा संदेश नहीं भेजेंगे।',
+    notSent: 'नहीं भेजा गया। फिर से भेजने के लिए टैप करें।', team: 'सहायता टीम', typing: 'लिख रहे हैं…',
+  },
+  ta: {
+    sub: 'டெலிவரி உதவி', intro: 'உங்கள் ஆர்டர் பற்றிய செய்திகள். நிறுத்த STOP என அனுப்பவும்.', placeholder: 'செய்தியை எழுதவும்', send: 'அனுப்பு',
+    ended: 'இந்த உரையாடல் முடிந்தது. நன்றி.', optedOut: 'இந்த ஆர்டர் பற்றிய செய்திகளை நிறுத்திவிட்டீர்கள். இனி உங்களுக்கு செய்தி அனுப்ப மாட்டோம்.',
+    notSent: 'அனுப்பப்படவில்லை. மீண்டும் முயல தட்டவும்.', team: 'உதவிக் குழு', typing: 'எழுதுகிறது…',
+  },
+}
+
+export const STATUSES: Record<Status, string> = {
+  needs_human: 'Needs human',
+  human: 'Taken over',
+  active: 'Active',
+  awaiting_customer: 'Waiting on customer',
+  resolved: 'Resolved',
+  closed: 'Closed',
+  opted_out: 'Opted out',
+}
+export const OUTCOMES: Record<Outcome, string> = {
+  reattempt: 'Re-attempt booked',
+  address_update: 'Address updated',
+  prepaid: 'Switched to prepaid',
+  rto: 'Return to origin',
+  refused_abuse: 'Closed: abuse',
+  no_reply: 'No reply',
+  opted_out: 'Opted out',
+}
+export const ACTIONS: Record<Action, string> = {
+  reattempt: 'Book a re-attempt',
+  address_update: 'Update address',
+  prepaid: 'Switch to prepaid',
+  rto: 'Mark return to origin',
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message)
+  }
+}
+
+// Every request goes through here. Errors come back as {error:{code,message}}.
+// A 401 on a desk screen sends the user to the login page.
+export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch('/api' + path, {
+      method: init?.method ?? 'GET',
+      headers: init?.body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+      credentials: 'same-origin',
+    })
+  } catch {
+    throw new ApiError(0, 'NETWORK', 'Cannot reach the server. Check your connection and try again.')
+  }
+  if (res.status === 401 && !path.startsWith('/chat/') && path !== '/login') {
+    const next = location.pathname + location.search
+    if (location.pathname !== '/login') location.assign('/login?next=' + encodeURIComponent(next))
+  }
+  if (res.status === 204) return undefined as T
+  const body = await res.json().catch(() => null)
+  if (!res.ok) {
+    throw new ApiError(res.status, body?.error?.code ?? 'HTTP_' + res.status, body?.error?.message ?? `Request failed (${res.status})`)
+  }
+  return body as T
+}
+
+const IST = 'Asia/Kolkata'
+export const fmtTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString('en-IN', { timeZone: IST, hour: '2-digit', minute: '2-digit', hour12: false })
+export const fmtDateTime = (iso: string) =>
+  new Date(iso).toLocaleString('en-IN', { timeZone: IST, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
+
+// "4 min", "2 h", "3 d": how long ago, for the conversation list.
+export function ago(iso: string | null, now = Date.now()) {
+  if (!iso) return ''
+  const m = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000))
+  if (m < 60) return m + ' min'
+  if (m < 60 * 24) return Math.round(m / 60) + ' h'
+  return Math.round(m / 1440) + ' d'
+}
+
+// The script a text is written in, so the browser picks the right font and line breaking.
+export const scriptLang = (text: string) =>
+  /[\u0B80-\u0BFF]/.test(text) ? 'ta' : /[\u0C00-\u0C7F]/.test(text) ? 'te' : /[\u0900-\u097F]/.test(text) ? 'hi' : undefined
+
+// Loads `path` and reloads it whenever `version` changes. Keeps the old data on
+// screen while a reload is in flight, but never shows data from a different path.
+export function useFetch<T>(path: string | null, version = 0) {
+  const [state, setState] = useState<{ path: string | null; data?: T; error?: ApiError; loading: boolean }>({ path, loading: true })
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    if (!path) return
+    let live = true
+    setState((s) => (s.path === path ? { ...s, loading: true } : { path, loading: true }))
+    api<T>(path).then(
+      (data) => live && setState({ path, data, loading: false }),
+      (error: ApiError) => live && setState((s) => ({ ...s, path, error, loading: false })),
+    )
+    return () => {
+      live = false
+    }
+  }, [path, version, retry])
+  const same = state.path === path
+  return {
+    data: same ? state.data : undefined,
+    error: same ? state.error : undefined,
+    loading: !same || state.loading,
+    reload: () => setRetry((n) => n + 1),
+  }
+}
