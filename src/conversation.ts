@@ -1,6 +1,6 @@
 // Runs a conversation: lock the row, understand the message, let the engine decide,
 // do the TMS writes through the outbox, render templates, store everything as events.
-import { createHash, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { sql, lockSql, logEvent } from './db.ts'
 import { tms, TmsError, type Ndr, type Shipment, type WriteAction } from './tms.ts'
@@ -30,15 +30,40 @@ export class HttpError extends Error {
 }
 
 // --- tenants and keys -------------------------------------------------------------------
-// Keys sent to the eval hooks live in memory only: never stored, logged or returned.
-// ponytail: after a restart, pending eval writes wait until the grader starts a new conversation with that key.
+// Keys sent to the eval hooks are never logged or returned. They are kept in memory, and stored
+// encrypted once the TMS has accepted them, so writes pending at a restart can still finish.
+// EVAL_KEY_SECRET is required in production (main.ts); in development a random one means stored keys die with the process.
+const sealKey = Buffer.from(hkdfSync('sha256', process.env.EVAL_KEY_SECRET || randomBytes(32), 'ndr-rescue', 'eval tms keys', 32))
+function seal(tenant: string, text: string) {
+  const iv = randomBytes(12)
+  const c = createCipheriv('aes-256-gcm', sealKey, iv).setAAD(Buffer.from(tenant))
+  const ct = Buffer.concat([c.update(text, 'utf8'), c.final()])
+  return Buffer.concat([iv, c.getAuthTag(), ct])
+}
+function unseal(tenant: string, b: Buffer) {
+  const d = createDecipheriv('aes-256-gcm', sealKey, b.subarray(0, 12)).setAAD(Buffer.from(tenant))
+  d.setAuthTag(b.subarray(12, 28))
+  return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8')
+}
 const evalKeys = new Map<string, string>()
 export function evalTenant(apiKey: string) {
   const tenant = 'eval:' + createHash('sha256').update(apiKey).digest('hex').slice(0, 12)
   evalKeys.set(tenant, apiKey)
   return tenant
 }
-const keyFor = (tenant: string) => (tenant.startsWith('eval:') ? evalKeys.get(tenant) : process.env.TMS_API_KEY)
+export const forgetEvalKeys = () => evalKeys.clear() // what a restart does; used by tests
+async function keyFor(tenant: string) {
+  if (!tenant.startsWith('eval:')) return process.env.TMS_API_KEY
+  if (evalKeys.has(tenant)) return evalKeys.get(tenant)
+  const [r] = await sql`select sealed from eval_keys where tenant = ${tenant}`
+  try {
+    const key = r && unseal(tenant, r.sealed)
+    if (key) evalKeys.set(tenant, key)
+    return key
+  } catch {
+    return undefined // sealed with another secret
+  }
+}
 
 // Opt-out is per phone for the pilot. Sandbox NDRs (eval, demo) all share one phone, so there it is per AWB.
 const optSubject = (tenant: string, x: { phone: string; awb: string }) => (tenant === 'pilot' ? x.phone : x.awb)
@@ -151,7 +176,7 @@ async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
 }
 
 async function pincodeStatus(c: Row, pin: string, deadline: number): Promise<PincodeStatus | undefined> {
-  const key = keyFor(c.tenant)
+  const key = await keyFor(c.tenant)
   if (!key) return undefined
   try {
     const r = await tms(key).pincode(pin, { deadline })
@@ -291,7 +316,7 @@ async function attemptWrite(key: string, tenant: string, awb: string, deadline: 
     if (r?.status === 'failed') return { kind: 'failed', error: new TmsError(422, r.error ?? 'FAILED', 'failed earlier', false) }
     return { kind: 'pending' }
   }
-  const apiKey = keyFor(tenant)
+  const apiKey = await keyFor(tenant)
   if (!apiKey || Date.now() >= deadline) {
     await sql`update outbox set locked_until = null, attempts = attempts - 1 where id = ${row.id}`
     return { kind: 'pending' }
@@ -415,6 +440,8 @@ export async function resolveByHuman(id: string, outcome: string | null) {
 export async function startEval(awb: string, apiKey: string) {
   const tenant = evalTenant(apiKey)
   const ndr = await tms(apiKey).ndrByAwb(awb, { deadline: Date.now() + 25_000 })
+  await sql`insert into eval_keys (tenant, sealed) values (${tenant}, ${seal(tenant, apiKey)})
+    on conflict (tenant) do update set sealed = excluded.sealed, at = now()` // the TMS accepted it
   if (!ndr) throw new HttpError(404, 'NOT_FOUND', 'No NDR for that AWB')
   return (await startConversation(tenant, ndr))!
 }

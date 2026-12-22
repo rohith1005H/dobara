@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { setup } from './support.ts'
 import { app } from '../src/server.ts'
-import { clock, handleCustomerMessage, runOutbox, runTimers } from '../src/conversation.ts'
+import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers } from '../src/conversation.ts'
 import { tmsConfig } from '../src/tms.ts'
 import { llmConfig } from '../src/llm.ts'
 import { sql } from '../src/db.ts'
@@ -10,7 +10,10 @@ import { sql } from '../src/db.ts'
 const NOW = new Date('2026-12-22T03:30:00Z') // Tue 09:00 IST
 clock.now = () => NOW
 let fake: Awaited<ReturnType<typeof setup>>
-beforeEach(async () => { fake = await setup(() => NOW) })
+beforeEach(async () => {
+  fake = await setup(() => NOW)
+  await sql`truncate eval_keys`
+})
 
 const post = async (path: string, body: object) => {
   const res = await app.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -135,5 +138,23 @@ describe('one time budget per message', () => {
     await handleCustomerMessage(c.id, 'Flat 9, Rose Villa, Hill Road, near the post office, 400050', 1_000)
     expect(slept).toEqual([])
     expect(Date.now() - t0).toBeLessThan(1_000)
+  })
+})
+
+describe('eval keys', () => {
+  it('a pending eval write still goes out after a restart, and the key is stored only encrypted', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('tomorrow morning')
+    fake.faults.push('lose', '500', '500', '500', '500', '500')
+    await c.say('yes')
+    forgetEvalKeys() // what a restart does to the in-memory copy
+    await sql`update outbox set locked_until = null`
+    await runOutbox()
+    expect(fake.writes.map((w) => w.action)).toEqual(['reattempt'])
+    expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
+    const rows = await sql`select * from eval_keys`
+    expect(rows).toHaveLength(1)
+    expect(JSON.stringify(rows)).not.toContain('grader-key')
+    expect(Buffer.from(rows[0].sealed).includes('grader-key')).toBe(false)
   })
 })
