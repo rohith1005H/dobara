@@ -364,6 +364,15 @@ describe('timers and poller', () => {
     await pollOnce(1)
     expect(fake.calls.length).toBe(calls) // cap reached: the feed is not read
   })
+
+  it('the pilot cap counts open chats, not every chat ever opened', async () => {
+    const first = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await pollOnce(1)
+    await sql`update conversations set status = 'resolved' where awb = ${first.awb}`
+    const second = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await pollOnce(1)
+    expect((await sql`select awb from conversations where tenant = 'pilot' order by created_at, awb`).map((r) => r.awb)).toEqual([first.awb, second.awb])
+  })
 })
 
 describe('merging the model with the rules', () => {

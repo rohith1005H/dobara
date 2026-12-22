@@ -589,13 +589,14 @@ export async function startDemo(reasonCode: string, language: string, customerNa
   return (await startConversation('demo', ndr))!
 }
 
-// The poller opens at most PILOT_CAP chats, so the 30/min budget holds. When the cap is reached it does not
+// The poller keeps at most PILOT_CAP pilot chats open, so the 30/min budget holds. When the cap is reached it does not
 // read the feed at all. Only NDRs attempted in the last 48 h get a chat; older ones are past helping.
 // Its calls are "background": they leave a third of each minute free for chats and demos.
 export async function pollOnce(cap = Number(process.env.PILOT_CAP ?? 60)) {
   const key = process.env.TMS_API_KEY
   if (!key) return
-  const [{ count }] = await sql`select count(*)::int from conversations where tenant = 'pilot'`
+  const [{ count }] = await sql`select count(*)::int from conversations
+    where tenant = 'pilot' and status in ('awaiting_customer', 'active', 'needs_human', 'human')` // open chats
   if (count >= cap) return
   const feed = await tms(key).allNdrs('open', { background: true, deadline: Date.now() + 10 * 60_000 })
   const now = clock.now()
