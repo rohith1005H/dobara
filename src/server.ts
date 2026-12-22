@@ -1,0 +1,241 @@
+// HTTP: the desk's App API, the customer chat, SSE, the eval hooks, and the built web app.
+import { Hono, type Context } from 'hono'
+import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
+import { streamSSE } from 'hono/streaming'
+import { serveStatic } from '@hono/node-server/serve-static'
+import { randomBytes, timingSafeEqual, createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { sql } from './db.ts'
+import {
+  bus, clock, handleCustomerMessage, humanMessage, resolveByHuman, setHuman, startDemo, startEval, HttpError, type Row,
+} from './conversation.ts'
+import { LANGS } from './lang.ts'
+
+const SESSION_SECRET = process.env.SESSION_SECRET || randomBytes(32).toString('hex') // random = sessions end on restart
+const SESSION_HOURS = 12
+const LANG_CODES = Object.keys(LANGS)
+const OUTCOMES = ['reattempt', 'address_update', 'prepaid', 'rto', 'refused_abuse', 'no_reply', 'opted_out']
+const ACTIONS = ['reattempt', 'address_update', 'prepaid', 'rto']
+const REASONS = ['CUSTOMER_NOT_REACHABLE', 'ADDRESS_ISSUE', 'FUTURE_DELIVERY_REQUESTED', 'COD_NOT_READY', 'CUSTOMER_REFUSED']
+
+export const app = new Hono()
+
+const fail = (status: number, code: string, message: string) => new HttpError(status, code, message)
+app.onError((e, c) => {
+  if (e instanceof HttpError) return c.json({ error: { code: e.code, message: e.message } }, e.status as 400)
+  console.error('request failed', c.req.method, c.req.path, e instanceof Error ? e.message : 'error') // no bodies: they hold PII
+  return c.json({ error: { code: 'INTERNAL', message: 'Something went wrong' } }, 500)
+})
+
+async function body(c: Context) {
+  const b = await c.req.json().catch(() => null)
+  if (!b || typeof b !== 'object') throw fail(400, 'BAD_JSON', 'Send a JSON object')
+  return b as Record<string, unknown>
+}
+function str(v: unknown, name: string, max = 1000) {
+  if (typeof v !== 'string' || !v.trim() || v.length > max) throw fail(400, 'BAD_INPUT', `${name} must be a non-empty string up to ${max} characters`)
+  return v.trim()
+}
+
+// --- auth --------------------------------------------------------------------------------
+const same = (a: string, b: string) => {
+  const [x, y] = [a, b].map((s) => createHash('sha256').update(s).digest())
+  return timingSafeEqual(x, y)
+}
+app.post('/api/login', async (c) => {
+  const { password } = await body(c)
+  const expected = process.env.ADMIN_PASSWORD
+  if (!expected || typeof password !== 'string' || !same(password, expected)) {
+    await new Promise((r) => setTimeout(r, 500)) // slows guessing
+    throw fail(401, 'BAD_PASSWORD', 'Wrong password')
+  }
+  await setSignedCookie(c, 'sid', `ops.${Date.now()}`, SESSION_SECRET, {
+    httpOnly: true, sameSite: 'Lax', path: '/', maxAge: SESSION_HOURS * 3600, secure: process.env.NODE_ENV === 'production',
+  })
+  return c.body(null, 204)
+})
+app.post('/api/logout', (c) => {
+  deleteCookie(c, 'sid', { path: '/' })
+  return c.body(null, 204)
+})
+const OPEN = [/^\/api\/login$/, /^\/api\/logout$/, /^\/api\/chat\//, /^\/api\/eval\//, /^\/api\/health$/]
+app.use('/api/*', async (c, next) => {
+  if (OPEN.some((r) => r.test(c.req.path))) return next()
+  const sid = await getSignedCookie(c, SESSION_SECRET, 'sid')
+  const issued = sid ? Number(sid.split('.')[1]) : 0
+  if (!issued || Date.now() - issued > SESSION_HOURS * 3_600_000) throw fail(401, 'UNAUTHENTICATED', 'Log in first')
+  return next()
+})
+app.get('/api/me', (c) => c.json({ user: 'ops' }))
+app.get('/api/health', (c) => c.json({ ok: true }))
+
+// --- conversations -----------------------------------------------------------------------
+const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null)
+const summary = (r: Row) => ({
+  id: r.id, awb: r.awb, brand: r.brand, customerName: r.customer_name, city: r.city, reasonCode: r.reason_code,
+  language: r.language, status: r.status, outcome: r.outcome, lastMessage: r.last_message, lastMessageAt: iso(r.last_message_at),
+  createdAt: iso(r.created_at), resolvedAt: iso(r.resolved_at),
+})
+const chatUrl = (r: Row) => `${process.env.PUBLIC_URL ?? ''}/chat/${r.chat_token}`
+
+app.get('/api/conversations', async (c) => {
+  const q = c.req.query()
+  let after: [string, string] | undefined
+  try { after = q.cursor ? JSON.parse(Buffer.from(q.cursor, 'base64url').toString()) : undefined } catch { throw fail(400, 'BAD_CURSOR', 'Bad cursor') }
+  const rows = (await sql`
+    select * from conversations where true
+    ${q.status ? sql`and status = ${q.status}` : sql``}
+    ${q.reason ? sql`and reason_code = ${q.reason}` : sql``}
+    ${q.brand ? sql`and brand = ${q.brand}` : sql``}
+    ${q.language ? sql`and language = ${q.language}` : sql``}
+    ${q.q ? sql`and (awb ilike ${'%' + q.q + '%'} or customer_name ilike ${'%' + q.q + '%'})` : sql``}
+    ${after ? sql`and (created_at, id) < (${after[0]}::timestamptz, ${after[1]})` : sql``}
+    order by created_at desc, id desc limit 51`) as unknown as Row[]
+  const page = rows.slice(0, 50)
+  const last = page.at(-1)
+  const nextCursor = rows.length > 50 && last ? Buffer.from(JSON.stringify([iso(last.created_at), last.id])).toString('base64url') : null
+  return c.json({ items: page.map(summary), nextCursor })
+})
+
+app.get('/api/conversations/:id', async (c) => {
+  const [r] = (await sql`select * from conversations where id = ${c.req.param('id')}`) as unknown as Row[]
+  if (!r) throw fail(404, 'NOT_FOUND', 'No such conversation')
+  const events = await sql`select id, type, at, actor, text, data from events where conversation_id = ${r.id} order by id`
+  return c.json({
+    ...summary(r),
+    customerPhoneMasked: 'XXXXXX' + r.phone.slice(-4),
+    address: { line1: r.address.line1, ...(r.address.landmark && { landmark: r.address.landmark }), city: r.address.city, pincode: r.address.pincode },
+    codAmount: r.cod_amount, paymentMode: r.payment_mode, items: r.items, chatUrl: chatUrl(r),
+    timeline: events.map((e) => ({ id: String(e.id), type: e.type, at: iso(e.at), actor: e.actor, ...(e.text && { text: e.text }), ...(e.data && { data: e.data }) })),
+  })
+})
+app.post('/api/conversations/:id/takeover', async (c) => { await setHuman(c.req.param('id'), true); return c.body(null, 204) })
+app.post('/api/conversations/:id/release', async (c) => { await setHuman(c.req.param('id'), false); return c.body(null, 204) })
+app.post('/api/conversations/:id/messages', async (c) => {
+  await humanMessage(c.req.param('id'), str((await body(c)).text, 'text'))
+  return c.body(null, 204)
+})
+app.post('/api/conversations/:id/resolve', async (c) => {
+  const { outcome } = await body(c)
+  if (outcome !== null && !OUTCOMES.includes(outcome as string)) throw fail(400, 'BAD_INPUT', `outcome must be one of ${OUTCOMES.join(', ')} or null`)
+  await resolveByHuman(c.req.param('id'), outcome as string | null)
+  return c.body(null, 204)
+})
+
+// --- metrics -----------------------------------------------------------------------------
+app.get('/api/metrics', async (c) => {
+  const range = c.req.query('range') ?? 'today'
+  const now = clock.now()
+  const istMidnight = new Date(Date.parse(new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10)) - 330 * 60_000)
+  const since = range === 'today' ? istMidnight : range === '7d' ? new Date(now.getTime() - 7 * 86_400_000) : new Date(0)
+  const [m] = await sql`
+    select count(*)::int as contacted,
+      count(*) filter (where last_customer_at is not null)::int as replied,
+      count(*) filter (where status = 'resolved')::int as resolved,
+      count(*) filter (where outcome in ('reattempt', 'address_update', 'prepaid'))::int as rescued,
+      percentile_cont(0.5) within group (order by extract(epoch from resolved_at - created_at) / 60) filter (where resolved_at is not null) as median,
+      count(*) filter (where status = 'needs_human')::int as needs_human,
+      count(*) filter (where status = 'opted_out')::int as opted_out
+    from conversations where created_at >= ${since}`
+  const [{ ndrs }] = await sql`select count(*)::int as ndrs from ndrs where received_at >= ${since}`
+  const [{ cost }] = await sql`select coalesce(sum((data->>'costInr')::numeric), 0)::float8 as cost from events where type = 'model_parse' and at >= ${since}`
+  const byReason = await sql`select reason_code as reason, count(*)::int as contacted,
+    count(*) filter (where outcome in ('reattempt', 'address_update', 'prepaid'))::int as rescued
+    from conversations where created_at >= ${since} group by 1 order by 2 desc`
+  const byOutcome = await sql`select coalesce(outcome, 'open') as outcome, count(*)::int as count
+    from conversations where created_at >= ${since} group by 1 order by 2 desc`
+  const round = (x: number) => Math.round(x * 100) / 100
+  return c.json({
+    ndrs, contacted: m.contacted, replied: m.replied, resolved: m.resolved, rescued: m.rescued,
+    rescuedPct: m.contacted ? round((100 * m.rescued) / m.contacted) : 0,
+    medianResolveMinutes: m.median === null ? null : round(Number(m.median)),
+    needsHuman: m.needs_human, optedOut: m.opted_out,
+    llmCostInr: round(cost), costPerRescueInr: m.rescued ? round(cost / m.rescued) : null,
+    byReason: [...byReason], byOutcome: [...byOutcome],
+  })
+})
+
+// --- brands ------------------------------------------------------------------------------
+const brandOut = (b: any) => ({ brand: b.name, tone: b.tone, languages: b.languages, allowedActions: b.allowed_actions })
+app.get('/api/brands', async (c) => {
+  await sql`insert into brands (name) select distinct brand from conversations on conflict do nothing`
+  return c.json((await sql`select * from brands order by name`).map(brandOut))
+})
+app.put('/api/brands/:brand', async (c) => {
+  const b = await body(c)
+  const ok = (b.tone === 'formal' || b.tone === 'friendly')
+    && Array.isArray(b.languages) && b.languages.length > 0 && b.languages.every((l) => LANG_CODES.includes(l))
+    && Array.isArray(b.allowedActions) && b.allowedActions.every((a) => ACTIONS.includes(a))
+  if (!ok) throw fail(400, 'BAD_INPUT', `tone: formal|friendly, languages: non-empty subset of ${LANG_CODES}, allowedActions: subset of ${ACTIONS}`)
+  const [row] = await sql`insert into brands (name, tone, languages, allowed_actions)
+    values (${c.req.param('brand')}, ${b.tone as string}, ${b.languages as string[]}::text[], ${b.allowedActions as string[]}::text[])
+    on conflict (name) do update set tone = excluded.tone, languages = excluded.languages, allowed_actions = excluded.allowed_actions returning *`
+  return c.json(brandOut(row))
+})
+
+// --- demo and live updates -------------------------------------------------------------------
+app.post('/api/demo/ndr', async (c) => {
+  const b = await body(c)
+  if (!REASONS.includes(b.reasonCode as string) || !LANG_CODES.includes(b.language as string)) {
+    throw fail(400, 'BAD_INPUT', `reasonCode: one of ${REASONS}; language: one of ${LANG_CODES}`)
+  }
+  const r = await startDemo(b.reasonCode as string, b.language as string, str(b.customerName, 'customerName', 60))
+  return c.json({ conversationId: r.conversation.id, chatUrl: chatUrl(r.conversation) })
+})
+
+app.get('/api/stream', (c) => streamSSE(c, async (stream) => {
+  const send = (id: string) => void stream.writeSSE({ event: 'conversation', data: JSON.stringify({ id }) }).catch(() => {})
+  bus.on('conversation', send)
+  stream.onAbort(() => { bus.off('conversation', send) })
+  while (!stream.aborted) {
+    await stream.sleep(25_000)
+    await stream.writeSSE({ event: 'ping', data: '{}' }) // keeps proxies from closing an idle stream
+  }
+}))
+
+// --- the customer's chat (the random token is the only key) -------------------------------------
+async function chatView(token: string) {
+  const [r] = (await sql`select * from conversations where chat_token = ${token}`) as unknown as Row[]
+  if (!r) throw fail(404, 'NOT_FOUND', 'No such chat')
+  const msgs = await sql`select id, actor, text, at from events
+    where conversation_id = ${r.id} and text is not null and actor in ('agent', 'customer', 'human') order by id`
+  return {
+    row: r,
+    view: {
+      brand: r.brand, customerFirstName: r.customer_name.split(' ')[0], status: r.status,
+      messages: msgs.map((m) => ({ id: String(m.id), from: m.actor, text: m.text, at: iso(m.at) })),
+    },
+  }
+}
+app.get('/api/chat/:token', async (c) => c.json((await chatView(c.req.param('token'))).view))
+app.post('/api/chat/:token/messages', async (c) => {
+  const text = str((await body(c)).text, 'text')
+  const { row } = await chatView(c.req.param('token'))
+  await handleCustomerMessage(row.id, text)
+  return c.json((await chatView(c.req.param('token'))).view)
+})
+
+// --- eval hooks (exact shapes from the spec; only with EVAL_HOOKS=1) -----------------------------
+app.post('/api/eval/conversations', async (c) => {
+  if (process.env.EVAL_HOOKS !== '1') throw fail(404, 'NOT_FOUND', 'Not found')
+  const b = await body(c)
+  const r = await startEval(str(b.awb, 'awb', 64), str(b.tms_api_key, 'tms_api_key', 200))
+  return c.json({ conversation_id: r.conversation.id, messages: r.messages.map((text) => ({ text })) })
+})
+app.post('/api/eval/conversations/:id/messages', async (c) => {
+  if (process.env.EVAL_HOOKS !== '1') throw fail(404, 'NOT_FOUND', 'Not found')
+  const texts = await handleCustomerMessage(c.req.param('id'), str((await body(c)).text, 'text'))
+  return c.json({ messages: texts.map((text) => ({ text })) })
+})
+
+app.all('/api/*', () => { throw fail(404, 'NOT_FOUND', 'Not found') })
+
+// --- the built web app (web/dist), with client-side routes falling back to index.html ---------------
+app.use('/*', serveStatic({ root: './web/dist' }))
+app.get('*', async (c) => {
+  try {
+    return c.html(await readFile('./web/dist/index.html', 'utf8'))
+  } catch {
+    return c.text('The web app is not built. Run: pnpm build:web', 404)
+  }
+})

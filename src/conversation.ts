@@ -1,0 +1,433 @@
+// Runs a conversation: lock the row, understand the message, let the engine decide,
+// do the TMS writes through the outbox, render templates, store everything as events.
+import { createHash, randomBytes } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { sql, logEvent } from './db.ts'
+import { tms, TmsError, type Ndr, type Shipment, type WriteAction } from './tms.ts'
+import { decide, newState, type Action, type Say, type State, type Status, type PincodeStatus } from './engine.ts'
+import { parseRules, validDays, hasPromiseWords, type Parsed } from './understand.ts'
+import { LANGS, CITY_LANG, type Lang, type Slot, type TemplateKey } from './lang.ts'
+import { llmEnabled, llmParse, merge } from './llm.ts'
+
+export const clock = { now: () => new Date() } // the eval pins this to a fixed date
+export const bus = new EventEmitter() // 'conversation' -> id, for SSE
+bus.setMaxListeners(100)
+const OPS_CONTACT = process.env.OPS_CONTACT ?? 'support@dellivery.example'
+const REMIND_AFTER_MIN = Number(process.env.REMIND_AFTER_MIN ?? 60)
+const HANDOFF_AFTER_MIN = Number(process.env.HANDOFF_AFTER_MIN ?? 60)
+const MAX_WRITE_ATTEMPTS = 30
+
+export type Row = {
+  id: string; tenant: string; ndr_id: string; awb: string; brand: string; customer_name: string; phone: string; city: string
+  address: { line1: string; landmark?: string; city: string; pincode: string }; cod_amount: number; payment_mode: string
+  items: { name: string; qty: number }[]; reason_code: string; language: Lang; status: Status; outcome: string | null
+  state: State & { beforeHuman?: Status }; chat_token: string; last_message: string | null; last_message_at: Date | null
+  waiting_since: Date | null; last_customer_at: Date | null; reminder_at: Date | null; created_at: Date; resolved_at: Date | null
+}
+export class HttpError extends Error {
+  status: number; code: string
+  constructor(status: number, code: string, message: string) { super(message); this.status = status; this.code = code }
+}
+
+// --- tenants and keys -------------------------------------------------------------------
+// Keys sent to the eval hooks live in memory only: never stored, logged or returned.
+// ponytail: after a restart, pending eval writes wait until the grader starts a new conversation with that key.
+const evalKeys = new Map<string, string>()
+export function evalTenant(apiKey: string) {
+  const tenant = 'eval:' + createHash('sha256').update(apiKey).digest('hex').slice(0, 12)
+  evalKeys.set(tenant, apiKey)
+  return tenant
+}
+const keyFor = (tenant: string) => (tenant.startsWith('eval:') ? evalKeys.get(tenant) : process.env.TMS_API_KEY)
+
+// Opt-out is per phone for the pilot. Sandbox NDRs (eval, demo) all share one phone, so there it is per AWB.
+const optSubject = (tenant: string, x: { phone: string; awb: string }) => (tenant === 'pilot' ? x.phone : x.awb)
+async function isOptedOut(tenant: string, x: { phone: string; awb: string }) {
+  const [r] = await sql`select 1 from opt_outs where tenant = ${tenant} and subject = ${optSubject(tenant, x)}`
+  return Boolean(r)
+}
+
+export async function brandSettings(name: string) {
+  await sql`insert into brands (name) values (${name}) on conflict do nothing`
+  const [b] = await sql`select * from brands where name = ${name}`
+  return b as { name: string; tone: 'formal' | 'friendly'; languages: Lang[]; allowed_actions: string[] }
+}
+
+// --- rendering --------------------------------------------------------------------------
+function render(c: Row, lang: Lang, tone: string, s: Say, now: Date): string {
+  const L = LANGS[lang]
+  const date = (iso: string) => new Intl.DateTimeFormat(L.locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(iso))
+  const slot = (x: Slot) => L.slots[x]
+  const fill = (t: string, vars: Record<string, string | undefined>) => t.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '')
+  const v = s.vars ?? {}
+  const address = v.address && fill(v.address.landmark ? L.t.addr : L.t.addr_nolm, { ...v.address })
+  const piece = (a: Action) =>
+    a.type === 'reattempt' ? fill(L.t.p_reattempt, { date: date(a.date), slot: slot(a.slot) })
+    : a.type === 'address' ? fill(L.t.p_address, { address: fill(a.landmark ? L.t.addr : L.t.addr_nolm, { ...a }) })
+    : a.type === 'payment-mode' ? L.t.p_prepaid : L.t.p_rto
+  const name = c.customer_name.split(' ')[0]
+  return fill(L.t[s.key], {
+    greet: fill(L.t[tone === 'formal' ? 'greet_formal' : 'greet_friendly'], { name }),
+    name, brand: c.brand, awb: c.awb, amount: String(c.cod_amount), ops: OPS_CONTACT,
+    days: validDays(now).map(date).join(', '),
+    question: L.t[`q_${c.reason_code}` as TemplateKey] ?? L.t.q_CUSTOMER_NOT_REACHABLE,
+    date: v.date && date(v.date), slot: v.slot && slot(v.slot), last: v.last && date(v.last),
+    alt: v.alt && date(v.alt.date) + (v.alt.slot ? `, ${slot(v.alt.slot)}` : ''),
+    slots: v.slots?.map(slot).join(', '), pincode: v.pincode, link: v.link, address,
+    summary: v.summary?.map(piece).join('; '),
+  })
+}
+
+// Renders, runs the output guard and stores each message. Returns the texts and whether the guard fired.
+async function sendAgent(c: Row, lang: Lang, says: Say[], now: Date, type = 'message_out') {
+  const brand = await brandSettings(c.brand)
+  const texts: string[] = []
+  let blocked = false
+  for (const s of says) {
+    let text = render(c, lang, brand.tone, s, now)
+    // Templates are reviewed; only the restated address carries customer text, so that is what this catches.
+    if (hasPromiseWords(text)) {
+      await logEvent(c.id, 'guard_blocked', 'system', null, { template: s.key })
+      text = LANGS[lang].t.unsafe
+      blocked = true
+    }
+    await logEvent(c.id, type, 'agent', text, { template: s.key })
+    texts.push(text)
+  }
+  return { texts, blocked }
+}
+
+// --- starting a conversation -----------------------------------------------------------
+export async function startConversation(tenant: string, ndr: Ndr) {
+  const now = clock.now()
+  await sql`insert into ndrs (tenant, ndr_id, awb, data, received_at) values (${tenant}, ${ndr.ndr_id}, ${ndr.awb}, ${sql.json(ndr as any)}, ${now}) on conflict do nothing`
+  const brand = await brandSettings(ndr.brand)
+  const pref = ndr.customer.preferred_language as Lang | null
+  let lang: Lang = pref && pref in LANGS ? pref : CITY_LANG[ndr.address.city.toLowerCase()] ?? 'en'
+  if (!brand.languages.includes(lang)) lang = brand.languages[0] ?? 'en'
+  const optedOut = await isOptedOut(tenant, { phone: ndr.customer.phone, awb: ndr.awb })
+  const reason = `open_${ndr.reason_code}` in LANGS.en.t ? ndr.reason_code : 'CUSTOMER_NOT_REACHABLE'
+  const [c] = (await sql`
+    insert into conversations (id, tenant, ndr_id, awb, brand, customer_name, phone, city, address, cod_amount, payment_mode, items,
+      reason_code, language, status, state, chat_token, created_at)
+    values (${'c_' + randomBytes(8).toString('hex')}, ${tenant}, ${ndr.ndr_id}, ${ndr.awb}, ${ndr.brand}, ${ndr.customer.name},
+      ${ndr.customer.phone}, ${ndr.address.city}, ${sql.json(ndr.address)}, ${ndr.cod_amount ?? 0}, ${ndr.payment_mode},
+      ${sql.json(ndr.items.map((i) => ({ name: i.name, qty: i.qty })))}, ${reason}, ${lang},
+      ${optedOut ? 'opted_out' : 'awaiting_customer'}, ${sql.json(newState() as any)}, ${randomBytes(18).toString('base64url')}, ${now})
+    on conflict (ndr_id) where tenant = 'pilot' do nothing
+    returning *`) as unknown as Row[]
+  if (!c) return null // the poller already opened this pilot NDR
+  await logEvent(c.id, 'ndr_received', 'tms', null, { ndrId: ndr.ndr_id, reason: ndr.reason_code, attemptNo: ndr.attempt_no, remark: ndr.courier_remark })
+  if (optedOut) return { conversation: c, messages: [] as string[] }
+  const { texts } = await sendAgent(c, lang, [{ key: `open_${reason}` as TemplateKey }], now)
+  await sql`update conversations set last_message = ${texts.at(-1)!}, last_message_at = ${now}, waiting_since = ${now} where id = ${c.id}`
+  bus.emit('conversation', c.id)
+  return { conversation: c, messages: texts }
+}
+
+// --- one customer message ---------------------------------------------------------------
+async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
+  const st = c.state
+  const asked = ['line1', 'landmark', 'pincode'].includes(st.asked ?? '') ? st.asked
+    : c.reason_code === 'ADDRESS_ISSUE' && !st.done.includes('address') ? 'address' : undefined
+  const rules = parseRules(text, { city: c.city, brand: c.brand, name: c.customer_name, asked, now })
+  const flags = (p: Parsed) => ({
+    intents: (['optOut', 'abuse', 'discount', 'refuse', 'payOnline', 'wantIt', 'yes', 'no'] as const).filter((k) => p[k]),
+    day: p.day, slot: p.slot, address: Object.keys(p.address), language: p.language,
+  })
+  if (!llmEnabled()) {
+    await logEvent(c.id, 'model_parse', 'system', null, { source: 'rules', ...flags(rules) })
+    return rules
+  }
+  try {
+    const m = await llmParse(rules.masked, { reason: c.reason_code, asked: st.asked })
+    const merged = merge(rules, m)
+    await logEvent(c.id, 'model_parse', 'system', null, { source: 'llm', ...flags(merged), ...m.usage })
+    return merged
+  } catch (e: any) {
+    await logEvent(c.id, 'model_parse', 'system', null, { source: 'rules', fallback: String(e?.message ?? e).slice(0, 120), ...e?.usage, ...flags(rules) })
+    return rules
+  }
+}
+
+async function pincodeStatus(c: Row, pin: string): Promise<PincodeStatus | undefined> {
+  const key = keyFor(c.tenant)
+  if (!key) return undefined
+  try {
+    const r = await tms(key).pincode(pin)
+    return !r.valid ? 'invalid' : !r.serviceable ? 'not_serviceable' : 'ok'
+  } catch {
+    return undefined // unknown: the address write itself will say NOT_SERVICEABLE if it is
+  }
+}
+
+const RESCUED = ['reattempt', 'address_update', 'prepaid']
+
+export async function handleCustomerMessage(id: string, text: string, budgetMs = 25_000): Promise<string[]> {
+  const deadline = Date.now() + budgetMs
+  const out = await sql.begin(async (tx) => {
+    // One in-flight message per conversation: the second waits here for the first.
+    const [c] = (await tx`select * from conversations where id = ${id} for no key update`) as unknown as Row[]
+    if (!c) throw new HttpError(404, 'NOT_FOUND', 'No such conversation')
+    const now = clock.now()
+    await logEvent(id, 'message_in', 'customer', text)
+    await tx`update conversations set last_customer_at = ${now}, waiting_since = null, last_message = ${text}, last_message_at = ${now} where id = ${id}`
+    if (c.status === 'opted_out' || (await isOptedOut(c.tenant, c))) return [] // never message an opted-out customer again
+    if (c.status === 'human') return [] // the desk is answering
+
+    const brand = await brandSettings(c.brand)
+    const parsed: Parsed & { pincodeStatus?: PincodeStatus } = await understand(c, text, now)
+    const lang = parsed.language && brand.languages.includes(parsed.language) ? parsed.language : c.language
+    if (parsed.address.pincode) parsed.pincodeStatus = await pincodeStatus(c, parsed.address.pincode)
+
+    const d = decide({ reason: c.reason_code, paymentMode: c.payment_mode, city: c.city, allowed: brand.allowed_actions, state: c.state }, parsed, now)
+    const st = d.state
+    let status: Status = d.status ?? 'active'
+    let outcome = d.outcome ?? c.outcome
+    const says = [...d.say]
+    const patch: Partial<Pick<Row, 'address' | 'payment_mode'>> = {}
+
+    if (d.status === 'opted_out') {
+      await sql`insert into opt_outs (tenant, subject) values (${c.tenant}, ${optSubject(c.tenant, c)}) on conflict do nothing`
+      await logEvent(id, 'opt_out', 'customer', null, { scope: c.tenant === 'pilot' ? 'phone' : 'awb' })
+    }
+    for (const [i, action] of (d.commit ?? []).entries()) {
+      const r = await runWrite(c, action, st.seq, deadline)
+      if (action.type === 'opt-out') continue // honoured locally already; the worker retries the TMS call if needed
+      if (r.kind === 'pending') {
+        // Out of time: say so, queue the rest in order, and let the worker finish. Never claim it is done.
+        says.push({ key: 'finalising' })
+        for (const later of d.commit!.slice(i + 1)) await runWrite(c, later, st.seq, 0)
+        break
+      }
+      const after = afterWrite(c, st, action, r)
+      says.push(...after.say)
+      Object.assign(patch, after.patch)
+      if (after.outcome) outcome = after.outcome === 'rto' || !RESCUED.includes(outcome ?? '') ? after.outcome : outcome
+      status = after.status
+      if (status !== 'resolved') break
+    }
+    // An address alone does not bring the courier back (the TMS keeps status NDR), so ask for a slot. Not booked unless they give one.
+    if (st.done.includes('address') && d.commit?.some((a) => a.type === 'address') && !d.commit.some((a) => a.type === 'reattempt') && status === 'resolved') {
+      says.push({ key: 'ask_day_slot' })
+      st.asked = 'day'
+    }
+
+    const { texts, blocked } = await sendAgent(c, lang, says, now)
+    if (blocked) status = 'needs_human'
+    const waiting = ['awaiting_customer', 'active'].includes(status) && texts.length > 0
+    await tx`update conversations set state = ${sql.json(st as any)}, status = ${status}, outcome = ${outcome}, language = ${lang},
+      address = ${sql.json((patch.address ?? c.address) as any)}, payment_mode = ${patch.payment_mode ?? c.payment_mode},
+      last_message = ${texts.at(-1) ?? text}, last_message_at = ${now}, waiting_since = ${waiting ? now : null},
+      resolved_at = ${status === 'resolved' ? c.resolved_at ?? now : c.resolved_at}
+      where id = ${id}`
+    if (status === 'needs_human' && c.status !== 'needs_human') await logEvent(id, 'handoff', 'system', null, { reason: d.status === 'needs_human' ? 'not_allowed' : 'write_failed' })
+    return texts
+  })
+  bus.emit('conversation', id)
+  return out
+}
+
+// What a finished write means for the customer. Used right after the write and by the worker.
+type WriteResult = { kind: 'ok'; shipment: Shipment } | { kind: 'pending' } | { kind: 'failed'; error: TmsError }
+function afterWrite(c: Row, st: State, action: Action, r: Exclude<WriteResult, { kind: 'pending' }>):
+  { say: Say[]; status: Status; outcome?: string; patch?: Partial<Pick<Row, 'address' | 'payment_mode'>> } {
+  if (r.kind === 'failed') {
+    if (action.type === 'address' && r.error.code === 'NOT_SERVICEABLE') {
+      st.draft = { line1: action.line1, landmark: action.landmark }
+      st.asked = 'pincode'
+      return { say: [{ key: 'not_serviceable', vars: { pincode: action.pincode } }], status: 'active' }
+    }
+    return { say: [{ key: 'write_failed' }], status: 'needs_human' }
+  }
+  const s = r.shipment
+  st.done = [...new Set([...st.done, action.type])]
+  switch (action.type) {
+    case 'reattempt':
+      st.booked = { date: s.next_attempt?.date ?? action.date, slot: (s.next_attempt?.slot ?? action.slot) as Slot }
+      return { say: [{ key: 'done_reattempt', vars: st.booked }], status: 'resolved', outcome: 'reattempt' }
+    case 'address':
+      return { say: [{ key: 'done_address', vars: { address: s.address } }], status: 'resolved', outcome: 'address_update', patch: { address: s.address } }
+    case 'payment-mode':
+      // Only ever share the link the TMS returned.
+      if (!s.payment_link) return { say: [{ key: 'write_failed' }], status: 'needs_human' }
+      return { say: [{ key: 'done_prepaid', vars: { link: s.payment_link } }], status: 'resolved', outcome: 'prepaid', patch: { payment_mode: s.payment_mode } }
+    case 'rto':
+      return { say: [{ key: 'done_rto' }], status: 'resolved', outcome: 'rto' }
+    case 'opt-out':
+      return { say: [], status: 'opted_out' }
+  }
+}
+
+// --- the outbox -------------------------------------------------------------------------
+// The row (with its idempotency key) is committed before the TMS sees the request, so a crash
+// or a lost response is retried later with the very same key. Key = conversation:action:intent seq.
+export async function runWrite(c: Pick<Row, 'id' | 'tenant' | 'awb'>, action: Action, seq: number, deadline: number): Promise<WriteResult> {
+  const { type, ...rest } = action
+  const body = type === 'payment-mode' ? { mode: 'prepaid' } : type === 'rto' ? { reason: 'Customer does not want the order' } : rest
+  const key = `${c.id}:${type}:${seq}`
+  await sql`insert into outbox (conversation_id, idem_key, action, payload) values (${c.id}, ${key}, ${type}, ${sql.json(body as any)}) on conflict (idem_key) do nothing`
+  return attemptWrite(key, c.tenant, c.awb, deadline)
+}
+
+async function attemptWrite(key: string, tenant: string, awb: string, deadline: number): Promise<WriteResult> {
+  // Claim the row so the worker and a request never send it at the same moment.
+  const [row] = await sql`update outbox set locked_until = now() + interval '40 seconds', attempts = attempts + 1, updated_at = now()
+    where idem_key = ${key} and status = 'pending' and (locked_until is null or locked_until < now()) returning *`
+  if (!row) {
+    const [r] = await sql`select status, result, error from outbox where idem_key = ${key}`
+    if (r?.status === 'done') return { kind: 'ok', shipment: r.result }
+    if (r?.status === 'failed') return { kind: 'failed', error: new TmsError(422, r.error ?? 'FAILED', 'failed earlier', false) }
+    return { kind: 'pending' }
+  }
+  const apiKey = keyFor(tenant)
+  if (!apiKey || Date.now() >= deadline) {
+    await sql`update outbox set locked_until = null, attempts = attempts - 1 where id = ${row.id}`
+    return { kind: 'pending' }
+  }
+  const cid = row.conversation_id as string
+  await logEvent(cid, 'write_attempt', 'system', null, { action: row.action, key, attempt: row.attempts })
+  try {
+    const shipment = await tms(apiKey).write(awb, row.action as WriteAction, row.payload, key, {
+      deadline,
+      onRetry: (r) => void logEvent(cid, 'write_retry', 'tms', null, { action: row.action, ...r }).catch(() => {}),
+    })
+    await sql`update outbox set status = 'done', result = ${sql.json(shipment as any)}, locked_until = null, error = null, updated_at = now() where id = ${row.id}`
+    await logEvent(cid, 'write_ok', 'tms', null, { action: row.action, httpStatus: 200, tmsStatus: shipment.status })
+    return { kind: 'ok', shipment }
+  } catch (e) {
+    const err = e instanceof TmsError ? e : new TmsError(0, 'ERROR', String(e), true)
+    if (err.retryable) {
+      await sql`update outbox set locked_until = null, error = ${err.code}, updated_at = now() where id = ${row.id}`
+      await logEvent(cid, 'write_retry_later', 'tms', null, { action: row.action, httpStatus: err.status, code: err.code })
+      return { kind: 'pending' }
+    }
+    await sql`update outbox set status = 'failed', locked_until = null, error = ${err.code}, updated_at = now() where id = ${row.id}`
+    await logEvent(cid, 'write_failed', 'tms', null, { action: row.action, httpStatus: err.status, code: err.code, message: err.message })
+    return { kind: 'failed', error: err }
+  }
+}
+
+// Worker: finishes writes whose request ran out of time or whose process died. Oldest first,
+// one at a time per conversation, so an address lands before the re-attempt that depends on it.
+export async function runOutbox() {
+  const rows = await sql`
+    select o.idem_key, o.action, o.payload, o.attempts, o.conversation_id, c.tenant, c.awb from outbox o join conversations c on c.id = o.conversation_id
+    where o.status = 'pending' and (o.locked_until is null or o.locked_until < now())
+      and not exists (select 1 from outbox p where p.conversation_id = o.conversation_id and p.status = 'pending' and p.id < o.id)
+    order by o.id limit 20`
+  for (const r of rows) {
+    const res = await attemptWrite(r.idem_key, r.tenant, r.awb, Date.now() + 25_000)
+    if (res.kind === 'pending' && r.attempts + 1 < MAX_WRITE_ATTEMPTS) continue
+    const final = res.kind === 'pending' ? { kind: 'failed' as const, error: new TmsError(0, 'GAVE_UP', 'retries exhausted', false) } : res
+    if (res.kind === 'pending') await sql`update outbox set status = 'failed', error = 'GAVE_UP' where idem_key = ${r.idem_key}`
+    await finishLater(r.conversation_id, { type: r.action, ...r.payload } as Action, final)
+  }
+}
+
+async function finishLater(id: string, action: Action, r: Exclude<WriteResult, { kind: 'pending' }>) {
+  await sql.begin(async (tx) => {
+    const [c] = (await tx`select * from conversations where id = ${id} for no key update`) as unknown as Row[]
+    const now = clock.now()
+    const st = c.state
+    const after = afterWrite(c, st, action, r)
+    if (action.type === 'opt-out') return
+    const quiet = c.status === 'opted_out' || (await isOptedOut(c.tenant, c))
+    const { texts } = quiet ? { texts: [] } : await sendAgent(c, c.language, after.say, now)
+    const status = quiet ? c.status : c.status === 'human' ? 'human' : after.status
+    const outcome = after.outcome && (after.outcome === 'rto' || !RESCUED.includes(c.outcome ?? '')) ? after.outcome : c.outcome
+    await tx`update conversations set state = ${sql.json(st as any)}, status = ${status}, outcome = ${outcome},
+      address = ${sql.json((after.patch?.address ?? c.address) as any)}, payment_mode = ${after.patch?.payment_mode ?? c.payment_mode},
+      last_message = ${texts.at(-1) ?? c.last_message}, last_message_at = ${texts.length ? now : c.last_message_at},
+      resolved_at = ${status === 'resolved' ? c.resolved_at ?? now : c.resolved_at} where id = ${id}`
+    if (status === 'needs_human' && c.status !== 'needs_human') await logEvent(id, 'handoff', 'system', null, { reason: 'write_failed' })
+  })
+  bus.emit('conversation', id)
+}
+
+// --- reminder and handoff ---------------------------------------------------------------
+// One reminder after REMIND_AFTER_MIN of silence; still silent HANDOFF_AFTER_MIN later, the desk takes it.
+export async function runTimers(now = clock.now()) {
+  const remindBefore = new Date(now.getTime() - REMIND_AFTER_MIN * 60_000)
+  const due = (await sql`select * from conversations where status in ('awaiting_customer', 'active') and reminder_at is null
+    and waiting_since < ${remindBefore}`) as unknown as Row[]
+  for (const c of due) {
+    if (await isOptedOut(c.tenant, c)) continue
+    const { texts } = await sendAgent(c, c.language, [{ key: 'reminder' }], now, 'reminder')
+    await sql`update conversations set reminder_at = ${now}, waiting_since = ${now}, last_message = ${texts[0]}, last_message_at = ${now} where id = ${c.id}`
+    bus.emit('conversation', c.id)
+  }
+  const handoffBefore = new Date(now.getTime() - HANDOFF_AFTER_MIN * 60_000)
+  const stale = await sql`update conversations set status = 'needs_human', outcome = coalesce(outcome, 'no_reply')
+    where status in ('awaiting_customer', 'active') and reminder_at is not null and waiting_since < ${handoffBefore} returning id`
+  for (const { id } of stale) {
+    await logEvent(id, 'handoff', 'system', null, { reason: 'no_reply' })
+    bus.emit('conversation', id)
+  }
+}
+
+// --- the desk ---------------------------------------------------------------------------
+export async function setHuman(id: string, on: boolean) {
+  const [c] = (await sql`select * from conversations where id = ${id}`) as unknown as Row[]
+  if (!c) throw new HttpError(404, 'NOT_FOUND', 'No such conversation')
+  if (on && c.status !== 'human') {
+    await sql`update conversations set status = 'human', state = ${sql.json({ ...c.state, beforeHuman: c.status } as any)} where id = ${id}`
+    await logEvent(id, 'takeover', 'human')
+  } else if (!on && c.status === 'human') {
+    await sql`update conversations set status = ${c.state.beforeHuman ?? 'active'} where id = ${id}`
+    await logEvent(id, 'release', 'human')
+  }
+  bus.emit('conversation', id)
+}
+
+export async function humanMessage(id: string, text: string) {
+  const [c] = (await sql`select * from conversations where id = ${id}`) as unknown as Row[]
+  if (!c) throw new HttpError(404, 'NOT_FOUND', 'No such conversation')
+  if (c.status === 'opted_out' || (await isOptedOut(c.tenant, c))) throw new HttpError(403, 'OPTED_OUT', 'The customer opted out')
+  if (c.status !== 'human') throw new HttpError(409, 'NOT_TAKEN_OVER', 'Take over the conversation first')
+  const now = clock.now()
+  await logEvent(id, 'human_message', 'human', text)
+  await sql`update conversations set last_message = ${text}, last_message_at = ${now} where id = ${id}`
+  bus.emit('conversation', id)
+}
+
+export async function resolveByHuman(id: string, outcome: string | null) {
+  const now = clock.now()
+  const [c] = await sql`update conversations set status = 'resolved', outcome = ${outcome}, resolved_at = coalesce(resolved_at, ${now})
+    where id = ${id} returning id`
+  if (!c) throw new HttpError(404, 'NOT_FOUND', 'No such conversation')
+  await logEvent(id, 'resolved', 'human', null, { outcome })
+  bus.emit('conversation', id)
+}
+
+// --- entry points that start conversations ------------------------------------------------
+export async function startEval(awb: string, apiKey: string) {
+  const tenant = evalTenant(apiKey)
+  const ndr = await tms(apiKey).ndrByAwb(awb)
+  if (!ndr) throw new HttpError(404, 'NOT_FOUND', 'No NDR for that AWB')
+  return (await startConversation(tenant, ndr))!
+}
+
+export async function startDemo(reasonCode: string, language: string, customerName: string) {
+  const key = process.env.TMS_API_KEY
+  if (!key) throw new HttpError(503, 'NO_TMS_KEY', 'TMS_API_KEY is not set')
+  const ndr = await tms(key).sandboxNdr({ reason_code: reasonCode, language, customer_name: customerName })
+  return (await startConversation('demo', ndr))!
+}
+
+// The poller reads the whole open feed but opens at most PILOT_CAP chats, so the 30/min budget holds.
+export async function pollOnce(cap = Number(process.env.PILOT_CAP ?? 60)) {
+  const key = process.env.TMS_API_KEY
+  if (!key) return
+  const feed = await tms(key).allNdrs('open')
+  const now = clock.now()
+  for (const n of feed) await sql`insert into ndrs (tenant, ndr_id, awb, data, received_at) values ('pilot', ${n.ndr_id}, ${n.awb}, ${sql.json(n as any)}, ${now}) on conflict do nothing`
+  const [{ count }] = await sql`select count(*)::int from conversations where tenant = 'pilot'`
+  const opened = new Set((await sql`select ndr_id from conversations where tenant = 'pilot'`).map((r) => r.ndr_id))
+  let room = cap - count
+  for (const n of feed) {
+    if (room <= 0) break
+    if (opened.has(n.ndr_id)) continue
+    if (await startConversation('pilot', n)) room--
+  }
+}
