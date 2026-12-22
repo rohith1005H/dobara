@@ -2,14 +2,29 @@ import postgres from 'postgres'
 import { readdir, readFile } from 'node:fs/promises'
 
 const url = process.env.DATABASE_URL ?? 'postgres://ndr:ndr@localhost:5433/ndr'
-export const sql = postgres(url, { onnotice: () => {} })
+// Both pools together stay within DB_MAX_CONNECTIONS (the free host allows 20). Idle connections
+// close after 60 s so the free database can suspend.
+const total = Number(process.env.DB_MAX_CONNECTIONS ?? 12)
+const lockMax = Math.max(2, Math.floor(total / 3))
+export const dbStats = { queries: 0 } // the idle test checks that an idle app sends none
+const opts = { onnotice: () => {}, idle_timeout: 60, connect_timeout: 10, debug: () => { dbStats.queries++ } }
+export const sql = postgres(url, { ...opts, max: total - lockMax })
 // Only for the transactions that hold a conversation's row lock. Their inner queries use `sql`,
 // so a full lock pool can never starve the queries the lock holders are waiting on.
-export const lockSql = postgres(url, { max: 8, onnotice: () => {} })
+export const lockSql = postgres(url, { ...opts, max: lockMax })
 
-// Plain SQL files in migrations/, applied once each, in name order.
+// Plain SQL files in migrations/, applied once each, in name order. The first query is retried for
+// a few seconds, because a suspended free database takes a moment to wake.
 export async function migrate() {
-  await sql`create table if not exists schema_migrations (name text primary key, at timestamptz not null default now())`
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await sql`create table if not exists schema_migrations (name text primary key, at timestamptz not null default now())`
+      break
+    } catch (e) {
+      if (attempt >= 10) throw e
+      await new Promise((r) => setTimeout(r, 1_000))
+    }
+  }
   const dir = new URL('../migrations/', import.meta.url)
   for (const name of (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()) {
     const [done] = await sql`select 1 from schema_migrations where name = ${name}`

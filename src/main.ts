@@ -1,29 +1,38 @@
-// One process: API, outbox worker, reminder timer, NDR poller.
+// One process: API, outbox worker, reminder timer, and (optional) NDR poller.
 import { serve } from '@hono/node-server'
 import { app } from './server.ts'
 import { migrate } from './db.ts'
-import { pollOnce, runOutbox, runTimers } from './conversation.ts'
+import { pollOnce, startBackground, stopBackground } from './conversation.ts'
 
-if (!process.env.ADMIN_PASSWORD) {
-  console.error('ADMIN_PASSWORD is not set; refusing to start without a desk password.')
+// Secrets that must survive restarts in production: a new SESSION_SECRET logs the desk out, a new
+// EVAL_KEY_SECRET makes stored eval keys unreadable. Neither may change while the app is live.
+const required = ['ADMIN_PASSWORD', ...(process.env.NODE_ENV === 'production' ? ['SESSION_SECRET', 'EVAL_KEY_SECRET'] : [])]
+const missing = required.filter((k) => !process.env[k])
+if (missing.length) {
+  console.error(`Refusing to start: set ${missing.join(', ')}.`)
   process.exit(1)
 }
-await migrate()
+await migrate() // retries while a suspended database wakes
+startBackground() // finishes pending writes and due reminders, then sleeps until something is due
 
-// Runs `job` every `ms`, never two at once, and keeps going after an error.
-function every(ms: number, name: string, job: () => Promise<unknown>) {
-  let busy = false
-  const tick = async () => {
-    if (busy) return
-    busy = true
-    try { await job() } catch (e) { console.error(`${name} failed:`, e instanceof Error ? e.message : e) } finally { busy = false }
-  }
-  setInterval(tick, ms)
-  void tick()
-}
-every(15_000, 'outbox', runOutbox)
-every(60_000, 'timers', () => runTimers())
-if (process.env.POLLER === '1') every(Number(process.env.POLL_MINUTES ?? 10) * 60_000, 'poller', () => pollOnce())
+// The poller is off by default: it reads the TMS feed and keeps the database awake.
+let polling: Promise<unknown> = Promise.resolve()
+const poller = process.env.POLLER === '1'
+  ? setInterval(() => {
+    polling = polling.then(() => pollOnce()).catch((e) => console.error('poller failed:', e instanceof Error ? e.message : e))
+  }, Number(process.env.POLL_MINUTES ?? 10) * 60_000)
+  : undefined
 
 const port = Number(process.env.PORT ?? 3000)
-serve({ fetch: app.fetch, port }, () => console.log(`listening on :${port}`))
+const server = serve({ fetch: app.fetch, port }, () => console.log(`listening on :${port}`))
+
+// On a deploy or a sleep: stop taking work, let in-flight messages and writes finish (up to 25 s), exit.
+async function shutdown() {
+  clearInterval(poller)
+  server.close()
+  await Promise.race([stopBackground(25_000), polling])
+  console.log('stopped')
+  process.exit(0)
+}
+process.once('SIGTERM', shutdown)
+process.once('SIGINT', shutdown)

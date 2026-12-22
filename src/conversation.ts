@@ -148,6 +148,7 @@ export async function startConversation(tenant: string, ndr: Ndr) {
   if (optedOut) return { conversation: c, messages: [] as string[] }
   const { texts } = await sendAgent(c, lang, [{ key: `open_${reason}` as TemplateKey }], now)
   await sql`update conversations set last_message = ${texts.at(-1)!}, last_message_at = ${now}, waiting_since = ${now} where id = ${c.id}`
+  remindLater(c.tenant, now)
   bus.emit('conversation', c.id)
   return { conversation: c, messages: texts }
 }
@@ -210,7 +211,10 @@ function oneAtATime<T>(id: string, job: () => Promise<T>): Promise<T> {
   return run
 }
 
-export async function handleCustomerMessage(id: string, text: string, budgetMs = 25_000): Promise<string[]> {
+export function handleCustomerMessage(id: string, text: string, budgetMs = 25_000): Promise<string[]> {
+  return track(handleMessage(id, text, budgetMs)) // a shutdown waits for it
+}
+async function handleMessage(id: string, text: string, budgetMs: number): Promise<string[]> {
   const deadline = Date.now() + budgetMs
   const out = await oneAtATime(id, () => lockSql.begin(async (tx) => {
     // One in-flight message per conversation: the second waits here for the first.
@@ -225,6 +229,7 @@ export async function handleCustomerMessage(id: string, text: string, budgetMs =
       const say: Say = c.state.pending ? { key: 'confirm', vars: { summary: c.state.pending } } : { key: `q_${c.reason_code}` as TemplateKey }
       const { texts } = await sendAgent(c, c.language, [say], now)
       await tx`update conversations set last_message = ${texts[0]}, waiting_since = ${now} where id = ${id}`
+      remindLater(c.tenant, now)
       return texts
     }
     let parsed: Parsed & { pincodeStatus?: PincodeStatus }
@@ -281,6 +286,7 @@ export async function handleCustomerMessage(id: string, text: string, budgetMs =
       last_message = ${texts.at(-1) ?? text}, last_message_at = ${now}, waiting_since = ${waiting ? now : null},
       resolved_at = ${status === 'resolved' ? c.resolved_at ?? now : c.resolved_at}
       where id = ${id}`
+    if (waiting) remindLater(c.tenant, now)
     if (status === 'needs_human' && c.status !== 'needs_human') await logEvent(id, 'handoff', 'system', null, { reason: d.status === 'needs_human' ? 'not_allowed' : 'write_failed' })
     return texts
   }))
@@ -340,11 +346,13 @@ async function attemptWrite(key: string, tenant: string, awb: string, deadline: 
     const [r] = await sql`select status, result, error from outbox where idem_key = ${key}`
     if (r?.status === 'done') return { kind: 'ok', shipment: r.result }
     if (r?.status === 'failed') return { kind: 'failed', error: new TmsError(422, r.error ?? 'FAILED', 'failed earlier', false) }
+    wakeOutbox()
     return { kind: 'pending' }
   }
   const apiKey = await keyFor(tenant)
   if (!apiKey || Date.now() >= deadline) {
     await sql`update outbox set locked_until = null, attempts = attempts - 1 where id = ${row.id}`
+    wakeOutbox()
     return { kind: 'pending' }
   }
   const cid = row.conversation_id as string
@@ -362,6 +370,7 @@ async function attemptWrite(key: string, tenant: string, awb: string, deadline: 
     if (err.retryable) {
       await sql`update outbox set locked_until = null, error = ${err.code}, updated_at = now() where id = ${row.id}`
       await logEvent(cid, 'write_retry_later', 'tms', null, { action: row.action, httpStatus: err.status, code: err.code })
+      wakeOutbox()
       return { kind: 'pending' }
     }
     await sql`update outbox set status = 'failed', locked_until = null, error = ${err.code}, updated_at = now() where id = ${row.id}`
@@ -418,7 +427,10 @@ export async function runTimers(now = clock.now(), o: { includeEval?: boolean } 
     : (await sql`select * from conversations where status in ('awaiting_customer', 'active') and reminder_at is null
       and waiting_since < ${remindBefore} ${tenants}`) as unknown as Row[]
   for (const c of due) {
-    if (await isOptedOut(c.tenant, c)) continue
+    if (await isOptedOut(c.tenant, c)) {
+      await sql`update conversations set waiting_since = null where id = ${c.id}`
+      continue
+    }
     const { texts } = await sendAgent(c, c.language, [{ key: 'reminder' }], now, 'reminder')
     await sql`update conversations set reminder_at = ${now}, waiting_since = ${now}, last_message = ${texts[0]}, last_message_at = ${now} where id = ${c.id}`
     bus.emit('conversation', c.id)
@@ -431,6 +443,76 @@ export async function runTimers(now = clock.now(), o: { includeEval?: boolean } 
     bus.emit('conversation', id)
   }
 }
+
+// --- background work, woken from memory -----------------------------------------------------
+// The free database suspends after 5 idle minutes, so an idle app must send it nothing. The worker
+// and the timers run once at startup (recovering whatever was pending or fell due while the app
+// slept), then only at the next due time we know of: set by the code that leaves a write pending or
+// starts waiting for a customer. Each job, when done, schedules its own next run from the database.
+type Wake = { at: number; timer?: ReturnType<typeof setTimeout>; busy: Promise<void>; now: () => number; job: () => Promise<void> }
+const bg = { on: false, running: new Set<Promise<unknown>>() }
+const outboxWake: Wake = { at: Infinity, busy: Promise.resolve(), now: () => Date.now(), job: outboxJob }
+const timersWake: Wake = { at: Infinity, busy: Promise.resolve(), now: () => clock.now().getTime(), job: timersJob }
+
+function track<T>(p: Promise<T>): Promise<T> {
+  bg.running.add(p)
+  const done = () => { bg.running.delete(p) }
+  p.then(done, done)
+  return p
+}
+function run(w: Wake) {
+  w.busy = w.busy.then(w.job).catch((e) => {
+    console.error('background job failed:', e instanceof Error ? e.message : e)
+    wake(w, w.now() + 60_000)
+  })
+  track(w.busy)
+}
+function wake(w: Wake, at: number) {
+  if (!bg.on || at >= w.at) return
+  clearTimeout(w.timer)
+  w.at = at
+  // At least a second, and a second past due, so a job never spins on something not yet due.
+  w.timer = setTimeout(() => { w.at = Infinity; run(w) }, Math.min(Math.max(1_000, at - w.now() + 1_000), 2 ** 31 - 1))
+}
+const wakeOutbox = () => wake(outboxWake, Date.now() + 15_000)
+function remindLater(tenant: string, since: Date) {
+  if (!tenant.startsWith('eval:')) wake(timersWake, daytime(since.getTime() + REMIND_AFTER_MIN * 60_000))
+}
+// Reminders wait for 9:00 IST if they fall due at night.
+function daytime(t: number) {
+  const ist = new Date(t + 330 * 60_000)
+  const h = ist.getUTCHours()
+  if (h >= 9 && h < 21) return t
+  const nine = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), 9) - 330 * 60_000
+  return h < 9 ? nine : nine + 86_400_000
+}
+
+async function outboxJob() {
+  await runOutbox()
+  const [left] = await sql`select 1 from outbox where status = 'pending' limit 1`
+  if (left) wakeOutbox()
+}
+async function timersJob() {
+  await runTimers()
+  const [r] = await sql`select min(waiting_since) filter (where reminder_at is null) as remind,
+      min(waiting_since) filter (where reminder_at is not null) as handoff
+    from conversations where status in ('awaiting_customer', 'active') and waiting_since is not null and tenant not like 'eval:%'`
+  if (r.remind) wake(timersWake, daytime(new Date(r.remind).getTime() + REMIND_AFTER_MIN * 60_000))
+  if (r.handoff) wake(timersWake, new Date(r.handoff).getTime() + HANDOFF_AFTER_MIN * 60_000)
+}
+
+export function startBackground() {
+  bg.on = true
+  run(outboxWake)
+  run(timersWake)
+}
+// Stops waking and waits (up to graceMs) for in-flight messages and jobs, so a deploy does not cut off a booking.
+export async function stopBackground(graceMs = 25_000) {
+  bg.on = false
+  for (const w of [outboxWake, timersWake]) { clearTimeout(w.timer); w.at = Infinity }
+  await Promise.race([Promise.allSettled([...bg.running]), new Promise((r) => setTimeout(r, graceMs))])
+}
+export const scheduled = () => ({ outbox: Number.isFinite(outboxWake.at) ? outboxWake.at : null, timers: Number.isFinite(timersWake.at) ? timersWake.at : null })
 
 // --- the desk ---------------------------------------------------------------------------
 // One statement each, so a message being handled at the same moment cannot have its state overwritten.

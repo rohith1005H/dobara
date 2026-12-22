@@ -2,13 +2,14 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { setup } from './support.ts'
 import { app, resetLimits } from '../src/server.ts'
-import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers } from '../src/conversation.ts'
+import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers, scheduled, startBackground, stopBackground } from '../src/conversation.ts'
 import { tmsConfig } from '../src/tms.ts'
 import { newState } from '../src/engine.ts'
 import { pollOnce, setHuman, startConversation } from '../src/conversation.ts'
 import { llmConfig, merge } from '../src/llm.ts'
 import { parseRules } from '../src/understand.ts'
-import { sql } from '../src/db.ts'
+import { sql, dbStats } from '../src/db.ts'
+import { spawn } from 'node:child_process'
 
 const NOW = new Date('2026-12-22T03:30:00Z') // Tue 09:00 IST
 clock.now = () => NOW
@@ -415,4 +416,72 @@ describe('abuse limits', () => {
       process.env.ANTHROPIC_API_KEY = ''
     }
   })
+})
+
+describe('an idle app (free database that sleeps)', () => {
+  afterEach(() => stopBackground(0))
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+  it('makes no database queries once its startup work is done', async () => {
+    startBackground()
+    await pause(300)
+    const n = dbStats.queries
+    await pause(2_000)
+    expect(dbStats.queries).toBe(n)
+    expect(scheduled()).toEqual({ outbox: null, timers: null })
+  })
+
+  it('a chat waiting for the customer schedules its reminder from memory', async () => {
+    startBackground()
+    await pause(100)
+    await startConversation('demo', fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' }))
+    expect(scheduled().timers).toBe(NOW.getTime() + 60 * 60_000)
+  })
+
+  it('on startup it finishes pending writes and sends reminders that fell due while it slept', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('tomorrow morning')
+    fake.faults.push('lose', '500', '500', '500', '500', '500')
+    await c.say('yes')
+    await sql`update outbox set locked_until = null`
+    const d = (await startConversation('demo', fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })))!.conversation
+    await sql`update conversations set waiting_since = ${new Date(NOW.getTime() - 61 * 60_000)} where id = ${d.id}`
+    startBackground()
+    await pause(500)
+    expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
+    expect((await sql`select 1 from events where conversation_id = ${d.id} and type = 'reminder'`)).toHaveLength(1)
+  })
+
+  it('/api/health does not touch the database; /api/health/db does', async () => {
+    const n = dbStats.queries
+    expect((await app.request('/api/health')).status).toBe(200)
+    expect(dbStats.queries).toBe(n)
+    expect((await app.request('/api/health/db')).status).toBe(200)
+    expect(dbStats.queries).toBe(n + 1)
+  })
+})
+
+describe('the process', () => {
+  const run = (env: Record<string, string>, onOut?: (s: string, kill: () => void) => void) =>
+    new Promise<{ code: number | null; out: string }>((done) => {
+      const p = spawn('node_modules/.bin/tsx', ['src/main.ts'], { env: { PATH: process.env.PATH!, ADMIN_PASSWORD: 'x', DATABASE_URL: process.env.DATABASE_URL!, ...env } })
+      let out = ''
+      const read = (b: Buffer) => { out += b; onOut?.(out, () => p.kill('SIGTERM')) }
+      p.stdout.on('data', read)
+      p.stderr.on('data', read)
+      p.on('exit', (code) => done({ code, out }))
+    })
+
+  it('refuses to start in production without the session and eval-key secrets', async () => {
+    const r = await run({ NODE_ENV: 'production', PORT: '0' })
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('SESSION_SECRET')
+    expect(r.out).toContain('EVAL_KEY_SECRET')
+  }, 20_000)
+
+  it('stops cleanly on SIGTERM', async () => {
+    const r = await run({ PORT: '3917' }, (out, kill) => { if (out.includes('listening')) kill() })
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('stopped')
+  }, 30_000)
 })

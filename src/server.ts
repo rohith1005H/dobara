@@ -99,7 +99,7 @@ app.post('/api/logout', (c) => {
   deleteCookie(c, 'sid', { path: '/' })
   return c.body(null, 204)
 })
-const OPEN = [/^\/api\/login$/, /^\/api\/logout$/, /^\/api\/chat\//, /^\/api\/eval\//, /^\/api\/health$/]
+const OPEN = [/^\/api\/login$/, /^\/api\/logout$/, /^\/api\/chat\//, /^\/api\/eval\//, /^\/api\/health(\/db)?$/]
 app.use('/api/*', async (c, next) => {
   if (OPEN.some((r) => r.test(c.req.path))) return next()
   const sid = await getSignedCookie(c, SESSION_SECRET, 'sid')
@@ -108,7 +108,15 @@ app.use('/api/*', async (c, next) => {
   return next()
 })
 app.get('/api/me', (c) => c.json({ user: 'ops' }))
-app.get('/api/health', (c) => c.json({ ok: true }))
+app.get('/api/health', (c) => c.json({ ok: true })) // no database: the host's restart check must not wake it
+app.get('/api/health/db', async (c) => { // for uptime monitoring
+  try {
+    await Promise.race([sql`select 1`, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 3_000))])
+    return c.json({ ok: true })
+  } catch {
+    return c.json({ error: { code: 'DB_UNAVAILABLE', message: 'The database did not answer' } }, 503)
+  }
+})
 
 // --- conversations -----------------------------------------------------------------------
 const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null)
