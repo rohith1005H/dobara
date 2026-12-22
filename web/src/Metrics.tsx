@@ -1,4 +1,5 @@
 // The metrics band at the top of the console. Rescued % leads; everything else supports it.
+import { useState } from 'react'
 import { useFetch, REASONS, type Metrics } from './api.ts'
 import { Icon } from './icons.tsx'
 
@@ -12,6 +13,8 @@ export type LiveMode = 'connecting' | 'live' | 'polling'
 
 export function MetricsBand(props: { range: string; version: number; mode: LiveMode; onRange: (r: string) => void; onNeedsHuman: () => void }) {
   const { data: m, error } = useFetch<Metrics>('/metrics?range=' + props.range, props.version)
+  // On a phone only the hero and "needs a person" show at first, so the list is one scroll away.
+  const [more, setMore] = useState(() => !matchMedia('(max-width: 860px)').matches)
 
   return (
     <section className="metrics" aria-label="Pilot metrics">
@@ -49,7 +52,11 @@ export function MetricsBand(props: { range: string; version: number; mode: LiveM
           <span className="needs-link">{m?.needsHuman ? 'Show them' : 'None waiting'}</span>
         </button>
 
-        <dl className="support">
+        <button className="btn on-dark more-toggle" aria-expanded={more} aria-controls="more-metrics" onClick={() => setMore(!more)}>
+          {more ? 'Hide other numbers' : 'Show all numbers'}
+        </button>
+
+        <dl className="support" id="more-metrics" hidden={!more}>
           <div>
             <dt>Contacted</dt>
             <dd className="num">{m ? m.contacted : '–'}</dd>
@@ -64,7 +71,7 @@ export function MetricsBand(props: { range: string; version: number; mode: LiveM
           <Target label="Cost per rescue" value={m?.costPerRescueInr} target={10} format={(n) => '₹' + n.toFixed(2)} targetText="₹10" />
         </dl>
 
-        <ReasonChart rows={m?.byReason} />
+        {more && <ReasonChart rows={m?.byReason} />}
       </div>
     </section>
   )

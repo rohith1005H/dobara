@@ -33,6 +33,8 @@
 .needs-tile.alert .needs-link { text-decoration: underline; }
 .needs-tile.alert:hover { background: #ffd28a; }
 
+.more-toggle { display: none; }
+.more-toggle[aria-expanded='false'] { display: inline-flex; align-self: start; }
 .support { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; align-content: start; }
 .support > div { min-width: 0; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.14); }
 .support dt { font-size: 12px; font-weight: 700; color: var(--muted-on-dark); }
@@ -221,7 +223,8 @@
   .hero-number { font-size: 56px; }
   .needs-tile { align-self: center; grid-template-columns: auto 1fr; align-items: center; gap: 2px 12px; }
   .needs-number { font-size: 40px; grid-column: 1; grid-row: 1 / span 2; }
-  .support, .reasons { grid-column: 1 / -1; }
+  .support, .reasons, .more-toggle { grid-column: 1 / -1; }
+  .more-toggle { display: inline-flex; justify-self: start; min-height: 32px; font-size: 13px; }
   .support .sub { white-space: normal; }
   .panes { display: block; }
   .pane { overflow: visible; }

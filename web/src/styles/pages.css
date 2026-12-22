@@ -28,6 +28,9 @@
 @keyframes log-in { from { opacity: 0; transform: translateY(4px); } }
 .login-form { align-self: center; justify-self: center; width: 100%; max-width: 380px; padding: 32px 24px; display: grid; gap: 10px; }
 .login-form h2 { font-size: 28px; }
+.login-points { list-style: none; margin: 18px 0 0; padding: 16px 0 0; display: grid; gap: 10px; color: var(--ink-2); border-top: 1px solid var(--line); }
+.login-points li { display: flex; gap: 10px; align-items: flex-start; }
+.login-points .icon { color: var(--brand-700); margin-top: 2px; }
 
 /* Start a demo */
 .page-hero { background: var(--brand-900); color: #fff; padding: 32px 20px 72px; }

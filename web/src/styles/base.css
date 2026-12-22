@@ -46,6 +46,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 body { background: var(--canvas); color: var(--ink); font: 14px/1.45 var(--text); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
 h1, h2, h3 { margin: 0; line-height: 1.15; font-family: var(--display); font-weight: 600; letter-spacing: 0.005em; }
@@ -122,6 +123,9 @@ label { font-weight: 700; }
 .chip:hover { box-shadow: inset 0 0 0 1px var(--ink-3); }
 .chip[aria-pressed='true'], .chip:has(input:checked) { background: var(--ink); color: #fff; box-shadow: none; }
 .chip input { position: absolute; opacity: 0; pointer-events: none; }
+/* Choice chips (checkbox and radio) are tinted with a tick; filter chips above are solid. */
+label.chip:has(input:checked) { background: var(--brand-50); color: var(--brand-800); box-shadow: inset 0 0 0 1.5px var(--brand-600); }
+label.chip:has(input[type='checkbox']:checked)::before { content: ''; width: 9px; height: 5px; margin: -3px 1px 0 -2px; border: solid var(--brand-700); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
 .chip:has(input:focus-visible) { outline: 2px solid var(--brand-600); outline-offset: 2px; }
 .chip-alert { color: var(--attention); }
 .chip-alert { box-shadow: inset 0 0 0 1px var(--attention-edge); }

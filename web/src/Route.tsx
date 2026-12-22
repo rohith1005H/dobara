@@ -34,7 +34,7 @@ export function routeFromSummary(c: Pick<ConversationSummary, 'status' | 'outcom
   let note: string | undefined
   if (c.status === 'awaiting_customer') reached = 2
   else if (c.status === 'active') reached = 3
-  else if (c.status === 'needs_human') [reached, next, note] = [2, 'stalled', 'Needs human']
+  else if (c.status === 'needs_human') [reached, next, note] = [2, 'stalled', 'Needs a person']
   else if (c.status === 'human') [reached, next, note] = [2, 'desk', 'Desk has it']
   else if (c.status === 'opted_out') [reached, next, note] = [3, 'ended', 'Opted out']
   else if (c.outcome && RESCUED.includes(c.outcome)) reached = 5

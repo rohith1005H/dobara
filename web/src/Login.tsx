@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.ts'
+import { Icon } from './icons.tsx'
 import { navigate } from './router.tsx'
 import { Route, STOP_LABELS, type Stop } from './Route.tsx'
 
@@ -91,6 +92,11 @@ export function Login({ next }: { next: string }) {
         />
         {error && <p id="login-error" className="inline-error" role="alert">{error}</p>}
         <button className="btn primary wide" disabled={busy || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        <ul className="login-points">
+          <li><Icon name="truck" /> See every failed delivery and its chat as it happens.</li>
+          <li><Icon name="user" /> Take over any conversation and reply yourself.</li>
+          <li><Icon name="phone" /> Start a demo and play the customer on your phone.</li>
+        </ul>
       </form>
     </main>
   )
