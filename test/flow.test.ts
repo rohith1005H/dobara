@@ -5,7 +5,7 @@ import { app } from '../src/server.ts'
 import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers } from '../src/conversation.ts'
 import { tmsConfig } from '../src/tms.ts'
 import { newState } from '../src/engine.ts'
-import { setHuman } from '../src/conversation.ts'
+import { setHuman, startConversation } from '../src/conversation.ts'
 import { llmConfig } from '../src/llm.ts'
 import { sql } from '../src/db.ts'
 
@@ -124,7 +124,7 @@ const within = <T>(p: Promise<T>, ms: number) =>
 
 describe('concurrency', () => {
   it('40 messages at once, across chats and to one chat, all get answers', async () => {
-    const chats = []
+    const chats: Awaited<ReturnType<typeof start>>[] = []
     for (let i = 0; i < 40; i++) chats.push(await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' }))
     const across = chats.map((c) => c.say('tomorrow evening'))
     const one = Array.from({ length: 40 }, () => chats[1].say('hello?'))
@@ -210,5 +210,51 @@ describe('desk takeover', () => {
       method: 'POST', headers: { 'content-type': 'application/json', cookie: await login() }, body: JSON.stringify({ text: 'hi' }),
     })
     expect(res.status).toBe(403)
+  })
+})
+
+const raw = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  app.request(path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) })
+
+describe('eval hooks: edges', () => {
+  it('a key the TMS rejects is a 401 and is not stored; a TMS outage is a 503', async () => {
+    const { awb } = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    const real = tmsConfig.fetch
+    tmsConfig.fetch = async (url, init) => new Headers(init.headers).get('authorization') === 'Bearer bad-key'
+      ? Response.json({ error: { code: 'UNAUTHORIZED', message: 'bad key' } }, { status: 401 }) : real(url, init)
+    const bad = await raw('/api/eval/conversations', { awb, tms_api_key: 'bad-key' })
+    expect(bad.status).toBe(401)
+    expect(((await bad.json()) as any).error.code).toBe('TMS_KEY_REJECTED')
+    expect(await sql`select 1 from eval_keys`).toHaveLength(0)
+
+    fake.faults.push(...Array(10).fill('500'))
+    const down = await raw('/api/eval/conversations', { awb, tms_api_key: 'grader-key' })
+    expect(down.status).toBe(503)
+    expect(((await down.json()) as any).error.code).toBe('TMS_UNAVAILABLE')
+  })
+
+  it('accepts up to 5,000 characters but reads only the first 1,000; empty text gets the open question', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    const path = `/api/eval/conversations/${c.id}/messages`
+    expect((await raw(path, { text: 'a'.repeat(5_001) })).status).toBe(400)
+    const long = await raw(path, { text: 'hm '.repeat(400) + 'tomorrow evening' + ' '.repeat(3_000) })
+    expect(long.status).toBe(200)
+    const [p] = await sql`select state from conversations where id = ${c.id}`
+    expect(p.state.pending).toBeUndefined() // the slot was past the first 1,000 characters
+    const empty = await raw(path, { text: '  ' })
+    expect(empty.status).toBe(200)
+    expect(((await empty.json()) as any).messages).toEqual([{ text: 'Which day and slot (morning, afternoon or evening) should we deliver?' }])
+  })
+
+  it('rejects bodies over 16 KB', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    const res = await raw(`/api/eval/conversations/${c.id}/messages`, JSON.stringify({ text: 'a', pad: 'x'.repeat(17_000) }))
+    expect(res.status).toBe(413)
+  })
+
+  it('the eval message hook only serves eval conversations', async () => {
+    const ndr = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    const demo = await startConversation('demo', ndr)
+    expect((await raw(`/api/eval/conversations/${demo!.conversation.id}/messages`, { text: 'hello' })).status).toBe(404)
   })
 })

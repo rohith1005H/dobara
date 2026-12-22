@@ -2,6 +2,7 @@
 import { Hono, type Context } from 'hono'
 import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
 import { streamSSE } from 'hono/streaming'
+import { bodyLimit } from 'hono/body-limit'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -27,6 +28,8 @@ app.onError((e, c) => {
   return c.json({ error: { code: 'INTERNAL', message: 'Something went wrong' } }, 500)
 })
 
+app.use('/api/*', bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: { code: 'TOO_LARGE', message: 'Body over 16 KB' } }, 413) }))
+
 async function body(c: Context) {
   const b = await c.req.json().catch(() => null)
   if (!b || typeof b !== 'object') throw fail(400, 'BAD_JSON', 'Send a JSON object')
@@ -35,6 +38,12 @@ async function body(c: Context) {
 function str(v: unknown, name: string, max = 1000) {
   if (typeof v !== 'string' || !v.trim() || v.length > max) throw fail(400, 'BAD_INPUT', `${name} must be a non-empty string up to ${max} characters`)
   return v.trim()
+}
+
+// A customer message: up to 5,000 characters accepted, the first 1,000 read. Empty is allowed (we ask again).
+function customerText(v: unknown) {
+  if (typeof v !== 'string' || v.length > 5_000) throw fail(400, 'BAD_INPUT', 'text must be a string up to 5,000 characters')
+  return v.trim().slice(0, 1_000)
 }
 
 // --- auth --------------------------------------------------------------------------------
@@ -209,7 +218,7 @@ async function chatView(token: string) {
 }
 app.get('/api/chat/:token', async (c) => c.json((await chatView(c.req.param('token'))).view))
 app.post('/api/chat/:token/messages', async (c) => {
-  const text = str((await body(c)).text, 'text')
+  const text = customerText((await body(c)).text)
   const { row } = await chatView(c.req.param('token'))
   await handleCustomerMessage(row.id, text)
   return c.json((await chatView(c.req.param('token'))).view)
@@ -224,7 +233,10 @@ app.post('/api/eval/conversations', async (c) => {
 })
 app.post('/api/eval/conversations/:id/messages', async (c) => {
   if (process.env.EVAL_HOOKS !== '1') throw fail(404, 'NOT_FOUND', 'Not found')
-  const texts = await handleCustomerMessage(c.req.param('id'), str((await body(c)).text, 'text'))
+  const text = customerText((await body(c)).text)
+  const [r] = await sql`select tenant from conversations where id = ${c.req.param('id')}`
+  if (!r?.tenant.startsWith('eval:')) throw fail(404, 'NOT_FOUND', 'No such eval conversation')
+  const texts = await handleCustomerMessage(c.req.param('id'), text)
   return c.json({ messages: texts.map((text) => ({ text })) })
 })
 

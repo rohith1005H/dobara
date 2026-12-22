@@ -52,6 +52,7 @@ export function evalTenant(apiKey: string) {
   return tenant
 }
 export const forgetEvalKeys = () => evalKeys.clear() // what a restart does; used by tests
+const forgetEvalKey = (tenant: string) => evalKeys.delete(tenant)
 async function keyFor(tenant: string) {
   if (!tenant.startsWith('eval:')) return process.env.TMS_API_KEY
   if (evalKeys.has(tenant)) return evalKeys.get(tenant)
@@ -206,9 +207,16 @@ export async function handleCustomerMessage(id: string, text: string, budgetMs =
     const [c] = (await tx`select * from conversations where id = ${id} for no key update`) as unknown as Row[]
     if (!c) throw new HttpError(404, 'NOT_FOUND', 'No such conversation')
     const now = clock.now()
-    await logEvent(id, 'message_in', 'customer', text)
-    await tx`update conversations set last_customer_at = ${now}, waiting_since = null, last_message = ${text}, last_message_at = ${now} where id = ${id}`
+    await logEvent(id, 'message_in', 'customer', text || null, text ? null : { empty: true })
+    await tx`update conversations set last_customer_at = ${now}, waiting_since = null, last_message = ${text || c.last_message}, last_message_at = ${now} where id = ${id}`
     if (c.status === 'opted_out' || (await isOptedOut(c.tenant, c))) return [] // never message an opted-out customer again
+    if (!text && c.status !== 'human') {
+      // An empty message: ask the open question again (or the pending confirmation).
+      const say: Say = c.state.pending ? { key: 'confirm', vars: { summary: c.state.pending } } : { key: `q_${c.reason_code}` as TemplateKey }
+      const { texts } = await sendAgent(c, c.language, [say], now)
+      await tx`update conversations set last_message = ${texts[0]}, waiting_since = ${now} where id = ${id}`
+      return texts
+    }
     let parsed: Parsed & { pincodeStatus?: PincodeStatus }
     if (c.status === 'human') {
       // The desk is answering; only an opt-out still needs us: record it, tell the TMS, and block the desk.
@@ -447,7 +455,18 @@ export async function resolveByHuman(id: string, outcome: string | null) {
 // --- entry points that start conversations ------------------------------------------------
 export async function startEval(awb: string, apiKey: string) {
   const tenant = evalTenant(apiKey)
-  const ndr = await tms(apiKey).ndrByAwb(awb, { deadline: Date.now() + 25_000 })
+  let ndr: Ndr | null
+  try {
+    ndr = await tms(apiKey).ndrByAwb(awb, { deadline: Date.now() + 25_000 })
+  } catch (e) {
+    if (!(e instanceof TmsError)) throw e
+    if (e.status === 401 || e.status === 403) {
+      forgetEvalKey(tenant)
+      throw new HttpError(401, 'TMS_KEY_REJECTED', 'The TMS rejected that key')
+    }
+    if (e.retryable) throw new HttpError(503, 'TMS_UNAVAILABLE', 'The TMS is not answering; try again')
+    throw e
+  }
   await sql`insert into eval_keys (tenant, sealed) values (${tenant}, ${seal(tenant, apiKey)})
     on conflict (tenant) do update set sealed = excluded.sealed, at = now()` // the TMS accepted it
   if (!ndr) throw new HttpError(404, 'NOT_FOUND', 'No NDR for that AWB')
