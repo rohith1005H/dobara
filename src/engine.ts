@@ -214,7 +214,11 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     if (st.asked === 'slot' && d.date) return { key: 'ask_slot', vars: { date: d.date, slots: validSlots(d.date, now) } }
     if (st.asked === 'day' || st.asked === 'choice_slot') { st.asked = 'day'; return { key: 'ask_day_slot' } }
     // An address we could not parse is asked for one part at a time; once it is saved, we ask for a slot.
-    if (c.reason === 'ADDRESS_ISSUE' && !st.done.includes('address')) { st.asked = 'line1'; return { key: 'ask_line1' } }
+    if (c.reason === 'ADDRESS_ISSUE' && !st.done.includes('address')) {
+      const part = !d.line1 ? 'line1' : d.landmark === undefined ? 'landmark' : !d.pincode ? 'pincode' : 'line1'
+      st.asked = part
+      return { key: `ask_${part}` }
+    }
     if (c.reason === 'ADDRESS_ISSUE' || st.done.includes('address')) { st.asked = 'day'; return { key: 'ask_day_slot' } }
     return { key: `q_${c.reason}` as TemplateKey }
   }

@@ -239,6 +239,10 @@ describe('never loop', () => {
     const ds = run(['the address is wrong', 'Flat 9, Hill Road', 'no landmark', '4000', '40001', '400'], { reason: 'ADDRESS_ISSUE' })
     expect(ds.slice(3).map((d) => keys(d).at(-1))).toEqual(['bad_pincode', 'hint_pincode', 'handoff'])
   })
+  it('a bare no while collecting an address asks again for the part still missing', () => {
+    const ds = run(['the address is wrong', 'Flat 9, Hill Road', 'no landmark', 'no'], { reason: 'ADDRESS_ISSUE' })
+    expect(keys(ds[3])).toEqual(['ask_pincode'])
+  })
 })
 
 describe('review fixes', () => {
