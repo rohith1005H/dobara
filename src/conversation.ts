@@ -297,11 +297,13 @@ function afterWrite(c: Row, st: State, action: Action, r: Exclude<WriteResult, {
 
 // --- the outbox -------------------------------------------------------------------------
 // The row (with its idempotency key) is committed before the TMS sees the request, so a crash
-// or a lost response is retried later with the very same key. Key = conversation:action:intent seq.
+// or a lost response is retried later with the very same key. Key = conversation:action:intent seq:payload hash.
 export async function runWrite(c: Pick<Row, 'id' | 'tenant' | 'awb'>, action: Action, seq: number, deadline: number): Promise<WriteResult> {
   const { type, ...rest } = action
   const body = type === 'payment-mode' ? { mode: 'prepaid' } : type === 'rto' ? { reason: 'Customer does not want the order' } : rest
-  const key = `${c.id}:${type}:${seq}`
+  // The payload hash keeps a different request from ever reusing a key: if a crash lost the state update
+  // after a write, the seq repeats, and the TMS would otherwise replay the old booking.
+  const key = `${c.id}:${type}:${seq}:${createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 8)}`
   await sql`insert into outbox (conversation_id, idem_key, action, payload) values (${c.id}, ${key}, ${type}, ${sql.json(body as any)}) on conflict (idem_key) do nothing`
   return attemptWrite(key, c.tenant, c.awb, deadline)
 }
@@ -403,15 +405,17 @@ export async function runTimers(now = clock.now()) {
 }
 
 // --- the desk ---------------------------------------------------------------------------
+// One statement each, so a message being handled at the same moment cannot have its state overwritten.
 export async function setHuman(id: string, on: boolean) {
-  const [c] = (await sql`select * from conversations where id = ${id}`) as unknown as Row[]
-  if (!c) throw new HttpError(404, 'NOT_FOUND', 'No such conversation')
-  if (on && c.status !== 'human') {
-    await sql`update conversations set status = 'human', state = ${sql.json({ ...c.state, beforeHuman: c.status } as any)} where id = ${id}`
-    await logEvent(id, 'takeover', 'human')
-  } else if (!on && c.status === 'human') {
-    await sql`update conversations set status = ${c.state.beforeHuman ?? 'active'} where id = ${id}`
-    await logEvent(id, 'release', 'human')
+  const [r] = on
+    ? await sql`update conversations set status = 'human', state = state || jsonb_build_object('beforeHuman', status)
+        where id = ${id} and status <> 'human' returning id`
+    : await sql`update conversations set status = coalesce(state->>'beforeHuman', 'active'), state = state - 'beforeHuman'
+        where id = ${id} and status = 'human' returning id`
+  if (r) await logEvent(id, on ? 'takeover' : 'release', 'human')
+  else {
+    const [exists] = await sql`select 1 from conversations where id = ${id}`
+    if (!exists) throw new HttpError(404, 'NOT_FOUND', 'No such conversation')
   }
   bus.emit('conversation', id)
 }

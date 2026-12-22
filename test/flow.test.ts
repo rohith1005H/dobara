@@ -4,6 +4,8 @@ import { setup } from './support.ts'
 import { app } from '../src/server.ts'
 import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers } from '../src/conversation.ts'
 import { tmsConfig } from '../src/tms.ts'
+import { newState } from '../src/engine.ts'
+import { setHuman } from '../src/conversation.ts'
 import { llmConfig } from '../src/llm.ts'
 import { sql } from '../src/db.ts'
 
@@ -35,7 +37,7 @@ describe('conversation flow', () => {
     await c.say('kal shaam ko aana')
     expect(fake.writes).toHaveLength(0)
     const done = await c.say('haan')
-    expect(fake.writes).toEqual([{ awb: c.awb, action: 'reattempt', body: { date: '2026-12-23', slot: 'evening' }, key: `${c.id}:reattempt:1` }])
+    expect(fake.writes).toEqual([{ awb: c.awb, action: 'reattempt', body: { date: '2026-12-23', slot: 'evening' }, key: expect.stringMatching(new RegExp(`^${c.id}:reattempt:1:[0-9a-f]{8}$`)) }])
     expect(done).toHaveLength(1)
     expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
   })
@@ -63,7 +65,8 @@ describe('conversation flow', () => {
     await sql`update outbox set locked_until = null`
     await runOutbox()
     const posts = fake.calls.filter((x) => x.method === 'POST')
-    expect(new Set(posts.map((p) => p.key))).toEqual(new Set([`${c.id}:reattempt:1`]))
+    expect(new Set(posts.map((p) => p.key)).size).toBe(1)
+    expect(posts[0].key).toMatch(new RegExp(`^${c.id}:reattempt:1:`))
     expect(fake.writes).toHaveLength(1)
     expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
   })
@@ -156,5 +159,37 @@ describe('eval keys', () => {
     expect(rows).toHaveLength(1)
     expect(JSON.stringify(rows)).not.toContain('grader-key')
     expect(Buffer.from(rows[0].sealed).includes('grader-key')).toBe(false)
+  })
+})
+
+describe('idempotency keys', () => {
+  it('a different booking after a lost state update gets its own key instead of replaying the old one', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('tomorrow morning')
+    await c.say('yes')
+    // The crash: the TMS write landed but the conversation's new state was never committed.
+    await sql`update conversations set state = ${sql.json(newState() as any)}, status = 'active', outcome = null where id = ${c.id}`
+    await c.say('thursday evening')
+    const done = await c.say('yes')
+    expect(fake.writes.map((w) => w.body)).toEqual([{ date: '2026-12-23', slot: 'morning' }, { date: '2026-12-24', slot: 'evening' }])
+    expect(done.join(' ')).toContain('Thu 24 Dec')
+  })
+
+  it('a takeover during a write does not roll the intent sequence back', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('tomorrow morning')
+    const fast = tmsConfig.fetch
+    tmsConfig.fetch = async (url, init) => {
+      if (init.method === 'POST') await new Promise((r) => setTimeout(r, 300))
+      return fast(url, init)
+    }
+    const yes = c.say('yes')
+    await new Promise((r) => setTimeout(r, 100)) // the write is in flight, the row is locked
+    await setHuman(c.id, true)
+    await yes
+    const [row] = await sql`select status, state from conversations where id = ${c.id}`
+    expect(row.status).toBe('human')
+    expect(row.state.seq).toBe(1)
+    expect(row.state.done).toEqual(['reattempt'])
   })
 })
