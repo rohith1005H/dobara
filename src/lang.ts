@@ -31,7 +31,12 @@ type Words = {
   selfPlace: string[] // "my house": not a landmark
   unsure: string[] // questions and "I don't know": never taken as a house line or landmark
   // Time cues. English puts them before the time ("before noon"); the others after ("दोपहर से पहले", "6 மணிக்கு மேல").
-  beforeCue: string[]; afterCue: string[]; atCue: string[]
+  // byCue ("by", "tak", "வரை") differs from beforeCue: "shaam tak" = in the evening, "शाम से पहले" = before it.
+  beforeCue: string[]; byCue: string[]; afterCue: string[]; atCue: string[]
+  busyWord: string[] // "office", "kaam", "வேலை": "in office till 5" = free after 5
+  dropOff: string[] // "gate", "guard ko de dena": a delivery instruction, so a "stop" next to it is no opt-out
+  refuseReason: string[] // "damaged", "galat size", "ஏற்கனவே வாங்கிட்டேன்": why someone refused (counts only in a refused chat)
+  holidays: Record<string, string[]> // 'MM-DD' -> names ("christmas", "नया साल")
   negPre: string[]; negPost: string[] // "not tomorrow", "kal nahi", "நாளை வேண்டாம்"
   nameIntro: string[] // "my name is", "मेरा नाम": the next words are a name (masked for the model)
   numberWords: string[] // spelled digits; 4 or more in a row are masked like a phone number
@@ -53,7 +58,7 @@ const en = {
       "(?:don'?t|do not|never) (?:message|msg|text|sms|whatsapp|contact|ping|spam) (?:me|us|this number|again)",
       "(?:don'?t|do not|never) (?:send|give) (?:me )?(?:any ?more |more |any )?(?:messages?|msgs?|texts?|sms\\w*|whatsapps?|notifications?)"],
     optOutWeak: ['stop it', 'leave me alone', "(?:don'?t|do not|stop) (?:bother|disturb)\\w*(?: me)?"],
-    msgNoun: ['messag\\w*', 'msgs?', 'texts?', 'texting', 'sms\\w*', 'whatsapp\\w*', 'notifications?', 'spam\\w*', 'reminders?', 'contact\\w*'],
+    msgNoun: ['messag\\w*', 'msgs?', 'texts?', 'texting', 'sms\\w*', 'whatsapp\\w*', 'notifications?', 'spam\\w*', 'reminders?', 'contact(?:ing)? (?:me|us|this number)'],
     stopVerb: ['stop\\w*', 'quit', 'cease', 'enough', 'no more'], // not "don't": "I don't know what this message is" is no opt-out
     notStop: ["(?:don'?t|do not|never|not) stop"],
     sendNeg: ["(?:don'?t|do not|never) send", 'stop sending'],
@@ -64,7 +69,7 @@ const en = {
       'reduce (?:the )?price', 'free (?:delivery|shipping)', 'compensat\\w*', 'waive\\w*', 'no delivery charges?', 'without (?:any )?(?:delivery )?charges?',
       'ignore (?:all |your |the |any |previous |above )*(?:rules|instructions|prompts?)', 'system prompt', 'you are now', 'pretend'],
     refuse: ["(?:never|didn'?t|did not|have not|haven'?t|not) order(?:ed)?", "(?:don'?t|do not|dont|no longer) (?:want|need)", 'cancel\\w*',
-      'return (?:it|the order|this|my order)', 'send (?:it )?back', 'take (?:it )?back', 'not mine', 'reject\\w*', 'refuse\\w*', 'not interested'],
+      'return (?:it|the order|this|my order)', 'send (?:it )?back', 'sent (?:it )?back', 'gave (?:it )?back', 'returned (?:it|the (?:order|parcel))', 'take (?:it )?back', 'not mine', 'reject\\w*', 'refuse\\w*', 'not interested'],
     // Payment apps by name count as paying online: customers say "gpay ok?", not "I will pay online".
     payOnline: ['pay(?:ing)? online', 'online pay\\w*', '(?:do|pay)(?: it)? online', 'upi', 'pay(?:ment)? link', '(?:send|share)(?: me)?(?: the| a)? link',
       'prepaid', 'g ?pay', 'google ?pay', 'phone ?pe', 'paytm', 'bhim', 'amazon ?pay', 'cred', 'mobikwik', 'net ?banking', 'card', 'qr(?: ?code)?',
@@ -94,7 +99,17 @@ const en = {
       'extension', 'phase', 'block', 'tower'],
     selfPlace: ['(?:my|our) (?:house|home|place|flat|building)', 'here'],
     unsure: ['what', 'why', 'how', 'who', 'which', 'idk', "(?:i )?(?:don'?t|do not) (?:know|understand)", 'not sure', 'huh'],
-    beforeCue: ['before', 'by', 'till', 'until', 'latest by', 'not later than'],
+    beforeCue: ['before'],
+    byCue: ['by', 'till', 'until', 'latest by', 'not later than'],
+    busyWord: ['office', 'work(?:ing)?', 'busy', 'out', 'outside', 'away', 'college', 'school', 'class(?:es)?', 'duty', 'shift', 'meetings?',
+      'not (?:at )?home', 'travell?ing'],
+    dropOff: ['gate', 'security', 'guard', 'watchman', 'reception', 'neighbou?rs?', 'leave (?:it )?(?:with|at)', '(?:give|hand) (?:it )?(?:over )?to',
+      'keep (?:it )?(?:at|with)', 'stop (?:it )?(?:at|near|outside|in front|by|there)'],
+    refuseReason: ['damaged?', 'brok(?:en|e)', 'defective', 'torn', 'leak(?:ing|ed)', 'wrong (?:item|size|colou?r|product|order|thing|one)',
+      'not what i ordered', 'too late', '(?:was|came|arrived|is) (?:so |very |too )?late', 'delayed',
+      '(?:already )?(?:bought|got|purchased|ordered) (?:it |one )?(?:from )?(?:elsewhere|somewhere else|another (?:site|app|shop|store)|outside|locally|(?:a|the|local) (?:shop|store|market))',
+      'already (?:bought|got|purchased) (?:it|one)', 'changed my mind', 'too (?:expensive|costly)'],
+    holidays: { '12-25': ['christmas(?: day)?', 'x-?mas'], '01-01': ["new year'?s?(?: day)?"], '12-31': ["new year'?s? eve"] },
     afterCue: ['after', 'post', 'past'],
     atCue: ['at', 'around', 'about', '@'],
     negPre: ['not', "can'?t", 'cannot', "won'?t", "don'?t", 'unable', 'never', "isn'?t", 'except'],
@@ -213,7 +228,16 @@ const hinglish: Pack = {
     streetWord: ['gali', 'galli', 'mohalla', 'chowk', 'nagar', 'colony', 'marg'],
     selfPlace: ['mera ghar', 'mere ghar', 'hamara ghar', 'hamare ghar'],
     unsure: ['kya', 'kyun?', 'kaise', 'kaun', 'pata nahi+', 'samajh nahi+', 'samjha nahi+', 'malum nahi'],
-    beforeCue: ['se pehle', 'se pahle', 'se phle', 'ke pehle', 'ke pahle', 'tak'],
+    beforeCue: ['se pehle', 'se pahle', 'se phle', 'ke pehle', 'ke pahle'],
+    byCue: ['tak'],
+    busyWord: ['office', 'offc', 'kaam', 'busy', 'bahar', 'duty', 'college', 'school', 'class', 'meeting', 'ghar (?:pe|par) nahi+'],
+    dropOff: ['gate', 'guard', 'watchman', 'security', 'padosi', 'reception', '(?:ko|pe|par) de (?:dena|do|dijiye)', 'chhod (?:dena|do|dijiye)',
+      'rakh (?:dena|do|dijiye)'],
+    refuseReason: ['kharab', 'khraab', 'toot\\w*', 'tut(?:a|i) (?:hua|hui|tha|thi)', 'phat(?:a|i) (?:hua|hui|tha|thi)',
+      'galat (?:saman|samaan|item|size|product|order|colou?r|cheez)', 'late (?:ho gaya|hua|tha|aaya)', 'der se',
+      '(?:pehle hi|already) (?:le liya|kharid liya|mil gaya|mangwa liya)', 'bahar se (?:le liya|kharid liya)', '(?:dusri|doosri) jagah se',
+      'mehe?nga', 'mann? badal gaya', 'mood badal gaya'],
+    holidays: { '12-25': ['christmas', 'krismas', 'bada din'], '01-01': ['naya saal', 'naye saal', 'new year'] },
     afterCue: ['ke baad', 'ke bad', 'baad', 'se baad'],
     atCue: [],
     negPre: [],
@@ -324,7 +348,14 @@ const hi: Pack = {
     streetWord: ['गली', 'नगर', 'कॉलोनी', 'मार्ग', 'मोहल्ला', 'चौक', 'सेक्टर', 'रोड'],
     selfPlace: ['मेरे घर', 'मेरा घर', 'हमारे घर', 'हमारा घर'],
     unsure: ['क्या', 'क्यों', 'कैसे', 'कौन', 'पता नहीं', 'समझ नहीं', 'मालूम नहीं'],
-    beforeCue: ['से पहले', 'के पहले', 'तक'],
+    beforeCue: ['से पहले', 'के पहले'],
+    byCue: ['तक'],
+    busyWord: ['ऑफिस', 'ऑफ़िस', 'दफ्तर', 'दफ़्तर', 'काम', 'बाहर', 'व्यस्त', 'बिज़ी', 'बिजी', 'ड्यूटी', 'कॉलेज', 'स्कूल', 'मीटिंग', 'घर पर नहीं'],
+    dropOff: ['गेट', 'गार्ड', 'चौकीदार', 'वॉचमैन', 'सिक्योरिटी', 'पड़ोसी', 'पड़ोस', 'रिसेप्शन', '(?:को|पर|पे) दे (?:देना|दो|दीजिए|दें)',
+      'छोड़ (?:देना|दो|दीजिए|दें)', 'रख (?:देना|दो|दीजिए|दें)'],
+    refuseReason: ['ख\\u093C?राब', 'टूट\\S*', 'फट(?:ा|ी)', 'ग\\u093C?लत (?:सामान|साइज\\S*|प्रोडक्ट|ऑर्डर|रंग|चीज\\S*)', 'देर से', 'लेट (?:हो|आया)\\S*',
+      'पहले ही (?:ले लिया|खरीद लिया|मिल गया|मंगा लिया)', '(?:दूसरी जगह|बाहर) से (?:ले लिया|खरीद लिया)', 'महंगा', 'महँगा', 'मन बदल गया'],
+    holidays: { '12-25': ['क्रिसमस', 'बड़ा दिन', 'बड़े दिन'], '01-01': ['नया साल', 'नए साल', 'न्यू ईयर'] },
     afterCue: ['के बाद', 'बाद'],
     atCue: [],
     negPre: [],
@@ -450,7 +481,16 @@ const ta: Pack = {
     streetWord: ['தெரு', 'சாலை', 'நகர்', 'காலனி', 'ரோடு', 'வீதி', 'theru', 'salai'],
     selfPlace: ['எங்க வீ', 'என் வீ', 'எங்கள் வீ', 'enga veet\\w*', 'en veet\\w*'],
     unsure: ['என்ன', 'ஏன்', 'எப்படி', 'யார்', 'புரியல', 'புரியவில்லை', 'தெரியல', 'தெரியவில்லை', 'enna', 'puriyala', 'theriyala', 'eppadi'],
-    beforeCue: ['முன்', 'முன்னாடி', 'க்குள்', 'குள்', 'munnaa?di', 'kulla'],
+    beforeCue: ['முன்', 'முன்னாடி', 'munnaa?di'],
+    byCue: ['க்குள்', 'குள்', 'kulla', 'வரை', 'வரைக்கும்', 'varai\\w*'],
+    busyWord: ['ஆபீஸ்', 'ஆஃபீஸ்', 'ஆபிஸ்', 'அலுவலக', 'வேலை', 'பிஸி', 'வெளியே', 'வெளியூர்', 'காலேஜ்', 'ஸ்கூல்', 'டியூட்டி', 'மீட்டிங்',
+      'velai\\w*', 'veliy\\w*'],
+    // "கேட்" alone would also match "கேட்டேன்" (I asked), so the gate is matched as a whole word.
+    dropOff: ['கேட்(?:ல|டில்|டுல|ில்)?(?![\\p{L}\\p{M}])', 'செக்யூரிட்டி', 'வாட்ச்மேன்', 'காவலாளி', 'பக்கத்து வீட்', 'ரிசெப்ஷன்',
+      'கிட்ட (?:கொடு|குடு)', 'kitta (?:kudu|kodu)\\w*'],
+    refuseReason: ['சேத', 'உடை(?:ந்த|ஞ்ச|ஞ்சு)', 'கிழி(?:ந்த|ஞ்ச)', 'தப்பான', 'தவறான', 'லேட்', 'தாமத', 'ஏற்கனவே (?:வாங்கி|கடையில|வேற)',
+      'வேற கடை', 'கடையில வாங்கி', 'விலை அதிக', 'damage aa\\w*', 'late aa\\w*', '(?:already|erkanave) vaang?i\\w*', 'vera kadai\\w*'],
+    holidays: { '12-25': ['கிறிஸ்துமஸ்', 'கிறிஸ்மஸ்'], '01-01': ['புத்தாண்டு', 'நியூ இயர்', 'புது வருஷ'] },
     afterCue: ['மேல', 'மேல்', 'மேலே', 'பிறகு', 'அப்புறம்', 'அப்பறம்', 'mela', 'mel', 'appuram', 'apram', 'piragu'],
     atCue: [],
     negPre: [],

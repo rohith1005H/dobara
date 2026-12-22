@@ -260,6 +260,75 @@ describe('review fixes', () => {
   })
 })
 
+describe('busy-until, by-a-slot, named days, reasons for refusing', () => {
+  it.each([
+    // Busy until a time = free after it.
+    ["I'm in office till 5, come after that tomorrow", '2026-12-23', 'evening'],
+    ['busy till 1 pm, come tomorrow', '2026-12-23', 'afternoon'],
+    ['kal office mein hoon 5 baje tak, uske baad aao', '2026-12-23', 'evening'],
+    ['कल मैं 5 बजे तक ऑफिस में हूँ, उसके बाद आइए', '2026-12-23', 'evening'],
+    ['நாளை 5 மணி வரை ஆபீஸ்ல இருப்பேன், அப்புறம் வாங்க', '2026-12-23', 'evening'],
+    // "By <slot>" alone = that slot; "before <slot>" and "by noon" = the slot before.
+    ['aaj hi bhej do shaam tak', '2026-12-22', 'evening'],
+    ['आज शाम तक भेज दीजिए', '2026-12-22', 'evening'],
+    ['send it by evening today', '2026-12-22', 'evening'],
+    ['இன்னைக்கு மாலைக்குள் அனுப்புங்க', '2026-12-22', 'evening'],
+    ['tomorrow before noon', '2026-12-23', 'morning'],
+    ['tomorrow by noon', '2026-12-23', 'morning'],
+    ['kal dopahar se pehle', '2026-12-23', 'morning'],
+    ['tomorrow by 2 pm', '2026-12-23', 'morning'],
+    // Named days.
+    ['i can only do christmas morning', '2026-12-25', 'morning'],
+    ['xmas evening', '2026-12-25', 'evening'],
+    ['the 24th, afternoon', '2026-12-24', 'afternoon'],
+    ['25th evening', '2026-12-25', 'evening'],
+    ['क्रिसमस को सुबह', '2026-12-25', 'morning'],
+    ['கிறிஸ்துமஸ் அன்று மாலை', '2026-12-25', 'evening'],
+  ])('%s -> %s %s', (text, date, slot) => {
+    expect(run([text])[0].state.pending).toEqual([{ type: 'reattempt', date, slot }])
+  })
+  it('new year: 1 Jan said in late December is next year', () => {
+    const p = parse('new year morning')
+    expect(p.day).toEqual({ kind: 'date', month: 1, date: 1 })
+    expect(parse("new year's eve").day).toEqual({ kind: 'date', month: 12, date: 31 })
+  })
+  it.each([
+    'Stop it at the gate, leave with security tomorrow morning',
+    'stop at the main gate and give it to the watchman',
+    'gate pe rok dena, guard ko de dena kal subah',
+    'गेट पर रोक देना, कल सुबह गार्ड को दे देना',
+    'கேட்ல நிறுத்துங்க, நாளை காலை செக்யூரிட்டி கிட்ட கொடுங்க',
+    'stop by tomorrow evening and contact the guard',
+  ])('"%s" is a delivery request, not an opt-out', (t) => {
+    const [d] = run([t])
+    expect(d.status).not.toBe('opted_out')
+    expect(d.commit).toBeUndefined()
+  })
+  it.each(['STOP', 'stop please', 'stop now', 'stop it', 'stop contacting me', 'band karo ye messages', 'மெசேஜ் நிறுத்துங்க'])('"%s" still opts out', (t) => {
+    expect(run([t])[0].status).toBe('opted_out')
+  })
+  it.each([
+    'it was damaged so i sent it back', 'wrong size, I returned it', 'it came too late, already bought it from a shop',
+    'saman toota hua tha isliye wapas kar diya', 'pehle hi bahar se le liya', 'सामान खराब था', 'गलत साइज़ आया था',
+    'பொருள் சேதமாக இருந்தது', 'ஏற்கனவே கடையில வாங்கிட்டேன்', 'already vaangitten',
+  ])('CUSTOMER_REFUSED: "%s" is a reason for refusing -> return, confirmed first', (t) => {
+    const [d] = run([t], { reason: 'CUSTOMER_REFUSED' })
+    expect(d.state.pending).toEqual([{ type: 'rto' }])
+    expect(d.commit).toBeUndefined()
+  })
+  it('a reason for refusing is not a return in other chats, or when they still want it', () => {
+    expect(run(['the box was damaged last time, come tomorrow morning'], { reason: 'CUSTOMER_REFUSED' })[0].state.pending)
+      .toEqual([{ type: 'reattempt', date: '2026-12-23', slot: 'morning' }])
+    expect(run(['it was damaged'], { reason: 'CUSTOMER_NOT_REACHABLE' })[0].state.pending).toBeUndefined()
+  })
+  it('"no, flat 6" at confirmation changes only the flat number', () => {
+    const [d1, d2, d3] = run(['flat 5, Sai Residency, Kondapur, near Botanical Garden, 500084', 'no, flat 6', 'yes'], { reason: 'ADDRESS_ISSUE' })
+    expect(d1.state.pending?.[0]).toMatchObject({ type: 'address', line1: 'flat 5, Sai Residency, Kondapur' })
+    expect(d2.commit).toBeUndefined()
+    expect(d3.commit).toEqual([{ type: 'address', line1: 'flat 6, Sai Residency, Kondapur', landmark: 'Botanical Garden', city: 'Mumbai', pincode: '500084' }])
+  })
+})
+
 describe('masking for the model', () => {
   it.each([
     ['मेरा नाम कव्या शर्मा है, कल शाम आइए', 'कव्या'], ['என் பெயர் காவ்யா, நாளை காலை வாங்க', 'காவ்யா'],

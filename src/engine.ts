@@ -1,6 +1,6 @@
 // The state machine: (conversation state, parsed message, now) -> what to say and what to write.
 // Pure: no I/O, so every rule here is unit-testable. The model never decides; this file does.
-import { resolveDay, checkSlot, nearestValid, validSlots, validDays, istToday, SLOTS, type Parsed } from './understand.ts'
+import { resolveDay, correctLine1, checkSlot, nearestValid, validSlots, validDays, istToday, SLOTS, type Parsed } from './understand.ts'
 import type { Slot, TemplateKey } from './lang.ts'
 
 export type Address = { line1: string; landmark: string; city: string; pincode: string }
@@ -68,7 +68,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   if (dayCounts) { d.date = resolveDay(m.day!, now); news = true }
   if (m.slot) { d.slot = m.slot; news = true }
   const a = m.address
-  if (a.line1) { d.line1 = a.line1; news = true }
+  if (a.line1) { d.line1 = correctLine1(d.line1, a.line1); news = true }
   if (st.asked === 'landmark' && no && !a.line1 && !a.pincode) { d.landmark = ''; news = true } // "no landmark"
   else if (a.landmark) { d.landmark = a.landmark; news = true }
   if (a.pincode) { d.pincode = a.pincode; news = true }
@@ -77,7 +77,8 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
 
   // The customer does not want the order: confirm once, then return it. No arguing.
   // Judged on this message alone, so "cancel it" also works while another proposal waits.
-  const refuses = (refuse || (no && !st.pending && c.reason === 'CUSTOMER_REFUSED' && !st.done.length))
+  // In a refused chat a plain "no", or a reason ("it was damaged", "already bought it"), means a return too.
+  const refuses = (refuse || ((no || m.refuseReason) && !st.pending && c.reason === 'CUSTOMER_REFUSED' && !st.done.length))
     && !dayCounts && !m.slot && !a.line1 && !a.pincode && !a.badPincode && !m.payOnline
   if (refuses) {
     if (st.done.includes('rto')) return reply([...say, { key: 'rto_already' }])

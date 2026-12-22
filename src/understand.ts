@@ -13,6 +13,7 @@ export type Parsed = {
   day?: DayExpr; slot?: Slot
   negatedTime?: boolean // "not tomorrow", "kal nahi": a day or slot was ruled out
   choice?: number // the whole message is one digit, an answer to numbered options
+  refuseReason?: boolean // "it was damaged", "already bought it": a reason for refusing (the engine uses it only in refused chats)
   address: AddressParts
   masked: string // what the model is allowed to see
   language: Lang | null
@@ -45,7 +46,8 @@ const R = {
   nearBefore: union((w) => w.nearBefore), nearAfter: union((w) => w.nearAfter), selfPlace: union((w) => w.selfPlace),
   pinCue: union((w) => w.pinCue), addressCue: union((w) => w.addressCue), streetWord: union((w) => w.streetWord),
   negPre: union((w) => w.negPre), negPost: union((w) => w.negPost), unsure: union((w) => w.unsure),
-  promise: union((w) => w.promise),
+  promise: union((w) => w.promise), busyWord: union((w) => w.busyWord), dropOff: union((w) => w.dropOff),
+  refuseReason: union((w) => w.refuseReason),
 }
 const has = (re: RegExp, s: string) => { re.lastIndex = 0; return re.test(s) }
 // Replaces every match (and the rest of a suffixed word) with spaces, keeping positions.
@@ -177,6 +179,9 @@ const DAY_RE: [RegExp, (m: RegExpExecArray) => DayExpr | undefined][] = [
   [new RegExp(`(?<![\\p{L}])(${MONTH_ALT})\\.?\\s*(\\d{1,2})(?!\\d)`, 'giu'), (m) => dateOf(m[2], monthIndex(m[1]))],
   [/(?<![\d/.-])(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?(?![\d/.-])/g, (m) => dateOf(m[1], Number(m[2]))],
   [new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|\\s*(?:${DATE_WORD}))(?![\\p{L}])`, 'giu'), (m) => dateOf(m[1], 0)],
+  // Named days: "christmas" = 25 Dec, "naya saal" = 1 Jan.
+  ...[...new Set(all.flatMap((l) => Object.keys(l.words.holidays)))].map((md) => [union((w) => w.holidays[md] ?? []),
+    () => ({ kind: 'date', month: Number(md.slice(0, 2)), date: Number(md.slice(3)) })] as [RegExp, () => DayExpr]),
 ]
 // month 0 = "the 28th": this month, or next month if that day has passed (fixed in scanTime).
 function dateOf(d: string, month: number): DayExpr | undefined {
@@ -197,9 +202,9 @@ const BARE_RE = /(?<![\d:./-])(\d{1,2})(?:[:.](\d{2}))?(?![\d:./%]|\s*(?:days?|d
 const cueFirst = all.filter((l) => l.cueFirst), cueAfter = all.filter((l) => !l.cueFirst)
 const atEnd = (re: RegExp) => new RegExp(`(?:${re.source})\\s*$`, 'iu')
 const CUE = {
-  preBefore: atEnd(union((w) => w.beforeCue, cueFirst)), preAfter: atEnd(union((w) => w.afterCue, cueFirst)),
-  preAt: atEnd(union((w) => w.atCue, cueFirst)),
-  postBefore: union((w) => w.beforeCue, cueAfter), postAfter: union((w) => w.afterCue, cueAfter),
+  preBefore: atEnd(union((w) => w.beforeCue, cueFirst)), preBy: atEnd(union((w) => w.byCue, cueFirst)),
+  preAfter: atEnd(union((w) => w.afterCue, cueFirst)), preAt: atEnd(union((w) => w.atCue, cueFirst)),
+  postBefore: union((w) => w.beforeCue, cueAfter), postBy: union((w) => w.byCue, cueAfter), postAfter: union((w) => w.afterCue, cueAfter),
 }
 const pmIfSmall = (h: number) => (h >= 1 && h <= 7 ? h + 12 : h) // nobody books a 5 am delivery
 function hourSlot(h: number): Slot | undefined {
@@ -218,21 +223,33 @@ function wordsAfter(text: string, from: number, to = text.length) {
 function wordsBefore(text: string, from: number, to: number) {
   return text.slice(from, to).split(CLAUSE).at(-1)!.trim().split(/\s+/).slice(-3).join(' ')
 }
-function cue(text: string, m: { start: number; end: number }): 'before' | 'after' | 'at' | undefined {
+type Cue = 'before' | 'by' | 'after' | 'at' | undefined
+function cue(text: string, m: { start: number; end: number }): Cue {
   const head = text.slice(Math.max(0, m.start - 24), m.start), tail = wordsAfter(text, m.end)
-  if (CUE.preBefore.test(head) || has(CUE.postBefore, tail)) return 'before'
+  // "in office till 5", "5 बजे तक ऑफिस में": busy until then means free after it.
+  const busy = () => has(R.busyWord, clauseAt(text, m.start))
+  if (CUE.preBefore.test(head) || has(CUE.postBefore, tail)) return busy() ? 'after' : 'before'
+  if (CUE.preBy.test(head) || has(CUE.postBy, tail)) return busy() ? 'after' : 'by'
   if (CUE.preAfter.test(head) || has(CUE.postAfter, tail)) return 'after'
   if (CUE.preAt.test(head)) return 'at'
 }
+function clauseAt(text: string, at: number) {
+  return text.slice(0, at).split(CLAUSE).at(-1)! + text.slice(at).split(CLAUSE)[0]
+}
+// "Noon" is a moment, not a slot: "by noon" means before it. "By evening" / "shaam tak" means that slot.
+const MOMENT = /^(?:noon|mid ?day)$/iu
 function slotMentions(text: string): Mention<Slot>[] {
   const out: Mention<Slot>[] = []
   for (const [re, s] of SLOT_RE) for (const m of mentions(text, re, () => s)) {
-    const c = cue(text, m) // "before noon" = morning, "दोपहर से पहले" = morning, "after morning" = afternoon
-    const v = c === 'before' ? slotBefore(SLOT_START[s]) : c === 'after' && s === 'morning' ? 'afternoon' : s
+    // "before noon" = morning, "दोपहर से पहले" = morning, "shaam tak" = evening, "after morning" = afternoon
+    const c = cue(text, m)
+    const before = c === 'before' || (c === 'by' && MOMENT.test(text.slice(m.start, m.end)))
+    const v = before ? slotBefore(SLOT_START[s]) : c === 'after' && s === 'morning' ? 'afternoon' : s
     if (v) out.push({ ...m, value: v })
   }
   const clock = (m: { start: number; end: number }, h: number) => {
-    const v = cue(text, m) === 'before' ? slotBefore(h) : hourSlot(h)
+    const c = cue(text, m) // "by 2 pm" and "before 2 pm" = morning; "after 5" and "busy till 5" = evening
+    const v = c === 'before' || c === 'by' ? slotBefore(h) : hourSlot(h)
     if (v) out.push({ ...m, value: v })
   }
   for (const m of mentions(text, TIME_RE, (x) => x)) {
@@ -388,6 +405,13 @@ export function parseAddress(text: string, city: string, asked?: string): { part
   }
   return { parts, span: spanEnd >= 0 ? [spanStart, spanEnd] : undefined }
 }
+// "no, flat 6" at confirmation corrects only the house number: a reply that is just a house number
+// replaces the first part of the line we had and keeps the street.
+const HOUSE_ONLY = new RegExp(`^${HOUSE_NUM}[\\p{L}\\d/-]*$`, 'iu')
+export function correctLine1(old: string | undefined, line1: string) {
+  const [first, ...rest] = (old ?? '').split(',').map((x) => x.trim())
+  return rest.length && HOUSE_ONLY.test(line1) && HOUSE_ONLY.test(first) ? [line1, ...rest].join(', ') : line1
+}
 // A reply that could be an address part: not a question, "I don't know", a yes/no or a time.
 function answers(s: string) {
   return /\p{L}/u.test(s) && !s.includes('?') && !has(R.unsure, s) && !has(R.no, s) && !has(R.yes, s) && !TIME_WORDS.test(s)
@@ -400,7 +424,7 @@ function cleanup(s: string) {
   return s.replace(/^[\s\p{M},.:;-]+|[\s,.:;।-]+$/gu, '').replace(/\s+/g, ' ')
     .replace(/^(?:it is|it's|its|is|my address is|address is|new address is|address|hai|है)\s+/i, '').trim()
 }
-const CUED_HOUR = `(?:${[CUE.preBefore, CUE.preAfter, CUE.preAt].map((re) => re.source.replace(/\\s\*\$$/, '')).join('|')})\\s*\\d{1,2}(?!\\d)`
+const CUED_HOUR = `(?:${[CUE.preBefore, CUE.preBy, CUE.preAfter, CUE.preAt].map((re) => re.source.replace(/\\s\*\$$/, '')).join('|')})\\s*\\d{1,2}(?!\\d)`
 TIME_WORDS = new RegExp([...SLOT_RE, ...DAY_RE.slice(0, 12)].map(([re]) => re.source).concat(TIME_RE.source, TA_TIME_RE.source, CUED_HOUR).join('|'), 'iu')
 
 // --- opt-out --------------------------------------------------------------------------
@@ -448,8 +472,13 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   // "நாளை வேண்டாம்" (not tomorrow) and "kal nahi" rule out a day; they are not a refusal or a "no".
   let intents = text
   for (const [s, e] of time.negSpans) intents = intents.slice(0, Math.max(0, s)) + ' '.repeat(Math.min(e, text.length) - Math.max(0, s)) + intents.slice(Math.min(e, text.length))
-  const level = optOutLevel(text)
   const refuse = has(R.refuse, intents)
+  const payOnline = has(R.payOnline, text)
+  const wantIt = !refuse && !has(R.unsure, text) && has(R.wantIt, text) // "kya chahiye?" is a question, not "I want it"
+  // A weak "stop" next to a delivery request is an instruction: "stop it at the gate, leave with security tomorrow".
+  const service = Boolean(time.day || time.slot || address.line1 || address.landmark || address.pincode || payOnline || wantIt || has(R.dropOff, text))
+  let level = optOutLevel(text)
+  if (level === 'weak' && service) level = undefined
   const no = has(R.no, intents)
   const digit = /^\W*(?:option\s*)?([1-9])\W*$/iu.exec(text)
   return {
@@ -458,8 +487,9 @@ export function parseRules(raw: string, ctx: Context): Parsed {
     abuse: has(R.abuse, text),
     discount: has(R.discount, text),
     refuse,
-    payOnline: has(R.payOnline, text),
-    wantIt: !refuse && !has(R.unsure, text) && has(R.wantIt, text), // "kya chahiye?" is a question, not "I want it"
+    payOnline,
+    wantIt,
+    refuseReason: has(R.refuseReason, text),
     yes: !no && has(R.yes, intents),
     no,
     day: time.day,
