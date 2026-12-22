@@ -25,7 +25,7 @@ function Desk({ path, url }: { path: string; url: URL }) {
   const nav = [
     ['/', 'Console'],
     ['/demo', 'Start a demo'],
-    ['/settings', 'Brand settings'],
+    ['/settings', 'Brands'],
   ]
   return (
     <div className="desk">

@@ -138,7 +138,7 @@ function MetricsStrip({ range, live, set }: { range: string; live: ReturnType<ty
         <div className={'tile' + (m?.costPerRescueInr != null ? (m.costPerRescueInr <= 10 ? ' good' : ' over') : '')}>
           <span className="label">Cost per rescue</span>
           <span className="value">{m?.costPerRescueInr != null ? `₹${m.costPerRescueInr.toFixed(2)}` : dash}</span>
-          <span className="sub">{m ? `Target ₹10 · model spend ₹${m.llmCostInr.toFixed(2)}` : 'Target ₹10'}</span>
+          <span className="sub">{m ? `Target ₹10 · AI spend ₹${m.llmCostInr.toFixed(2)}` : 'Target ₹10'}</span>
         </div>
       </div>
     </section>

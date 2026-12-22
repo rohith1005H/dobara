@@ -154,7 +154,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     })
   }
   if (parts[0] === 'demo') {
-    const c = makeConv(convs.length, body.customerName, 'Delhi', body.language, body.reasonCode, 'awaiting_customer', 0)
+    const c = makeConv(convs.length, body.customerName, 'Delhi', body.language, body.reasonCode, 'awaiting_customer', 2)
     convs.unshift(c)
     changed(c)
     return send(200, { conversationId: c.id, chatUrl: '/chat/' + c.token })
