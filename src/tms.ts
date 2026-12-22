@@ -41,14 +41,18 @@ export const tmsConfig = {
 // Sliding one-minute window per API key, shared by every caller in this process.
 // ponytail: in-process only; a second replica would need the window in Postgres or Redis.
 const windows = new Map<string, { calls: number[]; blockedUntil: number }>()
-async function takeSlot(apiKey: string) {
+// Background callers (the poller) leave a third of each minute free, so a demo or a chat never queues behind a poll.
+async function takeSlot(apiKey: string, deadline: number, background = false) {
+  const limit = background ? tmsConfig.perMinute - Math.ceil(tmsConfig.perMinute / 3) : tmsConfig.perMinute
   for (;;) {
     const w = windows.get(apiKey) ?? { calls: [], blockedUntil: 0 }
     windows.set(apiKey, w)
     const now = Date.now()
     w.calls = w.calls.filter((t) => t > now - 60_000)
-    const wait = Math.max(w.blockedUntil - now, w.calls.length >= tmsConfig.perMinute ? w.calls[0] + 60_000 - now : 0)
+    const full = w.calls.length >= limit ? w.calls[w.calls.length - limit] + 60_000 - now : 0
+    const wait = Math.max(w.blockedUntil - now, full)
     if (wait <= 0) { w.calls.push(now); return }
+    if (now + wait >= deadline) throw new TmsError(429, 'OUT_OF_TIME', 'rate limit wait would pass the deadline', true)
     await tmsConfig.sleep(wait)
   }
 }
@@ -63,12 +67,13 @@ function retryAfterMs(res: Response) {
   return Number.isFinite(secs) ? secs * 1000 : Math.max(0, Date.parse(h) - Date.now())
 }
 
-type CallOpts = { body?: unknown; idempotencyKey?: string; deadline?: number; onRetry?: (r: Retry) => void }
+type CallOpts = { body?: unknown; idempotencyKey?: string; deadline?: number; background?: boolean; onRetry?: (r: Retry) => void }
+export type Budget = { deadline?: number; background?: boolean }
 
 async function call<T>(apiKey: string, method: string, path: string, o: CallOpts = {}): Promise<T> {
   const deadline = o.deadline ?? Date.now() + 25_000
   for (let attempt = 1; ; attempt++) {
-    await takeSlot(apiKey)
+    await takeSlot(apiKey, deadline, o.background)
     let res: Response | undefined
     let data: any = null
     try {
@@ -107,21 +112,21 @@ async function call<T>(apiKey: string, method: string, path: string, o: CallOpts
 export function tms(apiKey: string) {
   const enc = encodeURIComponent
   return {
-    async ndrByAwb(awb: string) {
-      return (await call<{ data: Ndr[] }>(apiKey, 'GET', `/v1/ndr?awb=${enc(awb)}`)).data[0] ?? null
+    async ndrByAwb(awb: string, b: Budget = {}) {
+      return (await call<{ data: Ndr[] }>(apiKey, 'GET', `/v1/ndr?awb=${enc(awb)}`, b)).data[0] ?? null
     },
-    // Follows next_page to the end. 2,000 NDRs = 40 calls, so the limiter spreads this over ~80 s.
-    async allNdrs(status = 'open') {
+    // Follows next_page to the end. 2,000 NDRs = 40 calls, so the limiter spreads this over ~2 min.
+    async allNdrs(status = 'open', b: Budget = {}) {
       const out: Ndr[] = []
       for (let page: number | null = 1; page;) {
-        const r: { data: Ndr[]; next_page: number | null } = await call(apiKey, 'GET', `/v1/ndr?status=${status}&page=${page}&per_page=50`)
+        const r: { data: Ndr[]; next_page: number | null } = await call(apiKey, 'GET', `/v1/ndr?status=${status}&page=${page}&per_page=50`, b)
         out.push(...r.data)
         page = r.next_page
       }
       return out
     },
-    shipment: (awb: string) => call<Shipment>(apiKey, 'GET', `/v1/shipments/${enc(awb)}`),
-    pincode: (p: string) => call<{ pincode: string; valid: boolean; serviceable: boolean }>(apiKey, 'GET', `/v1/pincodes/${enc(p)}`),
+    shipment: (awb: string, b: Budget = {}) => call<Shipment>(apiKey, 'GET', `/v1/shipments/${enc(awb)}`, b),
+    pincode: (p: string, b: Budget = {}) => call<{ pincode: string; valid: boolean; serviceable: boolean }>(apiKey, 'GET', `/v1/pincodes/${enc(p)}`, b),
     write: (awb: string, action: WriteAction, body: unknown, idempotencyKey: string, o: Omit<CallOpts, 'body' | 'idempotencyKey'> = {}) =>
       call<Shipment>(apiKey, 'POST', `/v1/shipments/${enc(awb)}/${action}`, { ...o, body, idempotencyKey }),
     sandboxNdr: (body: { reason_code: string; language: string; customer_name: string }) =>

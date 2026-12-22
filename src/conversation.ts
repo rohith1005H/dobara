@@ -150,11 +150,11 @@ async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
   }
 }
 
-async function pincodeStatus(c: Row, pin: string): Promise<PincodeStatus | undefined> {
+async function pincodeStatus(c: Row, pin: string, deadline: number): Promise<PincodeStatus | undefined> {
   const key = keyFor(c.tenant)
   if (!key) return undefined
   try {
-    const r = await tms(key).pincode(pin)
+    const r = await tms(key).pincode(pin, { deadline })
     return !r.valid ? 'invalid' : !r.serviceable ? 'not_serviceable' : 'ok'
   } catch {
     return undefined // unknown: the address write itself will say NOT_SERVICEABLE if it is
@@ -189,7 +189,7 @@ export async function handleCustomerMessage(id: string, text: string, budgetMs =
     const brand = await brandSettings(c.brand)
     const parsed: Parsed & { pincodeStatus?: PincodeStatus } = await understand(c, text, now)
     const lang = parsed.language && brand.languages.includes(parsed.language) ? parsed.language : c.language
-    if (parsed.address.pincode) parsed.pincodeStatus = await pincodeStatus(c, parsed.address.pincode)
+    if (parsed.address.pincode) parsed.pincodeStatus = await pincodeStatus(c, parsed.address.pincode, deadline)
 
     const d = decide({ reason: c.reason_code, paymentMode: c.payment_mode, city: c.city, allowed: brand.allowed_actions, state: c.state }, parsed, now)
     const st = d.state
@@ -414,7 +414,7 @@ export async function resolveByHuman(id: string, outcome: string | null) {
 // --- entry points that start conversations ------------------------------------------------
 export async function startEval(awb: string, apiKey: string) {
   const tenant = evalTenant(apiKey)
-  const ndr = await tms(apiKey).ndrByAwb(awb)
+  const ndr = await tms(apiKey).ndrByAwb(awb, { deadline: Date.now() + 25_000 })
   if (!ndr) throw new HttpError(404, 'NOT_FOUND', 'No NDR for that AWB')
   return (await startConversation(tenant, ndr))!
 }

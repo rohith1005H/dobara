@@ -70,9 +70,29 @@ describe('TMS client', () => {
   it('keeps each key under its per-minute limit', async () => {
     tmsConfig.perMinute = 2
     const { awb } = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
-    for (let i = 0; i < 3; i++) await tms('key-a').shipment(awb)
+    for (let i = 0; i < 3; i++) await tms('key-a').shipment(awb, { deadline: Date.now() + 120_000 })
     expect(slept).toEqual([60_000]) // the third call waited for the window
     await tms('key-b').shipment(awb) // another key has its own window
     expect(slept).toEqual([60_000])
+  })
+
+  it('fails at once, as retryable, when waiting for the rate window would cross the deadline', async () => {
+    tmsConfig.perMinute = 1
+    const { awb } = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await tms('k').shipment(awb)
+    const err = await tms('k').shipment(awb, { deadline: Date.now() + 5_000 }).catch((e) => e)
+    expect(err).toBeInstanceOf(TmsError)
+    expect(err.retryable).toBe(true)
+    expect(slept).toEqual([])
+  })
+
+  it("another call's Retry-After counts against this call's deadline too", async () => {
+    const { awb } = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    fake.faults.push('429') // Retry-After: 2
+    await tms('k').shipment(awb, { deadline: Date.now() + 1_000 }).catch(() => {})
+    const err = await tms('k').pincode('400050', { deadline: Date.now() + 1_000 }).catch((e) => e)
+    expect(err.retryable).toBe(true)
+    expect(slept).toEqual([])
+    expect(fake.calls).toHaveLength(1)
   })
 })

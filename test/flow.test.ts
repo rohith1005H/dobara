@@ -2,7 +2,8 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { setup } from './support.ts'
 import { app } from '../src/server.ts'
-import { clock, runOutbox, runTimers } from '../src/conversation.ts'
+import { clock, handleCustomerMessage, runOutbox, runTimers } from '../src/conversation.ts'
+import { tmsConfig } from '../src/tms.ts'
 import { llmConfig } from '../src/llm.ts'
 import { sql } from '../src/db.ts'
 
@@ -122,4 +123,17 @@ describe('concurrency', () => {
     const [{ n }] = await sql`select count(*)::int as n from events where conversation_id = ${chats[1].id} and type = 'message_in'`
     expect(n).toBe(41)
   }, 30_000)
+})
+
+describe('one time budget per message', () => {
+  it('the pincode check and the write share the 25 s budget instead of starting their own', async () => {
+    const c = await start({ reason_code: 'ADDRESS_ISSUE' })
+    const slept: number[] = []
+    tmsConfig.sleep = async (ms: number) => { slept.push(ms) }
+    fake.faults.push('429') // the pincode check is told to wait 2 s
+    const t0 = Date.now()
+    await handleCustomerMessage(c.id, 'Flat 9, Rose Villa, Hill Road, near the post office, 400050', 1_000)
+    expect(slept).toEqual([])
+    expect(Date.now() - t0).toBeLessThan(1_000)
+  })
 })
