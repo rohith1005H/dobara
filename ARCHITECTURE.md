@@ -113,16 +113,16 @@ retries for 10 s while a suspended database wakes. `/api/health` touches no data
 finish for up to 25 s, then exits.
 
 **The feed watch touches the TMS, not the database.** Every `FEED_CHECK_MINUTES` (4) one TMS call
-reads the first open NDR (`per_page=1`) and compares `total:first ndr_id` with the value in memory.
-The same: done, no query. Changed: it counts open pilot chats, reads only the pages after the old
-total when the feed simply grew (page 1 onward otherwise), stores NDRs it has not seen and opens
-chats for those attempted in the last 48 hours, up to `PILOT_CAP`. NDRs left out for lack of room
-are not marked seen and the value is not stored, so the next check tries again. Why every 4
+reads the last known page of open NDRs, because the feed lists the oldest first. If every NDR there
+is already seen and no page follows, it is done, with no query. Otherwise it counts open pilot
+chats, steps back while a page starts with an unseen NDR (rescued ones drop out and move the rest
+forward), reads from there to the end, stores the new NDRs and opens chats for those attempted in
+the last 48 hours, up to `PILOT_CAP`. NDRs left out for lack of room are not stored, so later checks
+try them again. An earlier version compared the feed's total and first NDR id; one rescue plus one
+new failure left both unchanged, and the new customer was missed. Why every 4
 minutes: the job is to reach a customer within 30 minutes of a failed attempt, and Railway's free
 plan sleeps a service after 5 to 10 minutes without outbound traffic, which would stop the
-in-memory timers. The check is that traffic; there is no separate self-ping. Limits: `total` is not
-in the TMS docs (without it the first id alone is compared), and if one NDR closes while another
-opens and the first id stays the same, the new one waits for the next change.
+in-memory timers. The check is that traffic; there is no separate self-ping.
 
 ## Data model
 

@@ -419,7 +419,7 @@ describe('timers and feed watch', () => {
     fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
     const calls = fake.calls.length
     expect(await checkFeed(1)).toBe('cap')
-    expect(fake.calls.slice(calls).map((c) => c.path)).toEqual(['/v1/ndr?status=open&page=1&per_page=1'])
+    expect(fake.calls.slice(calls).map((c) => c.path)).toEqual(['/v1/ndr?status=open&page=1&per_page=50'])
   })
 
   it('when nothing changed, a check is one TMS call and no database query', async () => {
@@ -431,14 +431,30 @@ describe('timers and feed watch', () => {
     expect(fake.calls.length).toBe(calls + 1)
   })
 
-  it('when the feed only grew, the watch reads just the pages after the old total', async () => {
+  it('when the feed only grew, the watch reads just the last page', async () => {
     for (let i = 0; i < 55; i++) fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
     await checkFeed(100)
     const late = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
     const calls = fake.calls.length
     await checkFeed(100)
-    expect(fake.calls.slice(calls).map((c) => c.path)).toEqual(['/v1/ndr?status=open&page=1&per_page=1', '/v1/ndr?status=open&page=2&per_page=50'])
+    expect(fake.calls.slice(calls).map((c) => c.path)).toEqual(['/v1/ndr?status=open&page=2&per_page=50', '/v1/ndr?status=open&page=2&per_page=50'])
     expect((await sql`select count(*)::int as n from conversations where tenant = 'pilot' and awb = ${late.awb}`)[0].n).toBe(1)
+  })
+
+  it('new NDRs are found when others closed since the last check, even if the total is unchanged or they moved to an earlier page', async () => {
+    const olds = Array.from({ length: 101 }, () => fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' }))
+    await checkFeed(500)
+    const close = (from: number, to: number) => { for (const o of olds.slice(from, to)) fake.ndrs.get(o.awb)!.status = 'closed' }
+    const opened = async (awb: string) => (await sql`select count(*)::int as n from conversations where tenant = 'pilot' and awb = ${awb}`)[0].n
+    close(1, 2) // one closes, one opens: same total, same first NDR
+    const swap = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await checkFeed(500)
+    expect(await opened(swap.awb)).toBe(1)
+    close(2, 62) // the last page is now empty, and the new NDR is on page 1
+    const moved = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await checkFeed(500)
+    expect(await opened(moved.awb)).toBe(1)
+    expect(await checkFeed(500)).toBe('same')
   })
 
   it('a check gives up instead of taking budget a chat needs', async () => {
@@ -446,6 +462,15 @@ describe('timers and feed watch', () => {
     fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
     await checkFeed(60) // 2 calls: the check and page 1
     expect(await checkFeed(60)).toBe('busy')
+  })
+
+  it('an NDR left out at the cap is still opened after a restart', async () => {
+    const [first, second] = [0, 1].map(() => fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' }))
+    await checkFeed(1)
+    await sql`update conversations set status = 'resolved' where awb = ${first.awb}`
+    resetFeed() // a restart: memory is gone, the database is not
+    await checkFeed(1)
+    expect((await sql`select awb from conversations where tenant = 'pilot' order by created_at, awb`).map((r) => r.awb)).toEqual([first.awb, second.awb])
   })
 
   it('the pilot cap counts open chats, not every chat ever opened', async () => {

@@ -88,17 +88,15 @@ their pending writes. Generate each once, e.g. `openssl rand -hex 32`.
   finishes pending writes and sends reminders that fell due while it slept. The first query retries
   for 10 s while a suspended database wakes.
 - **Feed watch.** With `TMS_API_KEY` set, every `FEED_CHECK_MINUTES` (4) the app makes one TMS call:
-  the first open NDR, one per page. It compares the feed's `total` and first NDR id with the last
-  check, kept in memory. Unchanged: nothing else happens and the database is not touched. Changed:
-  it reads the pages that may hold new NDRs (only those after the old total when the feed just grew)
-  and opens chats for the new ones. Two reasons for 4 minutes: the bot's job is to reach a customer
+  the last page of open NDRs, because the feed lists the oldest first. If it has seen every NDR
+  there, nothing else happens and the database is not touched. Otherwise it reads the pages that may
+  hold new NDRs and opens chats for them. Two reasons for 4 minutes: the bot's job is to reach a customer
   within 30 minutes of a failed attempt, and the free host (Railway) puts a service to sleep after 5
   to 10 minutes without outbound traffic, which stops the in-memory timers. The check is that
   traffic; there is no other self-ping. Its calls leave a third of each minute's TMS budget free for
   chats, and a check gives up rather than wait for room. The first check after a start has no
   stored value: it reads the feed, but opens chats only for NDRs attempted in the last 48 hours and
-  never more than `PILOT_CAP` open at once. The TMS docs do not promise `total`; without it the
-  check compares the first NDR id alone.
+  never more than `PILOT_CAP` open at once.
 - `/api/health` touches no database (for the host's restart check); `/api/health/db` runs
   `select 1` and returns 503 if the database does not answer in 3 s (for uptime monitoring).
 - On SIGTERM the app stops taking work, lets in-flight messages and writes finish (up to 25 s) and exits.
@@ -140,7 +138,7 @@ memory, per process.
 | No model call while an address is being collected | Works | `test/flow.test.ts` |
 | No model call when the rules are sure (ARCHITECTURE.md, "When the model is asked") | Works | `test/flow.test.ts` |
 | Model adapter: OpenAI-compatible fetch, primary then fallback in one deadline, output validated field by field, provider rested after failures, daily call cap | **Never run against a real API.** No key exists. 429, fallback, rest, malformed output and the cap are tested with a fake `fetch` | `src/llm.ts`, `test/flow.test.ts` |
-| Feed watch: one TMS call per check, no database query when nothing changed | Works against a fake TMS; never run against the live feed's `total` | `test/flow.test.ts` |
+| Feed watch: one TMS call per check, no database query when nothing changed | Works against a fake TMS; the feed's order was checked by hand against the sandbox | `test/flow.test.ts` |
 | Idle app makes no database queries; startup recovery; graceful shutdown | Works | `test/flow.test.ts` |
 | Desk retry for a write the worker gave up on (`POST /api/conversations/:id/retry-write`) | Works | `test/flow.test.ts` |
 

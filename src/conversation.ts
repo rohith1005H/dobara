@@ -617,16 +617,16 @@ export async function startDemo(reasonCode: string, language: string, customerNa
 
 // --- feed watch ----------------------------------------------------------------------------
 // The product's job is to reach a customer within 30 minutes of a failed attempt, so the TMS feed is checked every
-// FEED_CHECK_MINUTES (main.ts). A check is ONE TMS call: page 1 of open NDRs with one row per page. Its `total` and
-// first NDR id are compared with the last check, kept in memory. Same: nothing else happens, and the database is not
-// touched, so a free database can stay asleep. Changed (or the first check after a start): count open pilot chats,
-// read the pages that may hold new NDRs (only the pages after the old total when the feed just grew), store the new
-// ones and open chats for those attempted in the last 48 h, at most PILOT_CAP open at once. The check is also the
-// outbound traffic that keeps a free host from putting the app to sleep (see README); there is no other ping.
+// FEED_CHECK_MINUTES (main.ts). The feed lists open NDRs oldest first, so new ones are at the end. A check is ONE TMS
+// call: the last page we know of. Every NDR on it already seen and no page after it: nothing else happens, and the
+// database is not touched, so a free database can stay asleep. Otherwise: count open pilot chats, step back a page
+// while a page starts with an unseen NDR (closed NDRs drop out and move the rest forward), read from there to the end,
+// store the new ones and open chats for those attempted in the last 48 h, at most PILOT_CAP open at once. The check is
+// also the outbound traffic that keeps a free host from putting the app to sleep (see README); there is no other ping.
 // Every call is "background": it leaves a third of each minute free for chats, and the check gives up rather than
 // wait more than a few seconds for room.
-const feed = { sig: undefined as string | undefined, total: 0, seen: undefined as Set<string> | undefined }
-export const resetFeed = () => Object.assign(feed, { sig: undefined, total: 0, seen: undefined })
+const feed = { page: 1, seen: undefined as Set<string> | undefined }
+export const resetFeed = () => Object.assign(feed, { page: 1, seen: undefined })
 const PER_PAGE = 50
 export async function checkFeed(cap = Number(process.env.PILOT_CAP ?? 60)): Promise<'off' | 'busy' | 'same' | 'cap' | 'read'> {
   const key = process.env.TMS_API_KEY
@@ -634,33 +634,33 @@ export async function checkFeed(cap = Number(process.env.PILOT_CAP ?? 60)): Prom
   const t = tms(key)
   let head
   try {
-    head = await t.ndrPage('open', 1, 1, { background: true, deadline: Date.now() + 5_000 })
+    head = await t.ndrPage('open', feed.page, PER_PAGE, { background: true, deadline: Date.now() + 5_000 })
   } catch (e) {
     if (e instanceof TmsError && e.code === 'OUT_OF_TIME') return 'busy' // chats are using the budget: next time
     throw e
   }
-  const first = head.data[0]?.ndr_id ?? ''
-  const sig = `${head.total ?? '?'}:${first}`
-  if (sig === feed.sig) return 'same'
+  const isNew = (n?: Ndr) => !n || !feed.seen?.has(n.ndr_id)
+  if (feed.seen && !head.next_page && (head.data.length || feed.page === 1) && !head.data.some(isNew)) return 'same'
 
   const [{ count }] = await sql`select count(*)::int from conversations
     where tenant = 'pilot' and status in ('awaiting_customer', 'active', 'needs_human', 'human')` // open chats
-  if (count >= cap) return 'cap' // the signature is not stored, so these NDRs are looked at again next time
+  if (count >= cap) return 'cap' // nothing is marked seen, so these NDRs are looked at again next time
   feed.seen ??= new Set((await sql`select ndr_id from ndrs where tenant = 'pilot'`).map((r) => r.ndr_id as string))
-  // New NDRs are appended to the feed, so when only the total grew, the new ones are on the pages after the old total.
-  const grew = feed.sig !== undefined && head.total !== undefined && head.total > feed.total && feed.sig.endsWith(`:${first}`)
-  const from = grew ? Math.floor(feed.total / PER_PAGE) + 1 : 1
-  const pages = await t.allNdrs('open', { background: true, deadline: Date.now() + 10 * 60_000 }, from)
+  const slow = { background: true, deadline: Date.now() + 10 * 60_000 }
+  let from = feed.page
+  for (let first = head.data[0]; from > 1 && isNew(first);) first = (await t.ndrPage('open', --from, PER_PAGE, slow)).data[0]
+  const pages = await t.allNdrs('open', slow, from)
   const now = clock.now()
-  const fresh = pages.filter((n) => !feed.seen!.has(n.ndr_id))
-  for (const n of fresh) await sql`insert into ndrs (tenant, ndr_id, awb, data, received_at) values ('pilot', ${n.ndr_id}, ${n.awb}, ${sql.json(n as any)}, ${now}) on conflict do nothing`
+  const fresh = pages.filter(isNew)
   const recent = (n: Ndr) => n.attempted_at !== undefined && now.getTime() - Date.parse(n.attempted_at) <= 48 * 3_600_000
   let room = cap - count, full = false
   for (const n of fresh) {
-    if (recent(n) && room <= 0) { full = true; continue } // left for a later check
+    if (recent(n) && room <= 0) { full = true; continue } // left for a later check, even after a restart
+    await sql`insert into ndrs (tenant, ndr_id, awb, data, received_at) values ('pilot', ${n.ndr_id}, ${n.awb}, ${sql.json(n as any)}, ${now}) on conflict do nothing`
     if (recent(n) && (await startConversation('pilot', n))) room--
     feed.seen.add(n.ndr_id)
   }
-  if (!full) Object.assign(feed, { sig, total: head.total ?? 0 })
+  // Some left out: start over from page 1 next time, because they can be on any page.
+  feed.page = full ? 1 : from + Math.max(0, Math.ceil(pages.length / PER_PAGE) - 1)
   return 'read'
 }
