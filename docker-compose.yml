@@ -1,0 +1,14 @@
+# Local Postgres only. The app itself runs with `pnpm dev` or the Dockerfile.
+services:
+  db:
+    image: postgres:17.7-alpine
+    environment:
+      POSTGRES_USER: ndr
+      POSTGRES_PASSWORD: ndr
+      POSTGRES_DB: ndr
+    ports: ["5433:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/create-test-dbs.sql:/docker-entrypoint-initdb.d/create-test-dbs.sql:ro
+volumes:
+  pgdata:

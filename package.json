@@ -1,0 +1,29 @@
+{
+  "name": "ndr-rescue",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "dev": "tsx watch --env-file-if-exists=.env src/main.ts",
+    "test": "vitest run",
+    "eval": "tsx eval/run.ts",
+    "typecheck": "tsc --noEmit",
+    "build:web": "cd web && npm ci && npm run build"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.23.0",
+    "@hono/node-server": "2.1.13",
+    "hono": "5.0.4",
+    "postgres": "4.3.0",
+    "tsx": "4.23.16"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}
