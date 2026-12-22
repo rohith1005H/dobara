@@ -9,7 +9,7 @@ import { randomBytes, timingSafeEqual, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { sql } from './db.ts'
 import {
-  bus, clock, handleCustomerMessage, humanMessage, resolveByHuman, setHuman, startDemo, startEval, HttpError, type Row,
+  bus, clock, handleCustomerMessage, humanMessage, requeueWrites, resolveByHuman, setHuman, startDemo, startEval, HttpError, type Row,
 } from './conversation.ts'
 import { LANGS } from './lang.ts'
 
@@ -164,6 +164,7 @@ app.post('/api/conversations/:id/messages', async (c) => {
   await humanMessage(c.req.param('id'), str((await body(c)).text, 'text'))
   return c.body(null, 204)
 })
+app.post('/api/conversations/:id/retry-write', async (c) => c.json({ requeued: await requeueWrites(c.req.param('id')) }, 202))
 app.post('/api/conversations/:id/resolve', async (c) => {
   const { outcome } = await body(c)
   if (outcome !== null && !OUTCOMES.includes(outcome as string)) throw fail(400, 'BAD_INPUT', `outcome must be one of ${OUTCOMES.join(', ')} or null`)

@@ -518,3 +518,30 @@ describe('the output guard', () => {
     expect(fake.writes).toEqual([])
   })
 })
+
+describe('a write the worker gave up on', () => {
+  it('hands the chat to the desk, and the desk can requeue it with the same key', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('tomorrow morning')
+    fake.faults.push(...Array(6).fill('500'))
+    await c.say('yes') // runs out of retries inside the request: "finalising"
+    await sql`update outbox set attempts = 29, locked_until = null`
+    fake.faults.push(...Array(6).fill('500'))
+    await runOutbox() // the last allowed attempt fails too
+    expect(await status(c.id)).toMatchObject({ status: 'needs_human' })
+    const [h] = await sql`select data from events where conversation_id = ${c.id} and type = 'handoff'`
+    expect(h.data).toMatchObject({ reason: 'write_gave_up', action: 'reattempt' })
+
+    const [{ idem_key }] = await sql`select idem_key from outbox where conversation_id = ${c.id}`
+    const path = `/api/conversations/${c.id}/retry-write`
+    expect((await app.request(path, { method: 'POST' })).status).toBe(401) // desk only
+    const cookie = await login()
+    const res = await app.request(path, { method: 'POST', headers: { cookie } })
+    expect(res.status).toBe(202)
+    expect(await res.json()).toEqual({ requeued: 1 })
+    await runOutbox()
+    expect(fake.writes.map((w) => w.key)).toEqual([idem_key])
+    expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
+    expect((await app.request(path, { method: 'POST', headers: { cookie } })).status).toBe(409)
+  })
+})

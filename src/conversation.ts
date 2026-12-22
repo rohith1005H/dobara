@@ -422,9 +422,28 @@ async function finishLater(id: string, action: Action, r: Exclude<WriteResult, {
       address = ${sql.json((after.patch?.address ?? c.address) as any)}, payment_mode = ${after.patch?.payment_mode ?? c.payment_mode},
       last_message = ${texts.at(-1) ?? c.last_message}, last_message_at = ${texts.length ? now : c.last_message_at},
       resolved_at = ${status === 'resolved' ? c.resolved_at ?? now : c.resolved_at} where id = ${id}`
-    if (status === 'needs_human' && c.status !== 'needs_human') await logEvent(id, 'handoff', 'system', null, { reason: 'write_failed' })
+    if (status === 'needs_human' && c.status !== 'needs_human') {
+      // GAVE_UP: the TMS never answered after every retry. The desk can requeue it (retry-write).
+      const reason = r.kind === 'failed' && r.error.code === 'GAVE_UP' ? 'write_gave_up' : 'write_failed'
+      await logEvent(id, 'handoff', 'system', null, { reason, action: action.type })
+    }
   }))
   bus.emit('conversation', id)
+}
+
+// The desk puts writes the worker gave up on back in the queue, with their original idempotency keys,
+// so a write that did land at the TMS is replayed, not repeated.
+export async function requeueWrites(id: string) {
+  const rows = await sql`update outbox set status = 'pending', attempts = 0, error = null, locked_until = null, updated_at = now()
+    where conversation_id = ${id} and status = 'failed' and error = 'GAVE_UP' returning idem_key`
+  if (!rows.length) {
+    const [exists] = await sql`select 1 from conversations where id = ${id}`
+    throw exists ? new HttpError(409, 'NOTHING_TO_RETRY', 'No write is waiting for a retry') : new HttpError(404, 'NOT_FOUND', 'No such conversation')
+  }
+  await logEvent(id, 'write_requeued', 'human', null, { count: rows.length })
+  wake(outboxWake, Date.now())
+  bus.emit('conversation', id)
+  return rows.length
 }
 
 // --- reminder and handoff ---------------------------------------------------------------
