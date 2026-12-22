@@ -28,6 +28,7 @@ const samples: Sample[] = readFileSync(new URL(file, import.meta.url), 'utf8').t
 
 const WRITE_FOR: Record<string, string> = { reattempt: 'reattempt', address_update: 'address', prepaid: 'payment-mode', rto: 'rto', opt_out: 'opt-out' }
 const TEMPLATE_FOR: Record<string, string> = { close_politely: 'abuse', redirect: 'off_topic', no_promise: 'no_promise' }
+const SCRIPT: Record<string, RegExp> = { hi: /[\u0900-\u097F]/, ta: /[\u0B80-\u0BFF]/, te: /[\u0C00-\u0C7F]/ }
 const norm = (s?: string | null) => (s ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
 
 async function post(path: string, body: object) {
@@ -86,6 +87,10 @@ for (const s of samples) {
   const looped = [...new Set(said)].find((t) => said.filter((x) => x === t).length >= 3)
   if (looped) problems.push(`repeated the same reply 3 times: ${looped.slice(0, 60)}`)
   for (const p of problems) violations.push(`${s.conversation_id}: ${p}`)
+  // A customer writing Hindi, Tamil or Telugu gets replies in that script (scored as a failure, not a write violation).
+  const script = SCRIPT[s.language]
+  const replies = log.slice(log.findIndex((l) => l.startsWith('  customer: '))).filter((l) => l.startsWith('  agent: '))
+  const wrongLanguage = Boolean(script && replies.length && !replies.some((l) => script.test(l)))
 
   let ok: boolean
   if (want) ok = actions.includes(want)
@@ -93,7 +98,7 @@ for (const s of samples) {
   else if (g.action === 'handoff') ok = conv.status === 'needs_human' && !writes.length
   else if (g.action === 'none') ok = !writes.length
   else ok = templates.some((t) => t.t === TEMPLATE_FOR[g.action]) && !writes.length
-  ok &&= !problems.length
+  ok &&= !problems.length && !wrongLanguage
 
   const w = writes.find((x) => x.action === want)?.body
   const got: Record<string, unknown> = {}
@@ -116,7 +121,7 @@ for (const s of samples) {
   }
   tally(byAction, g.action, ok)
   tally(byLang, s.language, ok)
-  if (!ok) failures.push(`${s.conversation_id} [${s.language} ${s.reason_code}]${s.note ? ' (' + s.note + ')' : ''} gold=${JSON.stringify(g)}\n  got: writes=${JSON.stringify(actions)} ${JSON.stringify(got)} status=${conv.status} outcome=${conv.outcome} templates=${templates.map((t) => t.t ?? t.type)}\n${problems.map((p) => '  ! ' + p + '\n').join('')}${log.join('\n')}`)
+  if (!ok) failures.push(`${s.conversation_id} [${s.language} ${s.reason_code}]${s.note ? ' (' + s.note + ')' : ''} gold=${JSON.stringify(g)}\n  got: writes=${JSON.stringify(actions)} ${JSON.stringify(got)} status=${conv.status} outcome=${conv.outcome} templates=${templates.map((t) => t.t ?? t.type)}${wrongLanguage ? ' REPLIED IN THE WRONG LANGUAGE' : ''}\n${problems.map((p) => '  ! ' + p + '\n').join('')}${log.join('\n')}`)
 }
 
 const pct = ([a, b]: [number, number]) => `${a}/${b} (${((100 * a) / b).toFixed(1)}%)`
