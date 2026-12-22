@@ -5,6 +5,7 @@ import { Icon } from './icons.tsx'
 import { MetricsBand, type LiveMode } from './Metrics.tsx'
 import { ConversationView, StatusBadge } from './Conversation.tsx'
 import { Route, routeFromSummary } from './Route.tsx'
+import { Tempo } from './Tempo.tsx'
 
 type SetParams = (changes: Record<string, string | null>, push?: boolean) => void
 
@@ -42,9 +43,9 @@ export function Console({ url }: { url: URL }) {
         ) : (
           <section className="pane detail-empty">
             <div className="empty">
-              <Icon name="truck" size={28} />
+              <Tempo width={120} />
               <h2>Pick a conversation</h2>
-              <p>You will see the chat, the rescue route and every write to the TMS.</p>
+              <p>You will see the chat, the road the rescue has travelled and every write to the TMS.</p>
               <p className="keys">
                 <kbd>j</kbd> <kbd>k</kbd> next and previous · <kbd>/</kbd> search
               </p>
@@ -235,8 +236,9 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
             </>
           ) : (
             <>
-              <h2>No failed deliveries yet</h2>
-              <p>Conversations appear here as NDRs arrive from the TMS.</p>
+              <Tempo mood="asleep" width={110} />
+              <h2>All clear. Chai time.</h2>
+              <p>No failed deliveries yet. They appear here as soon as the TMS reports one.</p>
               <Link className="btn primary" href="/demo">Start a demo</Link>
             </>
           )}

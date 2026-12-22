@@ -1,4 +1,4 @@
-// The metrics band at the top of the console. Rescued % leads; everything else supports it.
+// The metrics band at the top of the console. Rescued % is painted big, like the lettering on the back\n// of a truck; the other numbers are one plain row of facts.
 import { useState } from 'react'
 import { useFetch, REASONS, type Metrics } from './api.ts'
 import { Icon } from './icons.tsx'
@@ -13,90 +13,77 @@ export type LiveMode = 'connecting' | 'live' | 'polling'
 
 export function MetricsBand(props: { range: string; version: number; mode: LiveMode; onRange: (r: string) => void; onNeedsHuman: () => void }) {
   const { data: m, error } = useFetch<Metrics>('/metrics?range=' + props.range, props.version)
-  // On a phone only the hero and "needs a person" show at first, so the list is one scroll away.
+  // On a phone only the big number and "need a person" show at first, so the list is one scroll away.
   const [more, setMore] = useState(() => !matchMedia('(max-width: 860px)').matches)
+  const waiting = m?.needsHuman ?? 0
 
   return (
     <section className="metrics" aria-label="Pilot metrics">
-      <div className="metrics-bar">
-        <div className="segmented on-dark" role="group" aria-label="Metrics range">
-          {RANGES.map(([value, label]) => (
-            <button key={value} aria-pressed={props.range === value} onClick={() => props.onRange(value)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <span className={'live ' + props.mode} role="status">
-          {props.mode === 'live' ? 'Live' : props.mode === 'polling' ? 'Live updates down, refreshing every 10 s' : 'Connecting…'}
+      <div className="hero-metric">
+        {m ? (
+          <span className="hero-number">
+            {Math.round(m.rescuedPct)}
+            <small>%</small>
+          </span>
+        ) : (
+          <span className="skeleton hero-skeleton" />
+        )}
+        <span className="hero-sub">
+          <b>rescued {RANGE_WORDS[props.range] ?? ''}</b>
+          <br />
+          {m ? `${m.rescued} ${m.rescued === 1 ? 'parcel gets' : 'parcels get'} another go` : ' '}
         </span>
-        {error && <span className="metrics-error">Metrics did not load: {error.message}</span>}
       </div>
 
-      <div className="metrics-grid" aria-busy={!m}>
-        <div className="hero-metric">
-          <span className="eyebrow">Rescued {RANGE_WORDS[props.range] ?? ''}</span>
-          {m ? (
-            <span className="hero-number">
-              {Math.round(m.rescuedPct)}
-              <small>%</small>
-            </span>
-          ) : (
-            <span className="skeleton dark hero-skeleton" />
-          )}
-          <span className="hero-sub">{m ? `${m.rescued} shipments saved from return to origin` : ' '}</span>
+      <div className="metrics-mid">
+        <button className={'needs-btn' + (waiting ? '' : ' calm')} onClick={props.onNeedsHuman}>
+          <Icon name="hand" size={20} />
+          {!m ? 'Counting…' : waiting ? `${waiting} ${waiting === 1 ? 'needs' : 'need'} a person` : 'Nobody needs a person'}
+          {waiting > 0 && <Icon name="arrowRight" size={20} />}
+        </button>
+        <div className="metrics-bar">
+          <div className="segmented" role="group" aria-label="Metrics range">
+            {RANGES.map(([value, label]) => (
+              <button key={value} aria-pressed={props.range === value} onClick={() => props.onRange(value)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className={'live ' + props.mode} role="status">
+            {props.mode === 'live' ? 'Live' : props.mode === 'polling' ? 'Live updates down, refreshing every 10 s' : 'Connecting…'}
+          </span>
         </div>
+        {error && <p className="inline-error">Metrics did not load: {error.message}</p>}
 
-        <button className={'needs-tile' + (m?.needsHuman ? ' alert' : '')} onClick={props.onNeedsHuman}>
-          <span className="eyebrow"><Icon name="hand" size={14} /> Needs a person</span>
-          <span className="needs-number">{m ? m.needsHuman : '–'}</span>
-          <span className="needs-link">{m?.needsHuman ? 'Show them' : 'None waiting'}</span>
+
+        <ul className="facts" id="more-metrics" hidden={!more}>
+          <li><b>{m ? m.contacted : '–'}</b> contacted of {m ? m.ndrs : '–'} failed deliveries</li>
+          <li><b>{m ? m.resolved : '–'}</b> resolved ({m ? `${m.replied} replied, ${m.optedOut} opted out` : '–'})</li>
+          <Target label="median to resolve" value={m?.medianResolveMinutes} target={120} format={minutes} targetText="2 h" />
+          <Target label="per rescue" value={m?.costPerRescueInr} target={10} format={(n) => '₹' + n.toFixed(2)} targetText="₹10" />
+        </ul>
+        <button className="link more-toggle" aria-expanded={more} aria-controls="more-metrics" onClick={() => setMore(!more)}>
+          {more ? 'Hide the other numbers' : 'Show all numbers'}
         </button>
-
-        <button className="btn on-dark more-toggle" aria-expanded={more} aria-controls="more-metrics" onClick={() => setMore(!more)}>
-          {more ? 'Hide other numbers' : 'Show all numbers'}
-        </button>
-
-        <dl className="support" id="more-metrics" hidden={!more}>
-          <div>
-            <dt>Contacted</dt>
-            <dd className="num">{m ? m.contacted : '–'}</dd>
-            <dd className="sub">{m ? `of ${m.ndrs} failed deliveries` : ''}</dd>
-          </div>
-          <div>
-            <dt>Resolved</dt>
-            <dd className="num">{m ? m.resolved : '–'}</dd>
-            <dd className="sub">{m ? `${m.replied} replied · ${m.optedOut} opted out` : ''}</dd>
-          </div>
-          <Target label="Median time to resolve" value={m?.medianResolveMinutes} target={120} format={minutes} targetText="2 h" />
-          <Target label="Cost per rescue" value={m?.costPerRescueInr} target={10} format={(n) => '₹' + n.toFixed(2)} targetText="₹10" />
-        </dl>
-
-        {more && <ReasonChart rows={m?.byReason} />}
       </div>
+
+      {more && <ReasonChart rows={m?.byReason} />}
     </section>
   )
 }
 
 const minutes = (n: number) => (n < 60 ? `${Math.round(n)} min` : `${Math.floor(n / 60)} h ${Math.round(n % 60)} m`)
 
-// A value against its target: the number, a thin bar, and a tick where the target sits.
+// A value said against its target, in words: "47 min median to resolve, under the 2 h target".
 function Target(props: { label: string; value: number | null | undefined; target: number; format: (n: number) => string; targetText: string }) {
   const v = props.value
-  const known = v != null
-  const max = Math.max(props.target * 1.5, v ?? 0)
-  const over = known && v > props.target
+  if (v == null) return <li><b>–</b> {props.label} (target {props.targetText})</li>
+  const over = v > props.target
   return (
-    <div className={known ? (over ? 'over' : 'under') : ''}>
-      <dt>{props.label}</dt>
-      <dd className="num">{known ? props.format(v) : '–'}</dd>
-      <dd className="sub target-line">
-        <span className="bullet" aria-hidden="true">
-          {known && <span className="bullet-bar" style={{ width: `${(v / max) * 100}%` }} />}
-          <span className="bullet-target" style={{ left: `${(props.target / max) * 100}%` }} />
-        </span>
-        {known ? (over ? `Over ${props.targetText} target` : `Under ${props.targetText} target`) : `Target ${props.targetText}`}
-      </dd>
-    </div>
+    <li className={over ? 'over' : 'under'}>
+      <b>{props.format(v)}</b> {props.label},{' '}
+      <span className="target"><Icon name={over ? 'x' : 'check'} size={14} />{over ? 'over' : 'under'} the {props.targetText} target</span>
+    </li>
   )
 }
 
@@ -106,7 +93,7 @@ function ReasonChart({ rows }: { rows?: Metrics['byReason'] }) {
   const byCode = new Map((rows ?? []).map((r) => [r.reason, r]))
   return (
     <figure className="reasons">
-      <figcaption className="eyebrow">Rescue rate by failure reason</figcaption>
+      <figcaption className="caption">Rescue rate by failure reason</figcaption>
       <table>
         <thead className="sr-only">
           <tr><th>Reason</th><th>Rescue rate</th><th>Rescued</th><th>Contacted</th></tr>
@@ -120,7 +107,7 @@ function ReasonChart({ rows }: { rows?: Metrics['byReason'] }) {
               <tr key={code} tabIndex={0}>
                 <th scope="row">{label}</th>
                 <td className="bar-cell" aria-hidden="true">
-                  {rows ? <span className="bar" style={{ width: `${pct ?? 0}%` }} /> : <span className="skeleton dark bar-skeleton" />}
+                  {rows ? <span className="bar" style={{ width: `${pct ?? 0}%` }} /> : <span className="skeleton bar-skeleton" />}
                   <span className="tip">{tip}</span>
                 </td>
                 <td className="pct">{pct == null ? '–' : pct + '%'}</td>

@@ -3,34 +3,33 @@
 .page-head { display: grid; gap: 6px; max-width: 1100px; margin: 0 auto; padding: 28px 20px 16px; }
 .page-head p { max-width: 70ch; }
 
-/* Login: the story on petrol, the form on paper. */
-.login { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr); }
-.login-story { background: var(--brand-900); color: #fff; padding: 40px 56px; display: flex; flex-direction: column; gap: 18px; justify-content: center; }
-.login-story .wordmark { font-size: 22px; margin-bottom: 12px; }
-.login-story h1 { font-size: 54px; line-height: 1; max-width: 19ch; }
-.lede { font-size: 17px; color: #d5e6e8; max-width: 46ch; }
-.example { margin: 14px 0 0; padding: 20px 20px 16px; border-radius: 14px; background: var(--brand-800); display: grid; gap: 14px; max-width: 640px; }
-.example .eyebrow { color: var(--muted-on-dark); }
-.example .route { --todo: rgba(255, 255, 255, 0.22); --label: var(--muted-on-dark); }
-.example .route .dot { background: var(--brand-800); }
-.example .route .stop.done .dot, .example .route .stop:first-child .dot { background: var(--done); }
-.example .route .stop:first-child .dot { background: #fff; color: var(--brand-900); }
-.example .route.rescued { --done: var(--saved-on-dark); }
-.example .route.rescued .stop.done .dot { color: var(--ink); }
-.example .route .stop.done .stop-label { color: #fff; }
-.example .route .stop-meta { color: var(--muted-on-dark); }
-.example .route.rescued .stop:last-child .dot { box-shadow: 0 0 0 5px rgba(126, 226, 168, 0.25); }
-.example .route-lg .stop.waiting::before { --done: #6fc7cf; }
-.example-log { list-style: none; margin: 0; padding: 0; display: grid; align-content: start; gap: 4px; min-height: 8.5em; font-size: 14px; color: var(--muted-on-dark); }
-.example-log li { animation: log-in 300ms ease-out; }
-.example-log li.current { color: #fff; }
-.example-log time { font-family: var(--mono); font-size: 12px; margin-right: 6px; }
-@keyframes log-in { from { opacity: 0; transform: translateY(4px); } }
-.login-form { align-self: center; justify-self: center; width: 100%; max-width: 380px; padding: 32px 24px; display: grid; gap: 10px; }
-.login-form h2 { font-size: 28px; }
-.login-points { list-style: none; margin: 18px 0 0; padding: 16px 0 0; display: grid; gap: 10px; color: var(--ink-2); border-top: 1px solid var(--line); }
-.login-points li { display: flex; gap: 10px; align-items: flex-start; }
-.login-points .icon { color: var(--brand-700); margin-top: 2px; }
+/* Login: a full-bleed marigold scene. A painted sign-in board, and the example rescue on a road beneath it. */
+.login { min-height: 100dvh; display: flex; flex-direction: column; background: var(--marigold); }
+.scene { position: relative; flex: 1; display: grid; grid-template-rows: 1fr auto; justify-items: center; gap: 28px; padding: 40px 32px 28px; overflow: hidden; }
+.signboard {
+  position: relative; z-index: 1; align-self: center; width: 100%; max-width: 430px; display: grid; gap: 10px; padding: 26px 28px 22px;
+  background: var(--paper); border: 3px solid var(--ink); border-radius: 18px; box-shadow: 8px 8px 0 var(--ink);
+}
+.login-title { display: flex; align-items: center; gap: 12px; font-size: 56px; font-weight: 800; line-height: 1; padding-top: 6px; }
+.login-title .tempo { margin-top: -8px; }
+.login-sub { font-weight: 600; color: var(--ink-2); margin-top: -6px; }
+.login-line { font-size: 18px; line-height: 1.35; margin: 4px 0 8px; }
+.signboard .muted { font-size: 14px; }
+.example { position: relative; z-index: 1; margin: 0; width: 100%; max-width: 1240px; display: grid; gap: 10px; }
+/* On the login the road is the scene, so everything on it is drawn bigger. */
+.example .road { height: 150px; }
+.example .tarmac { height: 50px; bottom: 14px; border-radius: 12px; }
+.example .tarmac::after { border-top-width: 4px; }
+.example .road-tempo { bottom: 22px; }
+.example .road-tempo .tempo { width: 150px; height: auto; }
+.example .milestone { width: 36px; height: 46px; border-radius: 18px 18px 4px 4px; font-size: 18px; border-width: 3px; }
+.example .house { width: 84px; height: 84px; bottom: 12px; }
+.example .stop-label { font-size: 16px; }
+.example figcaption { min-height: 2.8em; max-width: 70ch; justify-self: center; text-align: center; font-size: 16px; }
+.example .stop.todo .stop-label, .example .stop-time { color: var(--ink-2); }
+.phool { position: absolute; top: 28px; width: 92px; height: 92px; }
+.phool-left { left: 32px; }
+.phool-right { right: 32px; }
 
 /* Start a demo */
 .page-hero { background: var(--brand-900); color: #fff; padding: 32px 20px 72px; }
@@ -89,16 +88,22 @@
   .reason-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 1100px) {
-  .login { grid-template-columns: 1fr; }
-  .login-story { padding: 32px 24px; }
-  .login-story h1 { font-size: 40px; }
-  .login-form { padding-bottom: 48px; }
   .run-grid { grid-template-columns: 340px minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
-  .login-story { order: 2; }
-  .login-story h1 { font-size: 32px; }
-  .example { padding: 16px 10px 12px; }
+  .scene { padding: 20px 14px 18px; gap: 20px; }
+  .signboard { padding: 18px 18px 16px; box-shadow: 5px 5px 0 var(--ink); }
+  .login-title { font-size: 46px; }
+  .login-line { font-size: 17px; }
+  .example figcaption { font-size: 15px; min-height: 4.2em; }
+  .example .road { height: 96px; }
+  .example .tarmac { height: 30px; }
+  .example .road-tempo { bottom: 16px; }
+  .example .road-tempo .tempo { width: 76px; }
+  .example .milestone { width: 26px; height: 32px; font-size: 14px; border-width: 2.5px; }
+  .example .house { width: 50px; height: 50px; }
+  .example .stop-label { font-size: 13px; }
+  .phool { display: none; }
   .page-hero { padding: 24px 16px 64px; }
   .page-hero h1 { font-size: 32px; }
   .demo-form { margin: -44px 12px 0; padding: 16px; }

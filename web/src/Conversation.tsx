@@ -12,8 +12,8 @@ const STATUS_ICON: Record<ConversationSummary['status'], IconName> = {
 }
 export function StatusBadge({ status }: { status: ConversationSummary['status'] }) {
   return (
-    <span className={'badge s-' + status}>
-      <Icon name={STATUS_ICON[status] ?? 'clock'} size={13} />
+    <span className={'status s-' + status}>
+      <Icon name={STATUS_ICON[status] ?? 'clock'} size={15} />
       {STATUSES[status] ?? status}
     </span>
   )
@@ -86,14 +86,14 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
         <div className="who">
           <h2>{c.customerName}</h2>
           <StatusBadge status={c.status} />
-          {c.outcome && <span className="badge outcome">{OUTCOMES[c.outcome] ?? c.outcome}</span>}
+          {c.outcome && <span className="outcome">{OUTCOMES[c.outcome] ?? c.outcome}</span>}
         </div>
         <p className="facts-line">
           {REASONS[c.reasonCode] ?? c.reasonCode} · {c.brand} · {LANGS[c.language] ?? c.language} · {c.city}
         </p>
         <div className="actions">
           {!done && !isHuman && (
-            <button className={'btn' + (c.status === 'needs_human' ? ' primary' : '')} disabled={!!busy} onClick={() => act('takeover', 'takeover')}>
+            <button className={'btn' + (c.status === 'needs_human' ? ' danger' : ' primary')} disabled={!!busy} onClick={() => act('takeover', 'takeover')}>
               <Icon name="user" /> {busy === 'takeover' ? 'Taking over…' : 'Take over'}
             </button>
           )}
@@ -195,12 +195,12 @@ function Waybill({ c, chatHref }: { c: ConversationDetail; chatHref: string }) {
   return (
     <section className="waybill" aria-label="Waybill">
       <div className="waybill-top">
-        <span className="eyebrow">Waybill · {c.brand}</span>
+        <span className="caption">Waybill · {c.brand}</span>
         <span className="awb">{c.awb}</span>
         <span className="stamp">{stamp}</span>
       </div>
       <div className="waybill-body">
-        <span className="eyebrow">Deliver to</span>
+        <span className="caption">Deliver to</span>
         <p className="to-name">{c.customerName} <span className="mono">{c.customerPhoneMasked}</span></p>
         <address>
           {c.address.line1}
@@ -208,8 +208,8 @@ function Waybill({ c, chatHref }: { c: ConversationDetail; chatHref: string }) {
           <br />{c.address.city} <span className="pincode">{c.address.pincode}</span>
         </address>
         <dl className="waybill-meta">
-          <div><dt className="eyebrow">Contents</dt><dd>{c.items.map((i) => `${i.name} × ${i.qty}`).join(', ')}</dd></div>
-          <div><dt className="eyebrow">Payment</dt><dd>{c.paymentMode.replace(/_/g, ' ')}</dd></div>
+          <div><dt className="caption">Contents</dt><dd>{c.items.map((i) => `${i.name} × ${i.qty}`).join(', ')}</dd></div>
+          <div><dt className="caption">Payment</dt><dd>{c.paymentMode.replace(/_/g, ' ')}</dd></div>
         </dl>
         <a className="btn small" href={chatHref} target="_blank" rel="noreferrer">
           <Icon name="external" /> Open the customer's view
@@ -250,7 +250,7 @@ function Timeline({ events }: { events: TimelineEvent[] }) {
   const items = group(events)
   return (
     <section className="timeline-card" aria-label="Shipment timeline">
-      <h3 className="eyebrow">Shipment timeline <span>{events.length} events</span></h3>
+      <h3 className="caption">Shipment timeline <span>{events.length} events</span></h3>
       <ol className="timeline">
         {items.map((it, i) => {
           const at = it.kind === 'event' ? it.e.at : it.events[0].at
