@@ -1,7 +1,8 @@
-// The rescue route: failed delivery -> chat -> saved in the TMS, as five stops on a line.
-// Large at the top of a conversation, small in every list row.
+// The rescue route: failed delivery -> chat -> saved in the TMS, drawn as a road with five stops
+// and the tempo driving along it. Large at the top of a conversation, small in every list row.
 import type { ConversationDetail, ConversationSummary, TimelineEvent } from './api.ts'
-import { Icon } from './icons.tsx'
+import type { CSSProperties } from 'react'
+import { Tempo, type TempoMood } from './Tempo.tsx'
 
 // done: passed. waiting: the bot is waiting here. stalled: a person is needed here.
 // desk: a person has taken over here. failed: the TMS write failed. ended: stopped here
@@ -81,8 +82,6 @@ function took(from: string, to: string) {
   return (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`) + ' after the failure'
 }
 
-const STOP_ICON = { done: 'check', failed: 'x', stalled: 'hand', desk: 'user', ended: 'x', waiting: undefined, todo: undefined } as const
-
 // One sentence for screen readers and tooltips, e.g. "Contacted. Next: Replied, waiting for a reply".
 export function describeRoute(stops: Stop[]) {
   const open = stops.find((s) => s.state !== 'done')
@@ -91,33 +90,66 @@ export function describeRoute(stops: Stop[]) {
   return `${last?.label ?? 'Started'}. Next: ${open.label}${open.note ? ', ' + open.note.toLowerCase() : ''}`
 }
 
+// Where the tempo is on the road (0 = first stop, 4 = the house) and how it feels.
+// Between two stops while the bot waits; stuck before a barrier when a person is needed or a write
+// failed; asleep where the chat ended; heading back for a return; parked at the house when rescued.
+type Ride = { at: number; mood: TempoMood; back?: boolean; barrier?: number; still?: boolean }
+function ride(stops: Stop[]): Ride {
+  const open = stops.findIndex((s) => s.state !== 'done')
+  if (open === -1) return { at: 3.55, mood: 'delivered' }
+  const { state, note } = stops[open]
+  if (state === 'stalled' || state === 'failed') return { at: open - 0.75, mood: 'stuck', barrier: open }
+  if (state === 'ended') return note === ENDED_NOTE.rto ? { at: 0.5, mood: 'driving', back: true } : { at: open - 0.5, mood: 'asleep' }
+  return { at: open - 0.5, mood: 'driving', still: state === 'desk' }
+}
+
 export function Route({ stops, size, formatTime }: { stops: Stop[]; size: 'sm' | 'lg'; formatTime?: (iso: string) => string }) {
-  const rescued = stops.every((s) => s.state === 'done')
-  const cls = `route route-${size}${rescued ? ' rescued' : ''}`
+  const r = ride(stops)
+  const rescued = r.mood === 'delivered'
+  const road = (
+    <span className={'road' + (r.still ? ' still' : '')} aria-hidden="true">
+      <span className="tarmac" />
+      {size === 'lg' && stops.slice(0, 4).map((s, i) => (
+        <span key={s.label} className={'milestone ' + s.state} style={{ '--i': i } as CSSProperties}>{i + 1}</span>
+      ))}
+      <House done={rescued} />
+      {r.barrier != null && <span className="barrier" style={{ '--i': r.barrier } as CSSProperties} />}
+      <span className={'road-tempo' + (r.back ? ' back' : '')} style={{ '--at': r.at } as CSSProperties}>
+        <Tempo mood={r.mood} width={size === 'lg' ? 96 : 38} />
+      </span>
+    </span>
+  )
   if (size === 'sm') {
     return (
-      <span className={cls} role="img" aria-label={'Rescue route: ' + describeRoute(stops)} title={describeRoute(stops)}>
-        {stops.map((s) => <span key={s.label} className={'stop ' + s.state} />)}
+      <span className={'route route-sm' + (rescued ? ' rescued' : '')} role="img" aria-label={'Rescue route: ' + describeRoute(stops)} title={describeRoute(stops)}>
+        {road}
       </span>
     )
   }
   return (
-    <ol className={cls} aria-label="Rescue route">
-      {stops.map((s) => {
-        // The first stop is the failed attempt itself, so it shows a truck, not a tick.
-        const icon = s === stops[0] ? 'truck' : STOP_ICON[s.state]
-        return (
+    <div className={'route route-lg' + (rescued ? ' rescued' : '')}>
+      {road}
+      <ol className="stops" aria-label="Rescue route">
+        {stops.map((s) => (
           <li key={s.label} className={'stop ' + s.state}>
-            <span className="dot" aria-hidden="true">{icon && <Icon name={icon} size={14} />}</span>
             <span className="stop-label">{s.label}</span>
-            <span className="stop-meta">
-              {s.at && s.state === 'done' && formatTime ? formatTime(s.at) : ''}
-              {s.note && <span className="stop-note">{s.note}</span>}
-              <span className="sr-only">{s.state === 'done' ? ', done' : s.state === 'todo' ? ', not reached' : ''}</span>
-            </span>
+            {s.at && s.state === 'done' && formatTime && <time className="stop-time">{formatTime(s.at)}</time>}
+            {s.note && <span className="stop-note">{s.note}</span>}
+            <span className="sr-only">{s.state === 'done' ? ', done' : s.state === 'todo' ? ', not reached' : ''}</span>
           </li>
-        )
-      })}
-    </ol>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+// The last stop is the customer's house. Its roof turns green once the re-attempt is saved.
+function House({ done }: { done: boolean }) {
+  return (
+    <svg className="house" viewBox="0 0 40 40" strokeLinejoin="round">
+      <path d="M6 18L20 6L34 18V36H6Z" fill="#fff" stroke="currentColor" strokeWidth="3" />
+      <path d="M2 20L20 4L38 20" fill="none" style={{ stroke: done ? 'var(--green)' : 'var(--vermilion)' }} strokeWidth="5" strokeLinecap="round" />
+      <rect x="16" y="24" width="8" height="12" style={{ fill: 'var(--blue)' }} stroke="currentColor" strokeWidth="2.5" />
+    </svg>
   )
 }
