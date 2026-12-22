@@ -137,22 +137,35 @@ app.get('/api/metrics', async (c) => {
   const now = clock.now()
   const istMidnight = new Date(Date.parse(new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10)) - 330 * 60_000)
   const since = range === 'today' ? istMidnight : range === '7d' ? new Date(now.getTime() - 7 * 86_400_000) : new Date(0)
+  // Eval (grader) chats are left out; pilot and demo chats count. See ARCHITECTURE.md for each definition.
+  const chats = () => sql`
+    select c.*,
+      exists (select 1 from events e where e.conversation_id = c.id and e.type in ('message_out', 'reminder')) as was_contacted,
+      (select min(o.updated_at) from outbox o where o.conversation_id = c.id and o.status = 'done'
+        and o.action in ('reattempt', 'address', 'payment-mode')) as rescued_at,
+      coalesce((n.data->>'attempted_at')::timestamptz, c.created_at) as attempted_at
+    from conversations c left join ndrs n on n.tenant = c.tenant and n.ndr_id = c.ndr_id
+    where c.tenant not like 'eval:%' and c.created_at >= ${since}`
+  const rescued = sql`(rescued_at is not null and coalesce(outcome, '') <> 'rto')`
   const [m] = await sql`
-    select count(*)::int as contacted,
+    with c as (${chats()})
+    select count(*) filter (where was_contacted)::int as contacted,
       count(*) filter (where last_customer_at is not null)::int as replied,
       count(*) filter (where status = 'resolved')::int as resolved,
-      count(*) filter (where outcome in ('reattempt', 'address_update', 'prepaid'))::int as rescued,
-      percentile_cont(0.5) within group (order by extract(epoch from resolved_at - created_at) / 60) filter (where resolved_at is not null) as median,
+      count(*) filter (where ${rescued})::int as rescued,
+      percentile_cont(0.5) within group (order by extract(epoch from rescued_at - attempted_at) / 60) filter (where ${rescued}) as median,
       count(*) filter (where status = 'needs_human')::int as needs_human,
       count(*) filter (where status = 'opted_out')::int as opted_out
-    from conversations where created_at >= ${since}`
-  const [{ ndrs }] = await sql`select count(*)::int as ndrs from ndrs where received_at >= ${since}`
-  const [{ cost }] = await sql`select coalesce(sum((data->>'costInr')::numeric), 0)::float8 as cost from events where type = 'model_parse' and at >= ${since}`
-  const byReason = await sql`select reason_code as reason, count(*)::int as contacted,
-    count(*) filter (where outcome in ('reattempt', 'address_update', 'prepaid'))::int as rescued
-    from conversations where created_at >= ${since} group by 1 order by 2 desc`
-  const byOutcome = await sql`select coalesce(outcome, 'open') as outcome, count(*)::int as count
-    from conversations where created_at >= ${since} group by 1 order by 2 desc`
+    from c`
+  const [{ ndrs }] = await sql`select count(*)::int as ndrs from ndrs where tenant not like 'eval:%' and received_at >= ${since}`
+  const [{ cost }] = await sql`select coalesce(sum((e.data->>'costInr')::numeric), 0)::float8 as cost
+    from events e join conversations c on c.id = e.conversation_id
+    where e.type = 'model_parse' and c.tenant not like 'eval:%' and e.at >= ${since}`
+  const byReason = await sql`with c as (${chats()}) select reason_code as reason,
+    count(*) filter (where was_contacted)::int as contacted, count(*) filter (where ${rescued})::int as rescued
+    from c group by 1 order by 2 desc, 1`
+  const byOutcome = await sql`with c as (${chats()}) select coalesce(outcome, 'open') as outcome, count(*)::int as count
+    from c group by 1 order by 2 desc, 1`
   const round = (x: number) => Math.round(x * 100) / 100
   return c.json({
     ndrs, contacted: m.contacted, replied: m.replied, resolved: m.resolved, rescued: m.rescued,

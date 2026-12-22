@@ -281,3 +281,31 @@ describe('eval hooks: edges', () => {
     expect((await raw(`/api/eval/conversations/${demo!.conversation.id}/messages`, { text: 'hello' })).status).toBe(404)
   })
 })
+
+describe('metrics', () => {
+  it('leave out eval chats, count sent messages as contact and only TMS-confirmed writes as rescues', async () => {
+    const pilot = (await startConversation('pilot', fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })))!.conversation
+    await handleCustomerMessage(pilot.id, 'tomorrow evening')
+    await handleCustomerMessage(pilot.id, 'yes')
+    const [w] = await sql`select updated_at from outbox where conversation_id = ${pilot.id} and status = 'done'`
+    const attempted = new Date(new Date(w.updated_at).getTime() - 90 * 60_000).toISOString()
+    await sql`update ndrs set data = jsonb_set(data, '{attempted_at}', ${sql.json(attempted)}) where ndr_id = ${pilot.ndr_id}`
+
+    const hand = (await startConversation('demo', fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })))!.conversation
+    const cookie = await login()
+    await app.request(`/api/conversations/${hand.id}/resolve`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ outcome: 'reattempt' }) })
+
+    const quiet = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await sql`insert into opt_outs (tenant, subject) values ('demo', ${quiet.awb})`
+    await startConversation('demo', quiet) // opted out earlier: never messaged
+
+    const e = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await e.say('tomorrow evening')
+    await e.say('yes')
+
+    const m: any = await (await app.request('/api/metrics?range=all', { headers: { cookie } })).json()
+    expect(m).toMatchObject({ ndrs: 3, contacted: 2, rescued: 1, rescuedPct: 50, optedOut: 1 })
+    expect(m.medianResolveMinutes).toBeCloseTo(90, 0)
+    expect(m.byReason).toEqual([{ reason: 'CUSTOMER_NOT_REACHABLE', contacted: 2, rescued: 1 }])
+  })
+})
