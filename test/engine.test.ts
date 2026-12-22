@@ -330,6 +330,27 @@ describe('busy-until, by-a-slot, named days, reasons for refusing', () => {
   })
 })
 
+describe('spelled-out hours and busy words', () => {
+  it.each([
+    ['कल पाँच बजे तक ड्यूटी है, उसके बाद आना', '2026-12-23', 'evening'],
+    ['कल पांच बजे तक शिफ्ट है, उसके बाद आइए', '2026-12-23', 'evening'],
+    ['kal paanch baje tak duty hai, uske baad aana', '2026-12-23', 'evening'],
+    ['kal chaar baje tak class hai uske baad aao', '2026-12-23', 'evening'],
+    ['in a meeting till five tomorrow, come after that', '2026-12-23', 'evening'],
+    ['my shift ends at six, come tomorrow after six', '2026-12-23', 'evening'],
+    ['tomorrow at eleven am', '2026-12-23', 'morning'],
+    ['நாளை ஐந்து மணி வரை டியூட்டி, அப்புறம் வாங்க', '2026-12-23', 'evening'],
+    ['నాకు రేపు ఐదు గంటల వరకు డ్యూటీ, ఆ తర్వాత రండి', '2026-12-23', 'evening'],
+    ['kal do baje', '2026-12-23', 'afternoon'],
+  ])('%s -> %s %s', (text, date, slot) => {
+    expect(run([text])[0].state.pending).toEqual([{ type: 'reattempt', date, slot }])
+  })
+  it('number words that are not hours stay words', () => {
+    expect(parse('bhej do').slot).toBeUndefined()
+    expect(parse('the one before').slot).toBeUndefined()
+  })
+})
+
 describe('masking for the model', () => {
   it.each([
     ['मेरा नाम कव्या शर्मा है, कल शाम आइए', 'कव्या'], ['என் பெயர் காவ்யா, நாளை காலை வாங்க', 'காவ்யா'],

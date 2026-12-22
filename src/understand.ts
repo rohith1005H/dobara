@@ -281,6 +281,26 @@ function hour(text: string, m: { start: number }, n: number) {
   return pmIfSmall(n)
 }
 
+// Spelled-out hours become digits when an hour word or a time cue sits right next to them: "पाँच बजे तक",
+// "paanch ke baad", "till five", "ஐந்து மணி", "ఐదు గంటల". The digit is padded to the word's length so
+// positions in the text do not move. "bhej do" and "the one before" stay words: "do", "ek", "one" and "ஒரு"
+// count only before an hour word.
+const HOUR_WORDS = all.flatMap((l) => l.words.hours.flatMap((ws, i) => ws.map((w) => ({ n: i + 1, re: new RegExp(rx(w, l.suffixes), 'giu') }))))
+const HOUR_MARK = /^\s*(?:baje|bje|बजे|o'?clock|[ap]\.?m\b|மணி|గంట|mani|ganta)/iu
+const POST_CUE = new RegExp(`^\\s*(?:${[CUE.postBefore, CUE.postBy, CUE.postAfter].map((re) => re.source).join('|')})`, 'iu')
+const ONLY_BEFORE_HOUR = new Set(['one', 'ek', 'do', 'ஒரு'])
+function spellHours(text: string) {
+  for (const { n, re } of HOUR_WORDS) {
+    text = text.replace(re, (word: string, ...rest) => {
+      const at = rest.at(-2) as number, before = text.slice(Math.max(0, at - 24), at), after = text.slice(at + word.length)
+      const cued = !ONLY_BEFORE_HOUR.has(word.toLowerCase())
+        && ([CUE.preBefore, CUE.preBy, CUE.preAfter, CUE.preAt].some((c) => c.test(before)) || POST_CUE.test(after))
+      return HOUR_MARK.test(after) || cued ? String(n).padEnd(word.length) : word
+    })
+  }
+  return text
+}
+
 // Days and slots, with negation: "not tomorrow", "kal nahi", "நாளை வேண்டாம்" rule a mention out.
 // Mentions next to each other ("kal subah") are one phrase, negated together, unless a correction of only
 // one kind follows: in "kal subah nahi, shaam ko" just the slot was ruled out, so the day stays.
@@ -493,7 +513,7 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   const { parts: address, span } = parseAddress(text, ctx.city, ctx.asked)
   // Dates and slots are read outside the address, so "Sector 21" or "12/4 MG Road" is not a date.
   const outside = span ? text.slice(0, span[0]) + ' '.repeat(span[1] - span[0]) + text.slice(span[1]) : text
-  const time = scanTime(outside, ctx.now)
+  const time = scanTime(spellHours(outside), ctx.now)
   // "நாளை வேண்டாம்" (not tomorrow) and "kal nahi" rule out a day; they are not a refusal or a "no".
   let intents = text
   for (const [s, e] of time.negSpans) intents = intents.slice(0, Math.max(0, s)) + ' '.repeat(Math.min(e, text.length) - Math.max(0, s)) + intents.slice(Math.min(e, text.length))

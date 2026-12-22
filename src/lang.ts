@@ -40,6 +40,7 @@ type Words = {
   negPre: string[]; negPost: string[] // "not tomorrow", "kal nahi", "நாளை வேண்டாம்"
   nameIntro: string[] // "my name is", "मेरा नाम": the next words are a name (masked for the model)
   numberWords: string[] // spelled digits; 4 or more in a row are masked like a phone number
+  hours: string[][] // spelled hours, index 0 = one: "paanch baje tak" reads like "5 baje tak"
   promise: string[] // output guard: never allowed in anything the bot sends
 }
 
@@ -117,6 +118,7 @@ const en = {
     nameIntro: ['my name is', "i am", "i'm", 'this is', '(?:my|his|her) (?:brother|sister|wife|husband|son|daughter|father|mother|mom|dad|friend|neighbou?r|cousin|uncle|aunt)(?: is)?',
       '(?:give|hand) (?:it )?to', 'ask for', 'call'],
     numberWords: ['zero', 'oh', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'double', 'triple'],
+    hours: [['one'], ['two'], ['three'], ['four'], ['five'], ['six'], ['seven'], ['eight'], ['nine'], ['ten'], ['eleven'], ['twelve']],
     promise: ['refund\\w*', 'discount\\w*', 'free', 'guarantee\\w*', 'promise\\w*', 'cash ?back', 'waive\\w*', '\\d+\\s*% off',
       'money back', 'compensat\\w*', 'coupon', 'voucher'],
   } as Words,
@@ -230,7 +232,7 @@ const hinglish: Pack = {
     unsure: ['kya', 'kyun?', 'kaise', 'kaun', 'pata nahi+', 'samajh nahi+', 'samjha nahi+', 'malum nahi'],
     beforeCue: ['se pehle', 'se pahle', 'se phle', 'ke pehle', 'ke pahle'],
     byCue: ['tak'],
-    busyWord: ['office', 'offc', 'kaam', 'busy', 'bahar', 'duty', 'college', 'school', 'class', 'meeting', 'ghar (?:pe|par) nahi+'],
+    busyWord: ['office', 'offc', 'kaam', 'busy', 'bahar', 'duty', 'shift', 'college', 'school', 'class', 'meeting', 'ghar (?:pe|par) nahi+'],
     dropOff: ['gate', 'guard', 'watchman', 'security', 'padosi', 'reception', '(?:ko|pe|par) de (?:dena|do|dijiye)', 'chhod (?:dena|do|dijiye)',
       'rakh (?:dena|do|dijiye)'],
     refuseReason: ['kharab', 'khraab', 'toot\\w*', 'tut(?:a|i) (?:hua|hui|tha|thi)', 'phat(?:a|i) (?:hua|hui|tha|thi)',
@@ -244,6 +246,7 @@ const hinglish: Pack = {
     negPost: ['nahi+', 'nahin', 'nhi', 'mat', 'busy'],
     nameIntro: ['mera naam', 'mera bhai', 'meri behen', 'meri wife', 'mere husband', 'mere papa', 'meri mummy', 'mera beta', 'meri beti'],
     numberWords: ['shunya', 'ek', 'do', 'teen', 'char', 'chaar', 'paanch', 'panch', 'chhe', 'chheh', 'saat', 'aath', 'nau'],
+    hours: [['ek'], ['do'], ['teen'], ['chaa?r'], ['paa?nch'], ['chh?eh?', 'chhah?'], ['saat'], ['aa?th'], ['nau'], ['das'], ['gyaa?rah?'], ['baa?rah?']],
     promise: ['muft', 'pakka', 'chhoo?t', 'paise? wapas'],
   },
   t: {
@@ -350,7 +353,7 @@ const hi: Pack = {
     unsure: ['क्या', 'क्यों', 'कैसे', 'कौन', 'पता नहीं', 'समझ नहीं', 'मालूम नहीं'],
     beforeCue: ['से पहले', 'के पहले'],
     byCue: ['तक'],
-    busyWord: ['ऑफिस', 'ऑफ़िस', 'दफ्तर', 'दफ़्तर', 'काम', 'बाहर', 'व्यस्त', 'बिज़ी', 'बिजी', 'ड्यूटी', 'कॉलेज', 'स्कूल', 'मीटिंग', 'घर पर नहीं'],
+    busyWord: ['ऑफिस', 'ऑफ़िस', 'दफ्तर', 'दफ़्तर', 'काम', 'बाहर', 'व्यस्त', 'बिज़ी', 'बिजी', 'ड्यूटी', 'शिफ्ट', 'क्लास', 'कॉलेज', 'स्कूल', 'मीटिंग', 'घर पर नहीं'],
     dropOff: ['गेट', 'गार्ड', 'चौकीदार', 'वॉचमैन', 'सिक्योरिटी', 'पड़ोसी', 'पड़ोस', 'रिसेप्शन', '(?:को|पर|पे) दे (?:देना|दो|दीजिए|दें)',
       'छोड़ (?:देना|दो|दीजिए|दें)', 'रख (?:देना|दो|दीजिए|दें)'],
     refuseReason: ['ख\\u093C?राब', 'टूट\\S*', 'फट(?:ा|ी)', 'ग\\u093C?लत (?:सामान|साइज\\S*|प्रोडक्ट|ऑर्डर|रंग|चीज\\S*)', 'देर से', 'लेट (?:हो|आया)\\S*',
@@ -362,6 +365,7 @@ const hi: Pack = {
     negPost: ['नहीं', 'नही', 'मत'],
     nameIntro: ['मेरा नाम', 'मेरे भाई', 'मेरा भाई', 'मेरी बहन', 'मेरी पत्नी', 'मेरे पति', 'मेरे पापा', 'मेरी मम्मी', 'मेरा बेटा', 'मेरी बेटी'],
     numberWords: ['शून्य', 'एक', 'दो', 'तीन', 'चार', 'पाँच', 'पांच', 'छह', 'छः', 'सात', 'आठ', 'नौ'],
+    hours: [['एक'], ['दो'], ['तीन'], ['चार'], ['पाँच', 'पांच', 'पाच'], ['छह', 'छः', 'छे'], ['सात'], ['आठ'], ['नौ'], ['दस'], ['ग्यारह'], ['बारह']],
     promise: ['रिफंड', 'छूट', 'मुफ़?्त', 'गारंटी', 'वादा', 'कैशबैक', 'पैसे वापस'],
   },
   t: {
@@ -483,7 +487,7 @@ const ta: Pack = {
     unsure: ['என்ன', 'ஏன்', 'எப்படி', 'யார்', 'புரியல', 'புரியவில்லை', 'தெரியல', 'தெரியவில்லை', 'enna', 'puriyala', 'theriyala', 'eppadi'],
     beforeCue: ['முன்', 'முன்னாடி', 'munnaa?di'],
     byCue: ['க்குள்', 'குள்', 'kulla', 'வரை', 'வரைக்கும்', 'varai\\w*'],
-    busyWord: ['ஆபீஸ்', 'ஆஃபீஸ்', 'ஆபிஸ்', 'அலுவலக', 'வேலை', 'பிஸி', 'வெளியே', 'வெளியூர்', 'காலேஜ்', 'ஸ்கூல்', 'டியூட்டி', 'மீட்டிங்',
+    busyWord: ['ஆபீஸ்', 'ஆஃபீஸ்', 'ஆபிஸ்', 'அலுவலக', 'வேலை', 'பிஸி', 'வெளியே', 'வெளியூர்', 'காலேஜ்', 'ஸ்கூல்', 'டியூட்டி', 'ஷிஃப்ட்', 'ஷிப்ட்', 'கிளாஸ்', 'மீட்டிங்',
       'velai\\w*', 'veliy\\w*'],
     // "கேட்" alone would also match "கேட்டேன்" (I asked), so the gate is matched as a whole word.
     dropOff: ['கேட்(?:ல|டில்|டுல|ில்)?(?![\\p{L}\\p{M}])', 'செக்யூரிட்டி', 'வாட்ச்மேன்', 'காவலாளி', 'பக்கத்து வீட்', 'ரிசெப்ஷன்',
@@ -499,6 +503,7 @@ const ta: Pack = {
       'en peyar', 'en per'],
     numberWords: ['பூஜ்யம்', 'ஒன்று', 'ஒண்ணு', 'இரண்டு', 'ரெண்டு', 'மூன்று', 'மூணு', 'நான்கு', 'நாலு', 'ஐந்து', 'அஞ்சு', 'ஆறு', 'ஏழு',
       'எட்டு', 'ஒன்பது'],
+    hours: [['ஒன்று', 'ஒண்ணு', 'ஒரு'], ['இரண்டு', 'ரெண்டு'], ['மூன்று', 'மூணு'], ['நான்கு', 'நாலு'], ['ஐந்து', 'அஞ்சு', 'anju'], ['ஆறு', 'aaru'], ['ஏழு', 'ezhu'], ['எட்டு', 'ettu'], ['ஒன்பது'], ['பத்து', 'pathu'], ['பதினொன்று', 'பதினொரு'], ['பன்னிரண்டு']],
     promise: ['தள்ளுபடி', 'இலவச', 'உத்தரவாத', 'வாக்குறுதி', 'பணம் திரும்ப', 'ரீஃபண்ட்', 'கேஷ்பேக்'],
   },
   t: {
@@ -619,7 +624,7 @@ const te: Pack = {
       'ardham kaa?ledu', 'teliyadu', 'teledu'],
     beforeCue: ['ముందు', 'ముందే', 'mundu'],
     byCue: ['లోపు', 'లోపల', 'వరకు', 'lopu', 'lopala', 'varaku'],
-    busyWord: ['ఆఫీస్', 'ఆఫీసు', 'పని', 'బిజీ', 'బయట', 'కాలేజ్', 'కాలేజీ', 'స్కూల్', 'డ్యూటీ', 'మీటింగ్', 'pani', 'bayata'],
+    busyWord: ['ఆఫీస్', 'ఆఫీసు', 'పని', 'బిజీ', 'బయట', 'కాలేజ్', 'కాలేజీ', 'స్కూల్', 'డ్యూటీ', 'షిఫ్ట్', 'క్లాస్', 'మీటింగ్', 'pani', 'bayata'],
     dropOff: ['గేట్', 'సెక్యూరిటీ', 'వాచ్ ?మెన్', 'వాచ్ ?మన్', 'పక్కింటి', 'రిసెప్షన్', '(?:కి|కు) ఇవ్వండి', 'దగ్గర ఇవ్వండి',
       '(?:ki|ku) ivv?andi', 'daggara ivv?andi'],
     refuseReason: ['డ్యామేజ్', 'పాడై', 'విరిగి', 'చిరిగి', 'తప్పు (?:సైజ్|ఐటమ్|వస్తువు|ఆర్డర్)', 'ఆలస్య', 'లేట్', 'ఇప్పటికే కొన్నా', 'బయట కొన్నా',
@@ -631,6 +636,7 @@ const te: Pack = {
     negPost: ['వద్దు', 'కాదు', 'లేదు', 'కుదరదు', 'అవ్వదు', 'vaddu', 'kaa?du', 'ledu', 'kudaradu', 'avvadu'],
     nameIntro: ['నా పేరు', 'మా (?:అన్న|తమ్ముడు|అక్క|చెల్లి|ఆవిడ|ఆయన|నాన్న|అమ్మ|అబ్బాయి|అమ్మాయి)', 'naa peru'],
     numberWords: ['సున్నా', 'ఒకటి', 'రెండు', 'మూడు', 'నాలుగు', 'ఐదు', 'ఆరు', 'ఏడు', 'ఎనిమిది', 'తొమ్మిది'],
+    hours: [['ఒకటి', 'ఒంటి'], ['రెండు'], ['మూడు'], ['నాలుగు'], ['ఐదు', 'aidu'], ['ఆరు'], ['ఏడు'], ['ఎనిమిది', 'enimidi'], ['తొమ్మిది'], ['పది'], ['పదకొండు'], ['పన్నెండు']],
     promise: ['డిస్కౌంట్', 'తగ్గింపు', 'ఉచిత', 'గ్యారంటీ', 'హామీ', 'రీఫండ్', 'క్యాష్ ?బ్యాక్'],
   },
   t: {
