@@ -11,7 +11,6 @@ Sources: Dellivery's client brief, the kick-off call transcript, and the sandbox
 | Customers whose cash-on-delivery order failed | Get a message in their own language. In the north, half reply in Hinglish (Roman script). Older customers in UP and Bihar write in Hindi script. Tamil Nadu customers mostly reply in Tamil. |
 | Brands (pilot brands) | A lower RTO rate, with no promise of refunds, discounts or free delivery. Brands are leaving Dellivery over RTO rates. |
 | Couriers | A re-attempt booked only once. Couriers get penalised when the same shipment appears twice in their run. |
-| Karan, TMS engineer | No damage to the sandbox, and an `Idempotency-Key` on every write. |
 
 ## How it works today
 
@@ -29,7 +28,7 @@ Sources: Dellivery's client brief, the kick-off call transcript, and the sandbox
 | Re-attempt success | Re-attempts booked through the pilot that end in delivery ÷ all re-attempts booked through the pilot. | Not given | Above 70% |
 | Median time to resolve | Time from the failed attempt (`attempted_at`) to the TMS confirming the fix, or to the conversation closing. **Assumption:** this start and end point. | Not given | Under 2 hours |
 | Cost per rescue | Model spend ÷ rescued shipments. A rescue is a re-attempt, an address update or a prepaid switch that the TMS confirmed. **Assumption:** messaging fees are not counted yet. | Not measured | ₹10 or less |
-| Time to first contact | Failed attempt to the bot's first message. | Calls, usually after the shipment is already marked for return | Within 30 minutes |
+| Time to first contact | Failed attempt to the bot's first message. | Calls, usually after the return is marked | Within 30 minutes |
 | Reach rate | NDR customers who reply ÷ NDR customers contacted. | About 35% (calls) | Not set |
 
 ## Scope
@@ -43,12 +42,10 @@ Sources: Dellivery's client brief, the kick-off call transcript, and the sandbox
 - STOP sends an opt-out to the TMS and the customer is never messaged again.
 - Every confirmed outcome is written to the TMS with an idempotency key.
 - A desk console that shows every conversation and lets the desk take over, plus metrics for Ritu.
-- A demo starter for trying the product without a real NDR.
 
 **Not in scope, and why:**
 
 - **Discounts, refunds, free delivery.** Forbidden by brands. Last year a desk offer of 10% off was billed back to Dellivery.
-- **Phone calls.** The brief asks for chat.
 - **Relying on the webhook.** It drops events, so we poll.
 - **Telugu.** Planned after the first four languages work well.
 - **Sending the chat link over WhatsApp or SMS.** No channel or provider is named in the sources. **Assumption:** the pilot uses a web chat link, and how the link is delivered is decided with the client.
@@ -79,9 +76,8 @@ Sources: Dellivery's client brief, the kick-off call transcript, and the sandbox
 6. Opt-out rate and abuse closures.
 7. Cost per rescue, and how often the rules parser was used instead of the model.
 8. Any brand complaint about a promise. The target is zero.
-9. Desk feedback from Fatima's team on the console.
 
-RTO rate and re-attempt success need delivery results, which take days to come in. Week 1 shows early signs, not the final numbers.
+RTO rate and re-attempt success need delivery results that take days, so week 1 gives early signs only.
 
 ## Open questions for Dellivery
 
