@@ -8,7 +8,7 @@ process.env.EVAL_HOOKS = '1'
 process.env.ADMIN_PASSWORD ??= 'eval'
 
 const { setup } = await import('../test/support.ts')
-const { app } = await import('../src/server.ts')
+const { app, resetLimits } = await import('../src/server.ts')
 const { clock, runTimers } = await import('../src/conversation.ts')
 const { addDays } = await import('../src/understand.ts')
 const { sql } = await import('../src/db.ts')
@@ -47,6 +47,7 @@ const failures: string[] = []
 
 for (const s of samples) {
   const g = s.gold
+  resetLimits() // the per-IP abuse limit is not what this measures
   fake.seed({ awb: s.conversation_id, reason_code: s.reason_code, language: s.language, city: s.city, brand: s.brand })
   const start = await post('/api/eval/conversations', { awb: s.conversation_id, tms_api_key: 'eval-grader-key' })
   const id: string = start.conversation_id

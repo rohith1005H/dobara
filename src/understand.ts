@@ -248,8 +248,9 @@ function slotMentions(text: string): Mention<Slot>[] {
 }
 
 // Days and slots, with negation: "not tomorrow", "kal nahi", "நாளை வேண்டாம்" rule a mention out.
-// Mentions next to each other ("kal subah") are one phrase, negated together. After that the last
-// mention wins, so "not tomorrow, day after" and "kal nahi, parso" pick the correction.
+// Mentions next to each other ("kal subah") are one phrase, negated together, unless a correction of only
+// one kind follows: in "kal subah nahi, shaam ko" just the slot was ruled out, so the day stays.
+// After that the last mention wins, so "not tomorrow, day after" and "kal nahi, parso" pick the correction.
 function scanTime(text: string, now: Date) {
   const days = longest(DAY_RE.flatMap(([re, f]) => mentions(text, re, f)))
   const slots = longest(slotMentions(text))
@@ -258,14 +259,18 @@ function scanTime(text: string, now: Date) {
   const negSpans: [number, number][] = []
   for (let i = 0; i < both.length;) {
     let j = i
-    while (j + 1 < both.length && /^\s*$/.test(text.slice(both[j].end, both[j + 1].start))) j++
+    while (j + 1 < both.length && /^[\p{L}\p{M}]*\s*$/u.test(text.slice(both[j].end, both[j + 1].start))) j++ // "நாளைக்கு காலை": rest of the word, then a space
     const start = both[i].start, end = both[j].end
     const prevEnd = i > 0 ? both[i - 1].end : 0, nextStart = j + 1 < both.length ? both[j + 1].start : text.length
     const before = wordsBefore(text, prevEnd, start), after = wordsAfter(text, end, nextStart)
     if (has(R.negPre, before)) negSpans.push([start - before.length - 1, end])
     else if (has(R.negPost, after)) negSpans.push([start, end + after.length + 1])
     else { i = j + 1; continue }
-    for (let k = i; k <= j; k++) ruledOut.add(both[k])
+    const group = both.slice(i, j + 1), later = both.slice(j + 1)
+    const isDay = (x: Mention<unknown>) => days.includes(x as Mention<DayExpr>)
+    const laterDay = later.some(isDay), laterSlot = later.some((x) => !isDay(x))
+    const mixed = group.some(isDay) && group.some((x) => !isDay(x))
+    for (const x of group) if (!(mixed && laterSlot !== laterDay && isDay(x) === laterSlot)) ruledOut.add(x)
     i = j + 1
   }
   const inText = new Set<Mention<unknown>>(both) // drops "tomorrow" inside "day after tomorrow"
