@@ -268,7 +268,7 @@ function ConversationList({ params, version, set }: { params: URLSearchParams; v
       <ul className="rows">
         {items.map((c) => (
           <li key={c.id} id={'row-' + c.id}>
-            <Link href={hrefFor(c.id)} replace className={'row s-' + c.status} aria-current={c.id === selected ? 'true' : undefined}>
+            <Link href={hrefFor(c.id)} className={'row s-' + c.status} aria-current={c.id === selected ? 'true' : undefined}>
               <span className="row-top">
                 <span className="name">{c.customerName}</span>
                 <span className="muted">{c.city}</span>
