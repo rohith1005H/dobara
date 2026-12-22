@@ -1,13 +1,13 @@
 // Everything language-specific lives here as data: the words the rules parser looks for
-// and the reviewed reply templates. Adding a language (Telugu is next) = one more entry in LANGS
-// plus its cities; TypeScript then refuses to compile until every template key exists.
+// and the reviewed reply templates. Adding a language = one more entry in LANGS plus its cities, its
+// romanised marker words and its script in detectLanguage; TypeScript refuses to compile until every key exists.
 //
 // Word lists are regex sources, matched case-insensitively against the customer's text.
 // The parser matches the union of all languages, because customers mix scripts.
 // A space in a source means "one or more spaces"; " ?" means "an optional space".
-// Romanised Tamil lives in the ta pack next to Tamil script: Latin words always get full word boundaries.
+// Romanised Tamil and Telugu live in their packs next to the script: Latin words always get full word boundaries.
 
-export type Lang = 'en' | 'hinglish' | 'hi' | 'ta'
+export type Lang = 'en' | 'hinglish' | 'hi' | 'ta' | 'te'
 export type Slot = 'morning' | 'afternoon' | 'evening'
 
 type Words = {
@@ -561,7 +561,139 @@ const ta: Pack = {
   },
 }
 
-export const LANGS: Record<Lang, Pack> = { en, hinglish, hi, ta }
+// Telugu also glues endings onto words ("సాయంత్రానికి", "ఆఫీసులో", "మెసేజ్‌లు"), so script words are stems too:
+// a final virama or "ం" is dropped. Romanised Telugu (Tenglish) is listed as whole words with their common endings.
+// Words romanised Tamil also uses ("sari", "illa") stay out of the Telugu lists; Telugu has its own ("sare", "ledu").
+const VAARAM = '(?:v|w)aa?ram' // "-vaaram" (day of the week) in romanised weekday names
+const te: Pack = {
+  locale: 'te-IN',
+  suffixes: true,
+  cueFirst: false,
+  slots: { morning: 'ఉదయం', afternoon: 'మధ్యాహ్నం', evening: 'సాయంత్రం' },
+  words: {
+    yes: ['అవును', 'అవునండి', 'సరే', 'సరేనండి', 'ఓకే', 'అలాగే', 'తప్పకుండా', 'కరెక్ట్', 'హా(?![\\p{L}\\p{M}])',
+      'avu?nu', 'avunandi', 'sare', 'sarenandi', 'alaa?ge', 'thappaku?nda', 'ok andi', 'okay andi', 'haa? andi'],
+    // "కుదరదు" (not possible) and "వద్దు" (don't want) are refusals of a time when they follow one (see negPost).
+    no: ['కాదు', 'లేదు', 'వద్దు', 'తప్పు', 'కుదరదు', 'kaa?du', 'ledu', 'vaddu', 'thappu', 'kudaradu'],
+    optOutStrong: ['stop (?:cheyy?andi|chey\\w*)', 'ఆపేయండి'],
+    optOutWeak: ['ఆపండి', 'ఆపు', 'విసిగించకండి', 'aapandi', 'aapu', 'aapeyandi', 'visiginchakandi'],
+    msgNoun: ['మెసేజ్', 'మెస్సేజ్', 'సందేశ', 'ఎస్ఎంఎస్', 'మెసేజీలు', 'msg\\w*', 'mesej\\w*'],
+    // "పంపకండి" / "pampakandi" = "don't send" (polite), "చేయొద్దు" = "don't do".
+    stopVerb: ['వద్దు', 'ఆప', 'పంపకండి', 'పంపొద్దు', 'పంపవద్దు', 'చేయకండి', 'చేయొద్దు', 'చెయ్యొద్దు', 'vaddu', 'aap\\w*', 'pampa(?:kandi|oddu|vaddu)',
+      'pampoddu', 'chey(?:y)?(?:akandi|oddu)'],
+    notStop: ['ఆపకండి', 'ఆపొద్దు', 'aapakandi', 'aapoddu'],
+    sendNeg: ['పంపకండి', 'పంపొద్దు', 'పంపవద్దు', 'pampakandi', 'pampoddu', 'pampavaddu'],
+    orderNoun: ['ఆర్డర్', 'పార్శిల్', 'పార్సెల్', 'సామాను', 'డెలివరీ'],
+    abuse: ['పనికిమాలిన', 'వెధవ', 'ఎదవ', 'దొంగ', 'మోసం', 'చెత్త', 'బుద్ధి లేద', 'vedh?ava\\w*', 'yedh?ava\\w*', 'panikimaalina', 'chett?a', 'donga\\w*',
+      'mosam'],
+    discount: ['డిస్కౌంట్', 'తగ్గింపు', 'రీఫండ్', 'ఉచిత', 'ఫ్రీ', 'ధర తగ్గించ', '(?:ఛార్జ్|చార్జ్|ఛార్జీ|చార్జీ) లేకుండా', 'క్యాష్ ?బ్యాక్',
+      'charge lekunda', 'free ga', 'dhara thaggi\\w*'],
+    refuse: ['ఆర్డర్ (?:చేయలేదు|చెయ్యలేదు|పెట్టలేదు)', 'వద్దు', 'వెనక్కి పంప', 'తిరిగి (?:పంప|ఇచ్చ)', 'రిటర్న్', 'క్యాన్సిల్', 'రద్దు',
+      'vaddu', 'order (?:cheyy?aledu|pettaledu)', '(?:return|cancel) chey\\w*', 'venakki pamp\\w*', 'thirigi (?:pamp|ichh?)\\w*'],
+    payOnline: ['ఆన్ ?లైన్', 'యూపీఐ', 'యుపిఐ', 'లింక్', 'ఫోన్ ?పే', 'గూగుల్ ?పే', 'జీ ?పే', 'పేటీఎం', 'కార్డ్', 'కార్డు',
+      'online ?lo', 'online(?:lo)? kad\\w*'],
+    wantIt: ['కావాలి', 'పంపండి', 'తీసుకుంటాను', 'తీసుకుంటా', 'డెలివరీ చేయండి', 'తీసుకురండి', 'తెచ్చి ఇవ్వండి',
+      'kaa?vaa?li', 'pampandi', 'teesukunta(?:nu)?', 'deliver cheyy?andi', 'teesukurandi'],
+    today: ['ఈ ?రోజు', 'ఇవాళ', 'ఇవ్వాళ', 'నేడు', 'ee ?roju', 'ivv?aa?la'],
+    tonight: ['ఈ ?రోజు రాత్రి', 'ఈ రాత్రి', 'ఇవాళ రాత్రి', 'ivv?aa?la raa?tri'],
+    tomorrow: ['రేపు', 'రేపటి', 'repu', 'repati'],
+    dayAfter: ['ఎల్లుండి', 'ellundi'],
+    inDays: ['(\\d) రోజు'],
+    morning: ['ఉదయం', 'ఉదయాన్నే', 'పొద్దున', 'పొద్దున్న', 'udayam', 'podd?unn?a\\w*'],
+    afternoon: ['మధ్యాహ్నం', 'మధ్యాన్నం', 'మద్యాహ్నం', 'ma(?:dh|d)yaa?(?:h|n)?nam'],
+    evening: ['సాయంత్రం', 'సాయంకాలం', 'రాత్రి', 'saa?yan?(?:t|th)ram', 'saa?yamtram', 'raa?tri'],
+    // Stems: "గురువార" matches గురువారం, గురువారానికి.
+    weekdays: [['ఆదివారం', 'aadi' + VAARAM], ['సోమవారం', 'soma' + VAARAM], ['మంగళవారం', 'mangala' + VAARAM], ['బుధవారం', 'budha' + VAARAM],
+      ['గురువారం', 'guru' + VAARAM], ['శుక్రవారం', '(?:s|sh)ukra' + VAARAM], ['శనివారం', '(?:s|sh)ani' + VAARAM]],
+    months: [['జనవరి'], ['ఫిబ్రవరి'], ['మార్చి'], ['ఏప్రిల్'], ['మే'], ['జూన్'], ['జూలై'], ['ఆగస్టు'], ['సెప్టెంబర్'], ['అక్టోబర్'],
+      ['నవంబర్'], ['డిసెంబర్']],
+    nearBefore: [],
+    nearAfter: ['దగ్గర', 'పక్కన', 'ఎదురుగా', 'వెనుక', 'వెనకాల', 'daggara', 'pakkana', 'eduruga', 'venakaala'],
+    pinCue: ['పిన్ ?కోడ్', 'పిన్'],
+    addressCue: ['అడ్రస్', 'చిరునామా', 'ఫ్లాట్', 'ఇంటి నెం'],
+    dateWord: ['(?:వ )?తేదీ', 'న'],
+    houseWord: ['ఇంటి నెం\\.?', 'ఇంటి నంబర్', 'ఇల్లు నెం\\.?', 'డోర్ నెం\\.?', 'ఫ్లాట్', 'ప్లాట్', 'నెం\\.?'],
+    streetWord: ['వీధి', 'రోడ్డు', 'రోడ్', 'నగర్', 'కాలనీ', 'బస్తీ', 'veedhi', 'basti'],
+    selfPlace: ['మా ఇంటి', 'మా ఇల్లు', 'నా ఇంటి', 'maa inti', 'maa illu'],
+    unsure: ['ఏంటి', 'ఏమిటి', 'ఎందుకు', 'ఎలా', 'ఎవరు', 'అర్థం కాలేదు', 'తెలియదు', 'తెలీదు', 'enti', 'emiti', 'enduku', 'ela', 'evaru',
+      'ardham kaa?ledu', 'teliyadu', 'teledu'],
+    beforeCue: ['ముందు', 'ముందే', 'mundu'],
+    byCue: ['లోపు', 'లోపల', 'వరకు', 'lopu', 'lopala', 'varaku'],
+    busyWord: ['ఆఫీస్', 'ఆఫీసు', 'పని', 'బిజీ', 'బయట', 'కాలేజ్', 'కాలేజీ', 'స్కూల్', 'డ్యూటీ', 'మీటింగ్', 'pani', 'bayata'],
+    dropOff: ['గేట్', 'సెక్యూరిటీ', 'వాచ్ ?మెన్', 'వాచ్ ?మన్', 'పక్కింటి', 'రిసెప్షన్', '(?:కి|కు) ఇవ్వండి', 'దగ్గర ఇవ్వండి',
+      '(?:ki|ku) ivv?andi', 'daggara ivv?andi'],
+    refuseReason: ['డ్యామేజ్', 'పాడై', 'విరిగి', 'చిరిగి', 'తప్పు (?:సైజ్|ఐటమ్|వస్తువు|ఆర్డర్)', 'ఆలస్య', 'లేట్', 'ఇప్పటికే కొన్నా', 'బయట కొన్నా',
+      'వేరే చోట కొన్నా', 'ధర ఎక్కువ', 'damage ayy?\\w*', 'late ayy?\\w*', '(?:already|ippatike) (?:\\w+ )?konn\\w*', 'bayata konn\\w*'],
+    holidays: { '12-25': ['క్రిస్మస్', 'క్రిస్ట్మస్'], '01-01': ['కొత్త సంవత్సరం', 'న్యూ ఇయర్'] },
+    afterCue: ['తర్వాత', 'తరువాత', 'తర్వాతే', 'tarv?aa?ta', 'taruvaa?ta', 'tarwa?tha'],
+    atCue: [],
+    negPre: [],
+    negPost: ['వద్దు', 'కాదు', 'లేదు', 'కుదరదు', 'అవ్వదు', 'vaddu', 'kaa?du', 'ledu', 'kudaradu', 'avvadu'],
+    nameIntro: ['నా పేరు', 'మా (?:అన్న|తమ్ముడు|అక్క|చెల్లి|ఆవిడ|ఆయన|నాన్న|అమ్మ|అబ్బాయి|అమ్మాయి)', 'naa peru'],
+    numberWords: ['సున్నా', 'ఒకటి', 'రెండు', 'మూడు', 'నాలుగు', 'ఐదు', 'ఆరు', 'ఏడు', 'ఎనిమిది', 'తొమ్మిది'],
+    promise: ['డిస్కౌంట్', 'తగ్గింపు', 'ఉచిత', 'గ్యారంటీ', 'హామీ', 'రీఫండ్', 'క్యాష్ ?బ్యాక్'],
+  },
+  t: {
+    greet_friendly: 'నమస్తే {name}',
+    greet_formal: 'నమస్కారం {name} గారు',
+    open_CUSTOMER_NOT_REACHABLE: '{greet}, ఇది {brand} డెలివరీ సపోర్ట్. ఆర్డర్ {awb} కోసం మా కొరియర్ మిమ్మల్ని సంప్రదించలేకపోయారు. మళ్ళీ ఎప్పుడు రావాలి? ఒక రోజు ({days}) మరియు సమయం చెప్పండి: ఉదయం, మధ్యాహ్నం లేదా సాయంత్రం. మెసేజ్‌లు ఆపడానికి STOP అని పంపండి.',
+    open_FUTURE_DELIVERY_REQUESTED: '{greet}, ఇది {brand} డెలివరీ సపోర్ట్. ఆర్డర్ {awb}-ను తర్వాత డెలివరీ చేయమని మీరు అడిగారు. మీకు ఏ రోజు ({days}), ఏ సమయం (ఉదయం, మధ్యాహ్నం లేదా సాయంత్రం) వీలవుతుంది? మెసేజ్‌లు ఆపడానికి STOP అని పంపండి.',
+    open_ADDRESS_ISSUE: '{greet}, ఇది {brand} డెలివరీ సపోర్ట్. ఆర్డర్ {awb} కోసం మా కొరియర్‌కు మీ అడ్రస్ దొరకలేదు. దయచేసి మీ ఇంటి/ఫ్లాట్ నంబర్ మరియు వీధి, దగ్గర్లో ఉన్న ఒక ల్యాండ్‌మార్క్, పిన్‌కోడ్ పంపండి. మెసేజ్‌లు ఆపడానికి STOP అని పంపండి.',
+    open_COD_NOT_READY: '{greet}, ఇది {brand} డెలివరీ సపోర్ట్. ఆర్డర్ {awb} (₹{amount}) కోసం క్యాష్ సిద్ధంగా లేదు. మీరు ఆన్‌లైన్‌లో చెల్లించవచ్చు, లేదా కొత్త రోజు మరియు సమయం ఎంచుకోవచ్చు. మీకు ఏది కావాలి? మెసేజ్‌లు ఆపడానికి STOP అని పంపండి.',
+    open_CUSTOMER_REFUSED: '{greet}, ఇది {brand} డెలివరీ సపోర్ట్. ఆర్డర్ {awb}-ను మీరు తీసుకోలేదని మా కొరియర్ నమోదు చేశారు. ఈ ఆర్డర్ మీకు ఇంకా కావాలా? మెసేజ్‌లు ఆపడానికి STOP అని పంపండి.',
+    q_CUSTOMER_NOT_REACHABLE: 'ఏ రోజు, ఏ సమయంలో (ఉదయం, మధ్యాహ్నం లేదా సాయంత్రం) డెలివరీ చేయాలి?',
+    q_FUTURE_DELIVERY_REQUESTED: 'ఏ రోజు, ఏ సమయంలో (ఉదయం, మధ్యాహ్నం లేదా సాయంత్రం) డెలివరీ చేయాలి?',
+    q_ADDRESS_ISSUE: 'దయచేసి మీ ఇంటి/ఫ్లాట్ నంబర్ మరియు వీధి, దగ్గర్లో ఉన్న ఒక ల్యాండ్‌మార్క్, పిన్‌కోడ్ పంపండి.',
+    q_COD_NOT_READY: 'ఆన్‌లైన్‌లో చెల్లిస్తారా, లేదా కొత్త డెలివరీ రోజు మరియు సమయం ఎంచుకుంటారా?',
+    q_CUSTOMER_REFUSED: 'ఈ ఆర్డర్ మీకు ఇంకా కావాలా?',
+    ask_day: 'ఏ రోజు రావాలి? {days} రోజుల్లో డెలివరీ చేయగలం.',
+    ask_slot: '{date} రోజున ఏ సమయం కావాలి: {slots}?',
+    ask_day_slot: 'కొరియర్ ఎప్పుడు రావాలి? {days} రోజుల్లో ఉదయం, మధ్యాహ్నం లేదా సాయంత్రం డెలివరీ చేయగలం.',
+    ask_line1: 'దయచేసి మీ ఇంటి/ఫ్లాట్ నంబర్ మరియు వీధి పంపండి.',
+    ask_landmark: 'దయచేసి మీ ఇంటి దగ్గర ఉన్న ఒక ల్యాండ్‌మార్క్ పంపండి.',
+    ask_pincode: 'దయచేసి మీ 6 అంకెల పిన్‌కోడ్ పంపండి.',
+    bad_pincode: '{pincode} సరైన 6 అంకెల పిన్‌కోడ్ కాదు. దయచేసి సరైన పిన్‌కోడ్ పంపండి.',
+    not_serviceable: 'క్షమించండి, పిన్‌కోడ్ {pincode}కు మేము డెలివరీ చేయము. దయచేసి సరిచూసి సరైన పిన్‌కోడ్ పంపండి.',
+    sunday: '{date} ఆదివారం, ఆ రోజు డెలివరీ ఉండదు. బదులుగా {alt} రాగలం.',
+    too_far: '{last} వరకు మాత్రమే డెలివరీ చేయగలం. బదులుగా {alt} రాగలం.',
+    past_day: 'ఆ రోజు గడిచిపోయింది. బదులుగా {alt} రాగలం.',
+    slot_passed: 'ఈరోజు {slot} సమయం ఇప్పటికే మొదలైంది. బదులుగా {alt} రాగలం.',
+    confirm: 'దయచేసి నిర్ధారించండి: {summary}. సరైనదైతే అవును అని పంపండి, లేదా ఏమి మార్చాలో చెప్పండి.',
+    p_reattempt: '{date} {slot} డెలివరీ',
+    p_address: 'కొత్త అడ్రస్ {address}',
+    p_prepaid: 'క్యాష్ బదులు ఆన్‌లైన్ చెల్లింపు',
+    p_rto: 'డెలివరీ రద్దు చేసి ఆర్డర్‌ను విక్రేతకు తిరిగి పంపడం',
+    addr: '{line1}, {landmark} దగ్గర, {city} {pincode}',
+    addr_nolm: '{line1}, {city} {pincode}',
+    done_reattempt: 'పూర్తయింది. మీ డెలివరీ {date}, {slot} సమయానికి షెడ్యూల్ అయింది.',
+    done_address: 'పూర్తయింది. మీ అడ్రస్ ఇలా మార్చబడింది: {address}.',
+    done_prepaid: 'పూర్తయింది. దయచేసి ఈ లింక్ ద్వారా చెల్లించండి: {link}',
+    done_rto: 'పూర్తయింది. ఆర్డర్ విక్రేతకు తిరిగి వెళ్తుంది, మళ్ళీ డెలివరీ ప్రయత్నం ఉండదు.',
+    done_optout: 'సరే, ఈ ఆర్డర్ గురించి ఇకపై మీకు మా నుండి మెసేజ్‌లు రావు.',
+    finalising: 'ధన్యవాదాలు. కొరియర్‌తో దీన్ని ఖరారు చేస్తున్నాం, నిర్ధారణ అయిన వెంటనే ఇక్కడ మెసేజ్ పంపుతాం.',
+    write_failed: 'క్షమించండి, కొరియర్ సిస్టమ్ దీన్ని అంగీకరించలేదు. మా టీమ్ దీన్ని పరిశీలించి మిమ్మల్ని సంప్రదిస్తుంది.',
+    already_booked: 'మీ డెలివరీ ఇప్పటికే {date}, {slot} సమయానికి షెడ్యూల్ అయింది.',
+    already_prepaid: 'ఈ ఆర్డర్ ఇప్పటికే ఆన్‌లైన్ చెల్లింపుకు మార్చబడింది.',
+    rto_already: 'ఈ ఆర్డర్ ఇప్పటికే విక్రేతకు తిరిగి వెళ్తోంది. ఏదైనా మారితే మా టీమ్ మిమ్మల్ని సంప్రదిస్తుంది.',
+    no_promise: 'క్షమించండి, ఈ ఆర్డర్ ధర లేదా చెల్లింపు నిబంధనలను నేను మార్చలేను. కొత్త డెలివరీ రోజు ఏర్పాటు చేయగలను, లేదా మీకు వద్దనుకుంటే ఆర్డర్‌ను తిరిగి పంపగలను.',
+    off_topic: 'మీ {brand} ఆర్డర్ డెలివరీ విషయంలో మాత్రమే నేను సహాయం చేయగలను. {question}',
+    abuse: 'ఇబ్బందికి క్షమించండి. నేను ఇక్కడితో ఆపుతున్నాను. సహాయం కావాలంటే మా సపోర్ట్ టీమ్‌ను {ops} లో సంప్రదించండి.',
+    ask_change: 'పర్వాలేదు. ఏమి మార్చాలి?',
+    not_allowed: 'క్షమించండి, ఈ ఆర్డర్ కోసం ఇది ఇక్కడ చేయలేను. మీ అభ్యర్థనను మా టీమ్‌కు పంపాను.',
+    reminder: '{brand} నుండి రిమైండర్: మీ ఆర్డర్ {awb} వేచి ఉంది. {question}',
+    unsafe: 'ధన్యవాదాలు. దీన్ని మా టీమ్‌కు పంపాను, వారు ఇక్కడే జవాబు ఇస్తారు.',
+    handoff: 'క్షమించండి, నాకు సరిగ్గా అర్థం కాలేదు. మీ చాట్‌ను మా టీమ్‌కు అప్పగించాను, వారు ఇక్కడే జవాబు ఇస్తారు.',
+    confirm_simple: 'దయచేసి అవును లేదా కాదు అని మాత్రమే పంపండి: {summary}?',
+    choice_slot: 'సులువుగా ఉండేందుకు: {date} ఉదయానికి 1, మధ్యాహ్నానికి 2, సాయంత్రానికి 3 పంపండి. వేరే రోజు కావాలంటే చెప్పండి.',
+    choice_cod: 'సులువుగా ఉండేందుకు: ఆన్‌లైన్‌లో చెల్లించడానికి 1, కొత్త డెలివరీ రోజు ఎంచుకోవడానికి 2 పంపండి.',
+    choice_cr: 'సులువుగా ఉండేందుకు: ఆర్డర్ ఇంకా కావాలంటే 1, తిరిగి పంపాలంటే 2 పంపండి.',
+    hint_line1: 'దయచేసి మీ ఇంటి/ఫ్లాట్ నంబర్ మరియు వీధి మాత్రమే పంపండి, ఉదాహరణకు: ఫ్లాట్ 12, ఎంజీ రోడ్.',
+    hint_landmark: 'దయచేసి మీ ఇంటి దగ్గర ఉన్న ఒక ల్యాండ్‌మార్క్ మాత్రమే పంపండి, ఉదాహరణకు: పోస్ట్ ఆఫీస్ దగ్గర. ఏదీ లేకపోతే లేదు అని పంపండి.',
+    hint_pincode: 'దయచేసి మీ 6 అంకెల పిన్‌కోడ్ మాత్రమే పంపండి, ఉదాహరణకు: 500001.',
+  },
+}
+
+export const LANGS: Record<Lang, Pack> = { en, hinglish, hi, ta, te }
 export type TemplateKey = keyof Pack['t']
 
 // Default language when the NDR has no preference. Anything not listed gets English.
@@ -570,6 +702,10 @@ export const CITY_LANG: Record<string, Lang> = {
   delhi: 'hinglish', 'new delhi': 'hinglish', noida: 'hinglish', gurugram: 'hinglish', gurgaon: 'hinglish', ghaziabad: 'hinglish',
   lucknow: 'hinglish', kanpur: 'hinglish', varanasi: 'hinglish', prayagraj: 'hinglish', agra: 'hinglish', meerut: 'hinglish',
   patna: 'hinglish', jaipur: 'hinglish', indore: 'hinglish', bhopal: 'hinglish', chandigarh: 'hinglish', dehradun: 'hinglish',
+  // Hyderabad and Secunderabad are left out on purpose: many customers there read Urdu, Hindi or English rather than
+  // Telugu, so the opener stays English and the first Telugu reply switches the chat to Telugu.
+  vijayawada: 'te', visakhapatnam: 'te', vizag: 'te', guntur: 'te', nellore: 'te', tirupati: 'te', kakinada: 'te', rajahmundry: 'te',
+  rajamahendravaram: 'te', kurnool: 'te', warangal: 'te', karimnagar: 'te', nizamabad: 'te', khammam: 'te', anantapur: 'te',
 }
 
 // Roman-script words that tell Hinglish from English when the customer writes in Latin letters.
@@ -581,5 +717,11 @@ export const TAMIL_MARKERS = new Set(('naalai nalai naalaiku nalaiku naalaikku n
   'saayangalam sayangalam saayanthiram maalai vaanga vanga varunga konduvaanga seri sari aama aamaa aamam illa illai vendam vendaam venam ' +
   'venum vendum enakku pannunga panunga anupunga anuppunga pannalama puriyala enna inniku innaiku indru pakkathula pakkathil ' +
   'vyazhakizhamai velli sani anupadheenga anupatheenga illinga seringa').split(' '))
+// Romanised Telugu (Tenglish). Words both languages write the same way ("anna", "ok") are in neither list.
+export const TELUGU_MARKERS = new Set(('repu ellundi ivala ivvala eeroju podduna poddunne udayam madhyahnam madhyaahnam madyanam sayantram ' +
+  'saayantram sayankalam raatri ratri randi raandi pampandi pampu ivvandi ivandi cheyyandi cheyandi chestha chesta chestanu kavali kaavali ' +
+  'vaddu avunu avnu sare sarenandi ledu kaadu kadu kudaradu naaku naku meeru nenu enti emiti enduku daggara pakkana untanu unta ardham ' +
+  'kaaledu teliyadu inka konnanu kadatanu cheyyaledu guruvaaram sukravaaram shukravaaram budhavaaram sanivaaram somavaaram mangalavaaram ' +
+  'aadivaaram gantalaki gantalaku tarvata taruvata varaku lopu andi alage thappakunda pampakandi aapandi vachindi evaru').split(' '))
 export const ENGLISH_MARKERS = new Set(('the is it i please want deliver tomorrow my you me can will at to and of not this was am ' +
   'would could should come send order evening morning afternoon today address').split(' '))

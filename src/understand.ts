@@ -1,6 +1,6 @@
 // The rules parser: customer text -> structured facts. It never decides what to do;
 // engine.ts does. Also: masking for the LLM, IST dates, local address parsing, the output guard.
-import { LANGS, HINGLISH_MARKERS, ENGLISH_MARKERS, TAMIL_MARKERS, type Lang, type Slot } from './lang.ts'
+import { LANGS, HINGLISH_MARKERS, ENGLISH_MARKERS, TAMIL_MARKERS, TELUGU_MARKERS, type Lang, type Slot } from './lang.ts'
 
 export type DayExpr =
   | { kind: 'offset'; days: number }
@@ -23,13 +23,14 @@ const all = Object.values(LANGS)
 type W = (typeof all)[number]['words']
 
 // One regex source per word, with word boundaries that work for every script.
-// " ?" is an optional space and " " one or more. Tamil-script words are stems: only their start is bounded,
-// a trailing virama is dropped ("ஆன்லைன்" matches "ஆன்லைனில்"), and so is a final "ம்" on longer words
-// ("மதியம்" matches "மதியத்துல"). Latin words, romanised Tamil included, are bounded on both sides.
+// " ?" is an optional space and " " one or more. Tamil and Telugu script words are stems: only their start is
+// bounded, a trailing virama is dropped ("ஆன்லைன்" matches "ஆன்லைனில்", "ఆఫీస్" matches "ఆఫీసులో"), and so is a
+// final "ம்" or "ం" on longer words ("மதியம்" matches "மதியத்துல", "సాయంత్రం" matches "సాయంత్రానికి").
+// Latin words, romanised Tamil and Telugu included, are bounded on both sides.
 function rx(source: string, suffixes: boolean) {
   let s = source.normalize('NFC').replace(/ \?/g, '\\s*').replace(/ /g, '\\s+')
   const stem = suffixes && /[^\x00-\x7f]/.test(source)
-  if (stem) s = s.length > 4 && s.endsWith('ம்') ? s.slice(0, -2) : s.replace(/\u0BCD$/, '')
+  if (stem) s = s.length > 4 && s.endsWith('ம்') ? s.slice(0, -2) : s.length > 3 && s.endsWith('ం') ? s.slice(0, -1) : s.replace(/[\u0BCD\u0C4D]$/, '')
   return `(?<![\\p{L}\\p{M}\\p{N}])(?:${s})${stem ? '' : '(?![\\p{L}\\p{M}\\p{N}])'}`
 }
 function union(pick: (w: W) => string[], packs = all) {
@@ -55,13 +56,16 @@ function blankAll(re: RegExp, s: string) {
   return s.replace(re, (m) => ' '.repeat(m.length)).replace(/(?<= )[\p{M}]+/gu, (m) => ' '.repeat(m.length))
 }
 // Clause breaks: punctuation and "but". Negation and "stop + messages" only count inside one clause.
-const CLAUSE = /[,.;!?।\n]|\s(?:but|lekin|magar|लेकिन|मगर|ஆனா|ஆனால்)\s/iu
+const CLAUSE = /[,.;!?।\n]|\s(?:but|lekin|magar|लेकिन|मगर|ஆனா|ஆனால்|కానీ|kaani)\s/iu
 
-// Digits in Devanagari and Tamil script become ASCII, so "२८" and "28" parse the same.
+// Digits in Devanagari, Tamil and Telugu script become ASCII, so "२८" and "28" parse the same. Zero-width joiners
+// only change how a word is drawn ("మెసేజ్‌లు"), so they are dropped.
 export function normalize(text: string) {
   return text.normalize('NFC')
+    .replace(/[\u200C\u200D]/g, '')
     .replace(/[\u0966-\u096F]/g, (d) => String(d.charCodeAt(0) - 0x0966))
     .replace(/[\u0BE6-\u0BEF]/g, (d) => String(d.charCodeAt(0) - 0x0BE6))
+    .replace(/[\u0C66-\u0C6F]/g, (d) => String(d.charCodeAt(0) - 0x0C66))
     .replace(/[’‘`]/g, "'")
     .replace(/\s+/g, ' ')
     .trim()
@@ -70,9 +74,11 @@ export function normalize(text: string) {
 // --- typo tolerance -------------------------------------------------------------------
 // Latin tokens one edit away (two for long words) from a lexicon word are replaced by it,
 // so "tommorow", "evning" and "wenesday" parse. Lexicon words under 6 letters are left out:
-// "Shanti" would become "shani" (Saturday) and "sakta" would become "sasta" (cheap).
+// "Shanti" would become "shani" (Saturday) and "sakta" would become "sasta" (cheap). Known romanised words
+// are never changed: "chesta" (Telugu, "I'll do it") must not become "chetta" (rubbish).
 const VOCAB = [...new Set(all.flatMap((l) => Object.values(l.words).flat(2) as string[])
   .filter((s) => /^[a-z]{6,}$/.test(s)))]
+const KNOWN = new Set([...HINGLISH_MARKERS, ...TAMIL_MARKERS, ...TELUGU_MARKERS, ...ENGLISH_MARKERS])
 function distance(a: string, b: string) { // Damerau-Levenshtein (optimal string alignment)
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)])
   for (let j = 1; j <= b.length; j++) d[0][j] = j
@@ -86,7 +92,7 @@ function distance(a: string, b: string) { // Damerau-Levenshtein (optimal string
 export function fixTypos(text: string) {
   return text.replace(/[A-Za-z]{5,}/g, (tok) => {
     const t = tok.toLowerCase()
-    if (VOCAB.includes(t)) return tok
+    if (VOCAB.includes(t) || KNOWN.has(t)) return tok
     const max = t.length >= 8 ? 2 : 1
     let best: string | undefined, bestD = max + 1
     for (const v of VOCAB) {
@@ -178,7 +184,7 @@ const DAY_RE: [RegExp, (m: RegExpExecArray) => DayExpr | undefined][] = [
   [new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?(${MONTH_ALT})`, 'giu'), (m) => dateOf(m[1], monthIndex(m[2]))],
   [new RegExp(`(?<![\\p{L}])(${MONTH_ALT})\\.?\\s*(\\d{1,2})(?!\\d)`, 'giu'), (m) => dateOf(m[2], monthIndex(m[1]))],
   [/(?<![\d/.-])(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?(?![\d/.-])/g, (m) => dateOf(m[1], Number(m[2]))],
-  [new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|\\s*(?:${DATE_WORD}))(?![\\p{L}])`, 'giu'), (m) => dateOf(m[1], 0)],
+  [new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|\\s*(?:${DATE_WORD}))(?![\\p{L}\\p{M}])`, 'giu'), (m) => dateOf(m[1], 0)],
   // Named days: "christmas" = 25 Dec, "naya saal" = 1 Jan.
   ...[...new Set(all.flatMap((l) => Object.keys(l.words.holidays)))].map((md) => [union((w) => w.holidays[md] ?? []),
     () => ({ kind: 'date', month: Number(md.slice(0, 2)), date: Number(md.slice(3)) })] as [RegExp, () => DayExpr]),
@@ -196,9 +202,11 @@ const SLOT_RE: [RegExp, Slot][] = [
   [union((w) => w.evening), 'evening'], [union((w) => w.tonight), 'evening'],
 ]
 const TIME_RE = /(?<!\d)(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?|baje|bje|बजे|o'?clock)(?![\p{L}])/giu
-const TA_TIME_RE = /(?<!\d)(\d{1,2})(?:[:.](\d{2}))?\s*மணி/gu // the Tamil suffix after மணி is read as a cue ("மணிக்குள்" = by)
+// "6 மணிக்கு", "5 గంటలకు", "7 mani", "7 gantalaki": the ending glued to the hour is read as a cue ("மணிக்குள்" = by).
+// Not "2 గంటల్లో" (in two hours).
+const TA_TIME_RE = /(?<!\d)(\d{1,2})(?:[:.](\d{2}))?\s*(?:மணி|గంట(?!ల్లో|లో)|(?:mani|gantal?)(?![a-z]*lo\b))/giu
 // A bare number is a time only next to a cue ("after 6", "11 se pehle"); never "2 days" or "12th".
-const BARE_RE = /(?<![\d:./-])(\d{1,2})(?:[:.](\d{2}))?(?![\d:./%]|\s*(?:days?|din|दिन|நாள்|hours?|hrs?|ghante|घंटे|mins?|minutes?|rs|₹|st|nd|rd|th|baar)(?![\p{L}]))/giu
+const BARE_RE = /(?<![\d:./-])(\d{1,2})(?:[:.](\d{2}))?(?![\d:./%]|\s*(?:days?|din|दिन|hours?|hrs?|ghante|घंटे|mins?|minutes?|rs|₹|st|nd|rd|th|baar)(?![\p{L}])|\s*(?:நாள|மணி ?நேர|రోజు|గంటల్లో))/giu
 const cueFirst = all.filter((l) => l.cueFirst), cueAfter = all.filter((l) => !l.cueFirst)
 const atEnd = (re: RegExp) => new RegExp(`(?:${re.source})\\s*$`, 'iu')
 const CUE = {
@@ -254,14 +262,23 @@ function slotMentions(text: string): Mention<Slot>[] {
   }
   for (const m of mentions(text, TIME_RE, (x) => x)) {
     const n = Number(m.value[1]), suffix = m.value[3].toLowerCase()
-    clock(m, suffix.startsWith('a') ? n % 12 : suffix.startsWith('p') ? (n % 12) + 12 : n === 12 ? 12 : pmIfSmall(n))
+    clock(m, suffix.startsWith('a') ? n % 12 : suffix.startsWith('p') ? (n % 12) + 12 : hour(text, m, n))
   }
-  for (const m of mentions(text, TA_TIME_RE, (x) => x)) clock(m, Number(m.value[1]) === 12 ? 12 : pmIfSmall(Number(m.value[1])))
+  for (const m of mentions(text, TA_TIME_RE, (x) => x)) clock(m, hour(text, m, Number(m.value[1])))
   for (const m of mentions(text, BARE_RE, (x) => x)) {
     const n = Number(m.value[1])
-    if (n >= 1 && n <= 12 && cue(text, m)) clock(m, n === 12 ? 12 : pmIfSmall(n))
+    if (n >= 1 && n <= 12 && cue(text, m)) clock(m, hour(text, m, n))
   }
   return out
+}
+// An hour without am/pm: "subah 7 baje" is 7 am and "రాత్రి 8 లోపు" is 8 pm, because a slot word in the same
+// clause says which half of the day. Without one, 1-7 is pm (nobody books a 5 am delivery).
+function hour(text: string, m: { start: number }, n: number) {
+  const clause = clauseAt(text, m.start)
+  if (n === 12) return 12
+  if (has(SLOT_RE[0][0], clause)) return n
+  if (SLOT_RE.slice(1).some(([re]) => has(re, clause))) return n + 12
+  return pmIfSmall(n)
 }
 
 // Days and slots, with negation: "not tomorrow", "kal nahi", "நாளை வேண்டாம்" rule a mention out.
@@ -303,12 +320,13 @@ function scanTime(text: string, now: Date) {
 // --- address --------------------------------------------------------------------------
 // "Flat 12B", "Makan no 23", "मकान नंबर 15", "கதவு எண் 12", "No 5": a house word followed by a number.
 const HOUSE_NUM = `(?:${all.flatMap((l) => l.words.houseWord).map((s) => s.normalize('NFC').replace(/ \?/g, '\\s*').replace(/ /g, '\\s+')).join('|')})` +
-  `(?:\\s*(?:no\\.?|number|nr|नंबर|எண்))?\\s*[:#.-]?\\s*\\d`
+  `(?:\\s*(?:no\\.?|number|nr|नंबर|எண்|నెం\\.?|నంబర్))?\\s*[:#.-]?\\s*\\d`
 const HOUSE_RE = new RegExp(`(?<![\\p{L}])${HOUSE_NUM}`, 'iu')
 const START_RE = new RegExp(`(?<![\\p{L}])${HOUSE_NUM}|flat|house|h\\.?\\s?no|plot|door|shop|bldg|building|block|tower|apt|apartment|room|wing|#|\\b[a-z]?-?\\d+(?:[a-z]{1,2})?\\b`, 'iu')
 const PIN_CUE = all.flatMap((l) => l.words.pinCue).map((s) => s.replace(/ \?/g, '\\s*')).join('|')
 // The number: six digits written with spaces ("4 1 1 0 2 1", "411 021"), or 4-8 digits (a short one is a typo we reject).
 const PIN_RE = new RegExp(`(?:(?:${PIN_CUE})\\s*(?:no\\.?|number|is|hai|:|-)?\\s*)?(?<![\\d-])(\\d(?:[ -]?\\d){5}|\\d{3}\\s?\\d{2,4}|\\d{4,8})(?![\\d])`, 'giu')
+const NUMBER_WORD = /^(?:no\.?|nr|number|नंबर|எண்|నెం|నంబర్)(?![\p{L}])/iu
 let TIME_WORDS: RegExp // set below, after the time regexes exist
 
 // Pulls house/street, landmark and pincode out of free text, locally: this never goes to the model.
@@ -382,7 +400,10 @@ export function parseAddress(text: string, city: string, asked?: string): { part
         if (cut >= 0) { at += cut + 1; s = s.slice(cut + 1) }
         const m = START_RE.exec(s)
         if (!m || (TIME_WORDS.test(s) && asked !== 'line1')) continue
-        at += m.index; s = s.slice(m.index); started = true
+        // "Plot no 45", "ప్లాట్ నెం 45": a line that starts at "no"/"నెం" keeps the word before it.
+        const word = NUMBER_WORD.test(m[0]) ? /[\p{L}\p{M}.]+\s*$/u.exec(s.slice(0, m.index)) : null
+        const from = word ? word.index : m.index
+        at += from; s = s.slice(from); started = true
       } else if (TIME_WORDS.test(s) || lastSentenceBreak(s) >= 0) {
         const cut = lastSentenceBreak(s)
         const head = cut > 0 ? cleanup(s.slice(0, cut)) : ''
@@ -432,7 +453,7 @@ TIME_WORDS = new RegExp([...SLOT_RE, ...DAY_RE.slice(0, 12)].map(([re]) => re.so
 // with a messaging word and a stop word ("मैसेज न करें", "message mat karo", "மெசேஜ் அனுப்பாதீங்க"),
 // or "don't send" that is not about the order. "don't stop" and "band mat karo" are removed first, and
 // "bus stop" has no messaging word, so neither opts out. Weak ("leave me alone"): opt out unless abusive.
-const POLITE = new Set(['please', 'pls', 'plz', 'kindly', 'now', 'sir', 'madam', 'bhai', 'ji', 'yaar', 'just'])
+const POLITE = new Set(['please', 'pls', 'plz', 'kindly', 'now', 'sir', 'madam', 'bhai', 'ji', 'yaar', 'just', 'andi', 'అండి'])
 function optOutLevel(text: string): 'strong' | 'weak' | undefined {
   const t = blankAll(R.notStop, text)
   const words = t.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? []
@@ -449,11 +470,15 @@ function optOutLevel(text: string): 'strong' | 'weak' | undefined {
 // --- the whole message ----------------------------------------------------------------
 export function detectLanguage(text: string): Lang | null {
   if (/[\u0B80-\u0BFF]/.test(text)) return 'ta'
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'te'
   if (/[\u0900-\u097F]/.test(text)) return 'hi'
   const words = text.toLowerCase().match(/[a-z']+/g) ?? []
   const count = (set: Set<string>) => words.filter((w) => set.has(w)).length
-  const h = count(HINGLISH_MARKERS), e = count(ENGLISH_MARKERS), t = count(TAMIL_MARKERS)
-  if (t > h && t > e) return 'ta'
+  const h = count(HINGLISH_MARKERS), e = count(ENGLISH_MARKERS), t = count(TAMIL_MARKERS), te = count(TELUGU_MARKERS)
+  // Romanised Tamil and Telugu: a tie between them says nothing, so the chat keeps its language.
+  if (t > h && t > e && t > te) return 'ta'
+  if (te > h && te > e && te > t) return 'te'
+  if (t && t === te) return null
   if (h > e) return 'hinglish'
   if (e > 0 && e >= h) return 'en'
   return null
@@ -512,7 +537,7 @@ const blank = (text: string, word: string) =>
 // introduced by "my name is", "मेरा नाम", "என் பெயர்", "my brother ..." are replaced.
 const NUMBER_WORDS = new RegExp(`(?:${union((w) => w.numberWords).source})(?:[\\s,.-]+(?:${union((w) => w.numberWords).source})){3,}`, 'giu')
 const NAME_INTRO = union((w) => w.nameIntro)
-const NAME_STOP = /^(?:hai|h|he|hoon|hu|ji|है|हूँ|हूं|जी|ஆகும்|is|and|aur|और|please|pls)$/iu
+const NAME_STOP = /^(?:hai|h|he|hoon|hu|ji|है|हूँ|हूं|जी|ஆகும்|అండి|గారు|andi|garu|is|and|aur|और|please|pls)$/iu
 export function maskForModel(text: string, addressSpan: [number, number] | undefined, name: string) {
   if (addressSpan) text = text.slice(0, addressSpan[0]) + '[ADDRESS]' + text.slice(addressSpan[1])
   text = text.split(/(?<=[,.;!?।\n])/).map((clause) =>

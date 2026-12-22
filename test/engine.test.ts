@@ -344,3 +344,48 @@ describe('masking for the model', () => {
   })
 })
 
+
+describe('Telugu', () => {
+  const te = (t: string) => parseRules(t, { city: 'Hyderabad', brand: 'Plum', name: 'Kavya Sharma', now: TUE_9AM })
+  it.each([
+    ['రేపు సాయంత్రం', '2026-12-23', 'evening'], ['ఎల్లుండి ఉదయాన్నే', '2026-12-24', 'morning'],
+    ['గురువారం మధ్యాహ్నానికి', '2026-12-24', 'afternoon'], ['రేపు కుదరదు, ఎల్లుండి సాయంత్రం', '2026-12-24', 'evening'],
+    ['రేపు 12 గంటల లోపు', '2026-12-23', 'morning'], ['నేను 5 గంటల వరకు ఆఫీసులో ఉంటాను, రేపు ఆ తర్వాత రండి', '2026-12-23', 'evening'],
+    ['repu sayantram randi', '2026-12-23', 'evening'], ['sukravaaram udayam 10 gantalaki', '2026-12-25', 'morning'],
+    ['2 రోజుల తర్వాత సాయంత్రం', '2026-12-24', 'evening'],
+    // A slot word in the same clause says am or pm for a bare hour.
+    ['ఇవాళ రాత్రి 8 లోపు', '2026-12-22', 'evening'], ['kal subah 7 baje', '2026-12-23', 'morning'], ['aaj raat 8 baje tak', '2026-12-22', 'evening'],
+    ['tomorrow evening by 8', '2026-12-23', 'evening'], ['நாளை காலை 8 மணிக்கு', '2026-12-23', 'morning'],
+  ])('%s -> %s %s', (text, date, slot) => {
+    expect(run([text])[0].state.pending).toEqual([{ type: 'reattempt', date, slot }])
+  })
+  it('language: script and Tenglish are Telugu; romanised Tamil stays Tamil; a tie says nothing', () => {
+    expect(te('రేపు రండి').language).toBe('te')
+    expect(te('repu podduna pampandi').language).toBe('te')
+    expect(te('naalaiku kaalai vaanga').language).toBe('ta')
+    expect(te('ok').language).toBe(null)
+  })
+  it.each(['మెసేజ్‌లు పంపకండి', 'ఆపండి', 'inka messages vaddu', 'STOP cheyyandi'])('%s opts out', (t) => {
+    expect(run([t])[0].status).toBe('opted_out')
+  })
+  it('stop at the gate with a delivery request is no opt-out; abuse, discount and refusal are read', () => {
+    expect(run(['గేట్ దగ్గర ఆపండి, రేపు ఉదయం సెక్యూరిటీకి ఇవ్వండి'])[0].status).not.toBe('opted_out')
+    expect(te('మీరు పనికిమాలిన వెధవలు').abuse).toBe(true)
+    expect(te('డెలివరీ ఛార్జ్ లేకుండా పంపండి').discount).toBe(true)
+    expect(run(['నాకు వద్దు, వెనక్కి పంపండి'], { reason: 'CUSTOMER_REFUSED' })[0].state.pending).toEqual([{ type: 'rto' }])
+    expect(te('ఫోన్‌పే ఓకేనా?').payOnline).toBe(true)
+  })
+  it('address: Hyderabad house numbers, దగ్గర landmarks, and masking', () => {
+    const p = parseRules('ఇంటి నెం 12-3-45, గాంధీ నగర్, రామాలయం దగ్గర, 500080', { city: 'Hyderabad', brand: 'Plum', name: 'Kavya Sharma', now: TUE_9AM })
+    expect(p.address).toEqual({ line1: 'ఇంటి నెం 12-3-45, గాంధీ నగర్', landmark: 'రామాలయం', pincode: '500080' })
+    expect(p.day).toBeUndefined()
+    expect(parseRules('Plot no 45, Srinagar Colony, near Hanuman temple, 500073', { city: 'Hyderabad', brand: 'Plum', name: 'Kavya Sharma', now: TUE_9AM })
+      .address.line1).toBe('Plot no 45, Srinagar Colony')
+    expect(te('నా అడ్రస్: ప్లాట్ నెం 45, శ్రీనగర్ కాలనీ, హనుమాన్ గుడి దగ్గర, 500073').address.line1).toBe('ప్లాట్ నెం 45, శ్రీనగర్ కాలనీ')
+    expect(te('నా పేరు రమేష్ రెడ్డి').masked).not.toContain('రమేష్')
+    expect(te('నా నంబర్ తొమ్మిది ఎనిమిది ఏడు ఆరు ఐదు').masked).toContain('[PHONE]')
+  })
+  it('every Telugu template fills in', () => {
+    for (const [k, v] of Object.entries(LANGS.te.t)) expect(v, k).not.toMatch(/\{(?!name|brand|awb|days|amount|greet|question|date|slots|pincode|alt|last|slot|summary|address|line1|landmark|city|link|ops)\w+\}/)
+  })
+})
