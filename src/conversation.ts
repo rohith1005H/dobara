@@ -7,7 +7,7 @@ import { tms, TmsError, type Ndr, type Shipment, type WriteAction } from './tms.
 import { decide, newState, type Action, type Say, type State, type Status, type PincodeStatus } from './engine.ts'
 import { parseRules, validDays, hasPromiseWords, type Parsed } from './understand.ts'
 import { LANGS, CITY_LANG, type Lang, type Slot, type TemplateKey } from './lang.ts'
-import { llmEnabled, llmParse, merge } from './llm.ts'
+import { llmEnabled, llmParse, llmResting, merge, rulesUnsure } from './llm.ts'
 
 export const clock = { now: () => new Date() } // the eval pins this to a fixed date
 export const bus = new EventEmitter() // 'conversation' -> id, for SSE
@@ -16,7 +16,7 @@ const OPS_CONTACT = process.env.OPS_CONTACT ?? 'support@dellivery.example'
 const REMIND_AFTER_MIN = Number(process.env.REMIND_AFTER_MIN ?? 60)
 const HANDOFF_AFTER_MIN = Number(process.env.HANDOFF_AFTER_MIN ?? 60)
 const MAX_WRITE_ATTEMPTS = 30
-const LLM_DAILY_CAP_INR = Number(process.env.LLM_DAILY_CAP_INR ?? 100)
+const LLM_DAILY_CALLS = Number(process.env.LLM_DAILY_CALLS ?? 300) // the free tiers allow ~230 (Workers AI) + 100 (Groq)
 
 export type Row = {
   id: string; tenant: string; ndr_id: string; awb: string; brand: string; customer_name: string; phone: string; city: string
@@ -170,11 +170,13 @@ async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
     intents: (['optOut', 'abuse', 'discount', 'refuse', 'payOnline', 'wantIt', 'yes', 'no'] as const).filter((k) => p[k]),
     day: p.day, slot: p.slot, address: Object.keys(p.address), language: p.language,
   })
-  // While an address is being collected the message is mostly address, so it never goes to the model.
-  // Past the day's model budget (INR, IST day) the rules handle everything.
-  const skipped = !llmEnabled() ? undefined : asked ? 'address' : (await modelSpentToday()) >= LLM_DAILY_CAP_INR ? 'daily_cap' : undefined
-  if (!llmEnabled() || skipped) {
-    await logEvent(c.id, 'model_parse', 'system', null, { source: 'rules', ...(skipped && { skipped }), ...flags(rules) })
+  // The model is a second reader, asked only when the rules found nothing (rulesUnsure in llm.ts). Never while an
+  // address is being collected (the message is mostly address), not while every provider is resting after failures,
+  // and not past LLM_DAILY_CALLS model calls in the IST day. Each message logs which reader was used and why.
+  const skipped = !llmEnabled() ? 'no_model' : asked ? 'address' : !rulesUnsure(rules) ? 'rules_sure'
+    : llmResting() ? 'resting' : (await modelCallsToday()) >= LLM_DAILY_CALLS ? 'daily_cap' : undefined
+  if (skipped) {
+    await logEvent(c.id, 'model_parse', 'system', null, { source: 'rules', skipped, ...flags(rules) })
     return rules
   }
   try {
@@ -188,10 +190,11 @@ async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
   }
 }
 
-async function modelSpentToday() {
-  const [{ spent }] = await sql`select coalesce(sum((data->>'costInr')::numeric), 0)::float8 as spent from events
-    where type = 'model_parse' and at >= date_trunc('day', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata'`
-  return spent as number
+// Model calls made today (IST), answered or failed: both use the provider's daily quota.
+async function modelCallsToday() {
+  const [{ n }] = await sql`select count(*)::int as n from events where type = 'model_parse' and (data->>'source' = 'llm' or data ? 'fallback')
+    and at >= date_trunc('day', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata'`
+  return n as number
 }
 
 async function pincodeStatus(c: Row, pin: string, deadline: number): Promise<PincodeStatus | undefined> {

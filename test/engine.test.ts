@@ -413,7 +413,7 @@ describe('Telugu', () => {
 })
 
 describe('merging the model with the rules', () => {
-  const model = (o: object) => ({ intents: [], language: null, usage: { inputTokens: 0, outputTokens: 0, costInr: 0, ms: 0 }, ...o })
+  const model = (o: object) => ({ intents: [], language: null, usage: { inputTokens: 0, outputTokens: 0, costInr: 0, ms: 0, reader: 'test' }, ...o })
   it('a day or slot the rules saw ruled out is not brought back by the model', () => {
     const m = merge(parse('not tomorrow'), model({ day: { kind: 'offset', days: 1 }, slot: 'evening' }))
     expect(m.day).toBeUndefined()

@@ -6,7 +6,7 @@ import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers, sch
 import { tmsConfig } from '../src/tms.ts'
 import { newState } from '../src/engine.ts'
 import { pollOnce, setHuman, startConversation } from '../src/conversation.ts'
-import { llmConfig, merge } from '../src/llm.ts'
+import { llmConfig, merge, resetCircuits, validate } from '../src/llm.ts'
 import { parseRules } from '../src/understand.ts'
 import { LANGS } from '../src/lang.ts'
 import { sql, dbStats } from '../src/db.ts'
@@ -19,6 +19,7 @@ beforeEach(async () => {
   fake = await setup(() => NOW)
   await sql`truncate eval_keys`
   resetLimits()
+  resetCircuits()
 })
 
 const post = async (path: string, body: object) => {
@@ -100,50 +101,104 @@ describe('conversation flow', () => {
     expect(await status(c.id)).toEqual({ status: 'needs_human', outcome: 'no_reply' })
   })
 
-  it('the exact LLM request carries no phone, address, pincode or name', async () => {
+  it('the exact model request carries no phone, email, address or name', async () => {
     const bodies = fakeModel()
-    process.env.ANTHROPIC_API_KEY = 'test'
-    try {
+    await withModel(async () => {
       const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE', name: 'Kavya Sharma' })
-      await c.say('Kavya here. Moved to Flat 302, Shanti Apartments, Sector 21, near Lotus Temple, 110019. Call 9876543210 or kavya@mail.com')
+      // Nothing here the rules can act on, so it goes to the model: masked.
+      await c.say('Kavya here. Shanti Apartments, Sector 21. Call 9876543210 or kavya@mail.com')
       expect(bodies).toHaveLength(1)
-      for (const secret of ['9876543210', '110019', 'Shanti', 'Flat 302', 'Lotus', 'Kavya', 'kavya@mail.com', '9000000001']) expect(bodies[0]).not.toContain(secret)
+      for (const secret of ['9876543210', 'Shanti', 'Sector 21', 'Kavya', 'kavya@mail.com', '9000000001']) expect(bodies[0].body).not.toContain(secret)
       const [e] = await sql`select data from events where conversation_id = ${c.id} and type = 'model_parse'`
-      expect(e.data).toMatchObject({ source: 'llm', inputTokens: 400, outputTokens: 40 })
-      expect(e.data.costInr).toBeGreaterThan(0)
-    } finally {
-      process.env.ANTHROPIC_API_KEY = ''
-    }
+      expect(e.data).toMatchObject({ source: 'llm', inputTokens: 400, outputTokens: 40, costInr: 0, reader: 'workers.test @cf/test-model' })
+    })
   })
 
-  it('never calls the model while an address is being collected', async () => {
+  it('never calls the model while an address is being collected, or when the rules are sure', async () => {
     const bodies = fakeModel()
-    process.env.ANTHROPIC_API_KEY = 'test'
-    try {
+    await withModel(async () => {
       const c = await start({ reason_code: 'ADDRESS_ISSUE' })
       await c.say('Flat 302, Shanti Apartments, Sector 21, near Lotus Temple, 110019')
       const n = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
       await n.say('the address is wrong') // asked for the house and street line next
       await n.say('Flat 9, Rose Villa')
-      expect(bodies.some((b) => b.includes('Shanti') || b.includes('Rose'))).toBe(false)
-      const [{ calls }] = await sql`select count(*)::int as calls from events where type = 'model_parse' and data->>'source' = 'llm' and conversation_id = ${c.id}`
-      expect(calls).toBe(0)
-    } finally {
-      process.env.ANTHROPIC_API_KEY = ''
-    }
+      const sure = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+      await sure.say('kal shaam')
+      await sure.say('haan')
+      expect(bodies).toHaveLength(0)
+      const skipped = await sql`select data->>'skipped' as s from events where type = 'model_parse' and conversation_id = ${sure.id} order by id`
+      expect(skipped.map((r) => r.s)).toEqual(['rules_sure', 'rules_sure'])
+    })
   })
 })
 
-// Points the model adapter at a fake that records each request body.
-function fakeModel() {
-  const bodies: string[] = []
-  llmConfig.fetch = (async (_url: any, init: any) => {
-    bodies.push(String(init.body))
+describe('free model providers', () => {
+  const lastParse = async () => (await sql`select data from events where type = 'model_parse' order by id desc limit 1`)[0].data
+  it('the fallback answers when the primary says 429, within the same deadline', async () => {
+    const bodies = fakeModel({ 'workers.test': 429 })
+    await withModel(async () => {
+      const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+      await c.say('hmm, what is this')
+      expect(bodies.map((b) => b.host)).toEqual(['workers.test', 'groq.test'])
+      expect(await lastParse()).toMatchObject({ source: 'llm', reader: 'groq.test openai/gpt-oss-120b' })
+      expect(JSON.parse(bodies[1].body)).toMatchObject({ reasoning_effort: 'low', response_format: { type: 'json_schema' } })
+    })
+  })
+  it('after repeated failures the model rests for a few minutes and replies come from the rules at once', async () => {
+    const bodies = fakeModel({ 'workers.test': 500 })
+    await withModel(async () => {
+      const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+      for (let i = 0; i < 3; i++) await c.say('hmm?')
+      expect(bodies).toHaveLength(3)
+      await c.say('hmm?')
+      expect(bodies).toHaveLength(3) // resting: no call
+      expect(await lastParse()).toMatchObject({ source: 'rules', skipped: 'resting' })
+    }, { fallback: false })
+  })
+  it('malformed model output, or output outside the schema, falls back to the rules or is dropped', async () => {
+    const bodies = fakeModel({ 'workers.test': 'not json at all' })
+    await withModel(async () => {
+      const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+      await c.say('hmm?')
+      expect(bodies).toHaveLength(1)
+      expect(await lastParse()).toMatchObject({ source: 'rules', fallback: 'workers.test @cf/test-model: bad_json' })
+    }, { fallback: false })
+    expect(validate({ intents: ['yes', 'delete_everything', 'yes'], day: { kind: 'offset', offset: 40 }, slot: 'midnight', language: 'fr' }))
+      .toEqual({ intents: ['yes'], day: undefined, slot: undefined, language: null })
+    expect(() => validate({ intents: 'yes' })).toThrow('bad_output')
+    expect(validate('```json\n{"intents":["refuse"],"day":{"kind":"weekday","weekday":4},"slot":"evening","language":"te"}\n```'))
+      .toEqual({ intents: ['refuse'], day: { kind: 'weekday', day: 4 }, slot: 'evening', language: 'te' })
+  })
+  it('no provider configured: the rules read everything and say so', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('hmm?')
+    expect(await lastParse()).toMatchObject({ source: 'rules', skipped: 'no_model' })
+  })
+})
+
+// Points the model adapter at fake OpenAI-compatible endpoints. `answers` maps a host to an HTTP status or a raw
+// message content; the default is a valid answer. Every request is recorded.
+function fakeModel(answers: Record<string, number | string> = {}) {
+  const bodies: { host: string; body: string }[] = []
+  llmConfig.fetch = (async (url: any, init: any) => {
+    const host = new URL(String(url)).hostname
+    bodies.push({ host, body: String(init.body) })
+    const a = answers[host]
+    if (typeof a === 'number') return Response.json({ error: { message: 'nope' } }, { status: a })
     const out = { intents: ['want_it'], day: { kind: 'offset', offset: 1, weekday: 0, month: 0, date: 0 }, slot: 'evening', language: 'en' }
-    return Response.json({ id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', stop_reason: 'end_turn', stop_sequence: null,
-      content: [{ type: 'text', text: JSON.stringify(out) }], usage: { input_tokens: 400, output_tokens: 40 } })
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: a ?? JSON.stringify(out) } }],
+      usage: { prompt_tokens: 400, completion_tokens: 40 } })
   }) as typeof fetch
   return bodies
+}
+const MODEL_ENV = {
+  LLM_BASE_URL: 'https://workers.test/ai/v1', LLM_API_KEY: 'k1', LLM_MODEL: '@cf/test-model',
+  LLM_FALLBACK_BASE_URL: 'https://groq.test/openai/v1', LLM_FALLBACK_API_KEY: 'k2', LLM_FALLBACK_MODEL: 'openai/gpt-oss-120b',
+}
+async function withModel(fn: () => Promise<void>, o: { fallback?: boolean } = {}) {
+  const keys = Object.keys(MODEL_ENV).filter((k) => o.fallback !== false || !k.startsWith('LLM_FALLBACK'))
+  for (const k of keys) process.env[k] = MODEL_ENV[k as keyof typeof MODEL_ENV]
+  try { await fn() } finally { for (const k of Object.keys(MODEL_ENV)) delete process.env[k] }
 }
 
 const within = <T>(p: Promise<T>, ms: number) =>
@@ -377,7 +432,7 @@ describe('timers and poller', () => {
 
 describe('merging the model with the rules', () => {
   const rules = (t: string) => parseRules(t, { city: 'Mumbai', brand: 'Plum', name: 'Kavya Sharma', now: NOW })
-  const model = (intents: string[], slot?: 'evening') => ({ intents, day: undefined, slot, language: null, usage: { inputTokens: 0, outputTokens: 0, costInr: 0, ms: 0 } })
+  const model = (intents: string[], slot?: 'evening') => ({ intents, day: undefined, slot, language: null, usage: { inputTokens: 0, outputTokens: 0, costInr: 0, ms: 0, reader: 'test' } })
 
   it('a model-only opt-out counts, unless the same message asks for delivery, payment or an address change', () => {
     expect(merge(rules('enough now, leave it'), model(['opt_out'])).optOut).toBe(true)
@@ -422,19 +477,17 @@ describe('abuse limits', () => {
     expect((await raw(`/api/eval/conversations/${c.id}/messages`, { text: 'tomorrow evening' })).status).toBe(429)
   })
 
-  it('after the daily model budget is spent, the rules handle every message', async () => {
+  it("after the day's model calls are used up, the rules handle every message", async () => {
     const bodies = fakeModel()
-    process.env.ANTHROPIC_API_KEY = 'test'
-    try {
+    await withModel(async () => {
       const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
-      await sql`insert into events (conversation_id, type, actor, data) values (${c.id}, 'model_parse', 'system', ${sql.json({ source: 'llm', costInr: 100 })})`
-      await c.say('tomorrow evening')
+      await sql`insert into events (conversation_id, type, actor, data) select ${c.id}, 'model_parse', 'system', ${sql.json({ source: 'llm', costInr: 0 })}
+        from generate_series(1, 300)`
+      await c.say('hmm?')
       expect(bodies).toHaveLength(0)
       const [e] = await sql`select data from events where type = 'model_parse' order by id desc limit 1`
       expect(e.data).toMatchObject({ source: 'rules', skipped: 'daily_cap' })
-    } finally {
-      process.env.ANTHROPIC_API_KEY = ''
-    }
+    })
   })
 })
 

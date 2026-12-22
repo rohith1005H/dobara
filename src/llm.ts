@@ -1,10 +1,8 @@
-// The only file that talks to a model. A small model turns one masked customer message into JSON;
-// the rules parser's result is then widened with it. Without a key, on timeout or on any error, the
-// caller just uses the rules result. Everything provider-specific is in the "provider" section at the
-// bottom (model name, prices, the key, one request): switching to another provider means rewriting that
-// section only. The schema, the prompt and merge() do not depend on the provider.
-import Anthropic from '@anthropic-ai/sdk'
-import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema'
+// The only file that talks to a model. A small free model turns one masked customer message into JSON;
+// the rules parser's result is then widened with it (merge, below). The model is a second reader, used only
+// when the rules found nothing (rulesUnsure). Without a provider, on 429, bad output, timeout or any error, the
+// caller uses the rules result. Providers are OpenAI-compatible chat endpoints set by env: a primary (Cloudflare
+// Workers AI) and an optional fallback (Groq), tried in order within one shared deadline.
 import type { Parsed, DayExpr } from './understand.ts'
 import type { Lang, Slot } from './lang.ts'
 
@@ -57,35 +55,61 @@ language: en, hinglish (Hindi in Latin letters), hi (Devanagari), ta (Tamil scri
   "naalaiku vaanga"), te (Telugu script or Telugu in Latin letters, e.g. "repu sayantram randi"). If a romanised
   message could be either Tamil or Telugu, use "unknown".`
 
-export type LlmUsage = { inputTokens: number; outputTokens: number; costInr: number; ms: number }
+export type LlmUsage = { inputTokens: number; outputTokens: number; costInr: number; ms: number; reader: string }
 export type LlmOut = FromModel & { usage: LlmUsage }
 type FromModel = { intents: string[]; day?: DayExpr; slot?: Slot; language: Lang | null }
-type Raw = { intents: string[]; day: { kind: string; offset: number; weekday: number; month: number; date: number }; slot: string; language: string }
+
+// The rules are unsure when they found nothing the engine can act on: no intent (yes, no, refuse, want it, pay
+// online, discount, opt-out, abuse, a reason for refusing), no day, no slot, no ruled-out time, no address part and
+// no numbered choice. Such a message would get the "I can only help with your delivery" reply, so a second reader
+// is worth one of the ~230 free calls a day. Whatever the rules did find is used as it is, without the model.
+export function rulesUnsure(p: Parsed) {
+  return !(p.optOut || p.abuse || p.discount || p.refuse || p.refuseReason || p.payOnline || p.wantIt || p.yes || p.no
+    || p.day || p.slot || p.negatedTime || p.choice || Object.keys(p.address).length)
+}
 
 export async function llmParse(masked: string, ctx: { reason: string; asked?: string }): Promise<LlmOut> {
   const started = Date.now()
-  const r = await ask(SYSTEM, JSON.stringify({ delivery_issue: ctx.reason, we_last_asked: ctx.asked ?? null, message: masked }))
-  const usage: LlmUsage = {
-    inputTokens: r.inputTokens,
-    outputTokens: r.outputTokens,
-    costInr: ((r.inputTokens * USD_PER_MTOK.input + r.outputTokens * USD_PER_MTOK.output) / 1e6) * USD_INR,
-    ms: Date.now() - started,
+  const signal = AbortSignal.timeout(llmConfig.timeoutMs) // one deadline for the primary and the fallback together
+  const user = JSON.stringify({ delivery_issue: ctx.reason, we_last_asked: ctx.asked ?? null, message: masked })
+  const tried: string[] = []
+  for (const p of providers()) {
+    const c = circuit(p)
+    if (c.restUntil > Date.now()) { tried.push(`${p.name}: resting`); continue }
+    try {
+      const r = await ask(p, user, signal)
+      const out = validate(r.out)
+      c.fails = 0
+      const costInr = ((r.inputTokens * p.usdPerMtok[0] + r.outputTokens * p.usdPerMtok[1]) / 1e6) * USD_INR
+      return { ...out, usage: { inputTokens: r.inputTokens, outputTokens: r.outputTokens, costInr, ms: Date.now() - started, reader: p.name } }
+    } catch (e) {
+      const why = failure(e)
+      // A 429 means the free quota is spent: rest at once. Other failures rest after a few in a row.
+      if (why === 'http_429' || ++c.fails >= llmConfig.failsToRest) Object.assign(c, { fails: 0, restUntil: Date.now() + llmConfig.restMs })
+      tried.push(`${p.name}: ${why}`)
+      if (signal.aborted) break
+    }
   }
-  if (!r.out) throw Object.assign(new Error(`model stopped: ${r.stop}`), { usage })
-  // The model's JSON is checked field by field: anything outside the schema is dropped.
-  const out = r.out
-  const d = out.day
-  const day: DayExpr | undefined =
-    d.kind === 'offset' && d.offset >= 0 && d.offset <= 9 ? { kind: 'offset', days: d.offset }
-    : d.kind === 'weekday' && d.weekday >= 0 && d.weekday <= 6 ? { kind: 'weekday', day: d.weekday }
-    : d.kind === 'date' && d.month >= 1 && d.month <= 12 && d.date >= 1 && d.date <= 31 ? { kind: 'date', month: d.month, date: d.date }
+  throw Object.assign(new Error(tried.join('; ') || 'no model configured'), { usage: { ms: Date.now() - started } })
+}
+
+// Model output is untrusted. It must be a JSON object with an intents array; every other field is checked on its
+// own and dropped if it is not one of the allowed values. Unknown intents are dropped too.
+export function validate(raw: unknown): FromModel {
+  const o = typeof raw === 'string' ? JSON.parse(raw.replace(/^\s*```(?:json)?|```\s*$/g, '')) : raw
+  if (!o || typeof o !== 'object' || Array.isArray(o) || !Array.isArray((o as any).intents)) throw new Error('bad_output')
+  const { intents, day: d, slot, language } = o as Record<string, any>
+  const int = (x: unknown, lo: number, hi: number) => Number.isInteger(x) && (x as number) >= lo && (x as number) <= hi
+  const day: DayExpr | undefined = !d || typeof d !== 'object' ? undefined
+    : d.kind === 'offset' && int(d.offset, 0, 9) ? { kind: 'offset', days: d.offset }
+    : d.kind === 'weekday' && int(d.weekday, 0, 6) ? { kind: 'weekday', day: d.weekday }
+    : d.kind === 'date' && int(d.month, 1, 12) && int(d.date, 1, 31) ? { kind: 'date', month: d.month, date: d.date }
     : undefined
   return {
-    intents: out.intents.filter((i) => (INTENTS as readonly string[]).includes(i)),
+    intents: [...new Set(intents.filter((i: unknown) => (INTENTS as readonly unknown[]).includes(i)) as string[])],
     day,
-    slot: (['morning', 'afternoon', 'evening'] as const).find((x) => x === out.slot),
-    language: (['en', 'hinglish', 'hi', 'ta', 'te'] as const).find((x) => x === out.language) ?? null,
-    usage,
+    slot: (['morning', 'afternoon', 'evening'] as const).find((x) => x === slot),
+    language: (['en', 'hinglish', 'hi', 'ta', 'te'] as const).find((x) => x === language) ?? null,
   }
 }
 
@@ -118,28 +142,64 @@ export function merge(rules: Parsed, m: LlmOut): Parsed {
   }
 }
 
-// --- provider: Anthropic, Claude Haiku 5.5 -----------------------------------------------------
-// To switch provider, rewrite this section: the model name, its prices, the key check and ask(), which sends
-// the system prompt and one user message and returns the JSON (matching SCHEMA) with token counts.
-const MODEL = 'claude-haiku-5-5'
-const USD_PER_MTOK = { input: 0.1, output: 0.5 } // Haiku 5.5, prompts under 100K tokens
+// --- providers ---------------------------------------------------------------------------------
+// Any OpenAI-compatible /chat/completions endpoint. Defaults in .env.example: Workers AI (primary), Groq (fallback).
+// Both are free: cost is 0 unless LLM_USD_PER_MTOK ("input,output" USD per million tokens) is set for a paid model.
+type Provider = { name: string; url: string; key: string; model: string; usdPerMtok: [number, number] }
 const USD_INR = Number(process.env.USD_INR ?? 92)
-export const llmName = MODEL
-export const llmEnabled = () => Boolean(process.env.ANTHROPIC_API_KEY)
-// Tests replace fetch to see the exact request body without network.
-export const llmConfig = { fetch: globalThis.fetch as typeof fetch, timeoutMs: Number(process.env.LLM_TIMEOUT_MS ?? 4000) }
-let client: Anthropic | undefined
-
-async function ask(system: string, user: string): Promise<{ out?: Raw; stop: string | null; inputTokens: number; outputTokens: number }> {
-  client ??= new Anthropic({ fetch: (url, init) => llmConfig.fetch(url, init), maxRetries: 0, timeout: llmConfig.timeoutMs })
-  const res = await client.messages.parse({
-    model: MODEL,
-    max_tokens: 300,
-    system,
-    thinking: { type: 'disabled' },
-    output_config: { effort: 'low', format: jsonSchemaOutputFormat(SCHEMA) },
-    messages: [{ role: 'user', content: user }],
+function providers(): Provider[] {
+  return (['LLM', 'LLM_FALLBACK'] as const).flatMap((p) => {
+    const url = process.env[`${p}_BASE_URL`], key = process.env[`${p}_API_KEY`], model = process.env[`${p}_MODEL`]
+    if (!url || !key || !model) return []
+    const price = (process.env[`${p}_USD_PER_MTOK`] ?? '0,0').split(',').map(Number)
+    return [{ name: `${new URL(url).hostname} ${model}`, url: url.replace(/\/+$/, ''), key, model, usdPerMtok: [price[0] || 0, price[1] || 0] }]
   })
-  const ok = res.stop_reason === 'end_turn' && res.parsed_output
-  return { out: ok ? (res.parsed_output as Raw) : undefined, stop: res.stop_reason, inputTokens: res.usage.input_tokens, outputTokens: res.usage.output_tokens }
+}
+export const llmEnabled = () => providers().length > 0
+export const llmName = () => providers().map((p) => p.name).join(', then ') || 'none'
+
+// Circuit breaker, per provider, in memory: after failsToRest failures in a row (or one 429) the provider rests for
+// restMs, so customers are not kept waiting on a model that is down or out of quota.
+// Tests replace fetch to see the exact request body without network.
+export const llmConfig = {
+  fetch: globalThis.fetch as typeof fetch,
+  timeoutMs: Number(process.env.LLM_TIMEOUT_MS ?? 4000),
+  failsToRest: 3,
+  restMs: Number(process.env.LLM_REST_MINUTES ?? 5) * 60_000,
+}
+const circuits = new Map<string, { fails: number; restUntil: number }>()
+function circuit(p: Provider) {
+  if (!circuits.has(p.name)) circuits.set(p.name, { fails: 0, restUntil: 0 })
+  return circuits.get(p.name)!
+}
+export const llmResting = () => providers().every((p) => circuit(p).restUntil > Date.now())
+export const resetCircuits = () => circuits.clear()
+
+function failure(e: unknown) {
+  const err = e as { name?: string; message?: string }
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return 'timeout'
+  if (err instanceof SyntaxError) return 'bad_json'
+  return String(err?.message ?? e).slice(0, 60)
+}
+
+async function ask(p: Provider, user: string, signal: AbortSignal) {
+  const res = await llmConfig.fetch(`${p.url}/chat/completions`, {
+    method: 'POST',
+    signal,
+    headers: { authorization: `Bearer ${p.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: p.model,
+      temperature: 0,
+      max_tokens: 300,
+      ...(p.model.includes('gpt-oss') && { reasoning_effort: 'low' }),
+      response_format: { type: 'json_schema', json_schema: { name: 'parse', strict: true, schema: SCHEMA } },
+      messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }],
+    }),
+  })
+  if (!res.ok) throw new Error(`http_${res.status}`)
+  const j: any = await res.json()
+  const choice = j?.choices?.[0]
+  if (choice?.finish_reason && choice.finish_reason !== 'stop') throw new Error(`stopped_${choice.finish_reason}`)
+  if (choice?.message?.content === undefined) throw new Error('bad_output')
+  return { out: choice.message.content as unknown, inputTokens: Number(j.usage?.prompt_tokens) || 0, outputTokens: Number(j.usage?.completion_tokens) || 0 }
 }

@@ -199,9 +199,17 @@ app.get('/api/metrics', async (c) => {
       count(*) filter (where status = 'opted_out')::int as opted_out
     from c`
   const [{ ndrs }] = await sql`select count(*)::int as ndrs from ndrs where tenant not like 'eval:%' and received_at >= ${since}`
-  const [{ cost }] = await sql`select coalesce(sum((e.data->>'costInr')::numeric), 0)::float8 as cost
+  // Who read each customer message: the rules alone, the model (by provider and model), or the rules after a
+  // failed model call. Cost is the logged model cost: 0 on the free providers.
+  const [{ cost, rules, failed }] = await sql`select coalesce(sum((e.data->>'costInr')::numeric), 0)::float8 as cost,
+      count(*) filter (where e.data->>'source' = 'rules' and not e.data ? 'fallback')::int as rules,
+      count(*) filter (where e.data ? 'fallback')::int as failed
     from events e join conversations c on c.id = e.conversation_id
     where e.type = 'model_parse' and c.tenant not like 'eval:%' and e.at >= ${since}`
+  const models = await sql`select e.data->>'reader' as reader, count(*)::int as messages
+    from events e join conversations c on c.id = e.conversation_id
+    where e.type = 'model_parse' and e.data->>'source' = 'llm' and c.tenant not like 'eval:%' and e.at >= ${since}
+    group by 1 order by 2 desc`
   const byReason = await sql`with c as (${chats()}) select reason_code as reason,
     count(*) filter (where was_contacted)::int as contacted, count(*) filter (where ${rescued})::int as rescued
     from c group by 1 order by 2 desc, 1`
@@ -214,6 +222,7 @@ app.get('/api/metrics', async (c) => {
     medianResolveMinutes: m.median === null ? null : round(Number(m.median)),
     needsHuman: m.needs_human, optedOut: m.opted_out,
     llmCostInr: round(cost), costPerRescueInr: m.rescued ? round(cost / m.rescued) : null,
+    readers: { rules, model: [...models], modelFailedRulesUsed: failed },
     byReason: [...byReason], byOutcome: [...byOutcome],
   })
 })
