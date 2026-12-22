@@ -8,7 +8,7 @@ import type { Lang, Slot } from './lang.ts'
 
 const MODEL = 'claude-haiku-5-5'
 const USD_PER_MTOK = { input: 0.1, output: 0.5 } // Haiku 5.5, prompts under 100K tokens
-const USD_INR = Number(process.env.USD_INR ?? 86)
+const USD_INR = Number(process.env.USD_INR ?? 92)
 
 const INTENTS = ['yes', 'no', 'reschedule', 'want_it', 'pay_online', 'refuse', 'discount', 'opt_out', 'abuse', 'address', 'off_topic'] as const
 const SCHEMA = {
@@ -93,12 +93,15 @@ export async function llmParse(masked: string, ctx: { reason: string; asked?: st
   }
 }
 
-// The model can only add what the rules missed. The address comes from the rules alone (the model
-// never sees it), and rule-found days and slots win. An opt-out only the model saw counts unless the same
-// message also asks for a delivery, online payment or an address change: then we serve that instead.
+// The rules and the model are combined like this. The address comes from the rules alone (the model never
+// sees it) and rule-found days and slots win. Flags are OR-ed, with two limits:
+// - an opt-out only the model saw counts unless the message also asks for delivery, payment or an address change;
+// - a yes only the model saw (customers agree in many ways) counts only if the message has no day, slot,
+//   question or objection, so "fine, but evening?" can never confirm a booking.
 export function merge(rules: Parsed, m: LlmOut): Parsed {
   const has = (i: string) => m.intents.includes(i)
   const no = rules.no || has('no')
+  const objects = ['refuse', 'discount', 'abuse', 'opt_out'].some(has) || rules.refuse || rules.discount || rules.abuse || rules.optOut
   const wantsService = ['reschedule', 'want_it', 'pay_online', 'address'].some(has) || rules.wantIt || rules.payOnline
     || Boolean(rules.day || rules.slot || m.day || m.slot || rules.address.line1 || rules.address.pincode)
   return {
@@ -109,7 +112,8 @@ export function merge(rules: Parsed, m: LlmOut): Parsed {
     refuse: rules.refuse || has('refuse'),
     payOnline: rules.payOnline || has('pay_online'),
     wantIt: rules.wantIt || has('want_it') || (has('reschedule') && !rules.refuse),
-    yes: (rules.yes || has('yes')) && !no,
+    yes: !no && (rules.yes || (has('yes') && !objects && !rules.masked.includes('?')
+      && !(rules.day || rules.slot || m.day || m.slot))),
     no,
     day: rules.day ?? m.day,
     slot: rules.slot ?? m.slot,

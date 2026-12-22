@@ -385,6 +385,16 @@ describe('merging the model with the rules', () => {
     expect(merge(rules('enough now, I will pay online'), model(['opt_out', 'pay_online'])).optOut).toBe(false)
     expect(merge(rules('enough, new address is Flat 4, MG Road, 400050'), model(['opt_out', 'address'])).optOut).toBe(false)
   })
+
+  it('a model-only yes counts only when the message has no day, slot, question or objection', () => {
+    // "that suits" is a yes the rules do not know, so each line below is the model's yes alone.
+    expect(merge(rules('that suits'), model(['yes'])).yes).toBe(true)
+    expect(merge(rules('that suits, evening'), model(['yes'], 'evening')).yes).toBe(false)
+    expect(merge(rules('that suits for thursday'), { ...model(['yes']), day: { kind: 'weekday', day: 4 } }).yes).toBe(false)
+    expect(merge(rules('that suits?'), model(['yes'])).yes).toBe(false)
+    expect(merge(rules('that suits but give me a discount'), model(['yes', 'discount'])).yes).toBe(false)
+    expect(merge(rules('that suits but I never ordered it'), model(['yes', 'refuse'])).yes).toBe(false)
+  })
 })
 
 describe('abuse limits', () => {
