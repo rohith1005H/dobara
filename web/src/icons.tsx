@@ -12,6 +12,7 @@ const PATHS = {
   external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   arrowLeft: 'M19 12H5M11 6l-6 6 6 6',
+  arrowRight: 'M5 12h14M13 6l6 6-6 6',
   bellOff: 'M9 18a3 3 0 0 0 6 0M6 9a6 6 0 0 1 10-4.5M18 10v4l2 3H7M3 3l18 18',
   retry: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
   db: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',

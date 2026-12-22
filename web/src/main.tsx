@@ -7,6 +7,7 @@ import { Console } from './Console.tsx'
 import { Chat } from './Chat.tsx'
 import { Login } from './Login.tsx'
 import { Demo, Settings } from './Pages.tsx'
+import { Tempo } from './Tempo.tsx'
 import './fonts.ts'
 import './styles/base.css'
 import './styles/route.css'
@@ -39,7 +40,11 @@ function Desk({ path, url }: { path: string; url: URL }) {
     <div className="desk">
       <header className="topbar">
         <a className="skip" href="#main">Skip to content</a>
-        <span className="wordmark">NDR Rescue</span>
+        <Link className="wordmark" href="/">
+          <Tempo width={44} />
+          <span className="wordmark-name">Dobara</span>
+          <span className="wordmark-sub">NDR rescue for Dellivery</span>
+        </Link>
         <nav aria-label="Main">
           {NAV.map(([href, label, icon]) => (
             <Link key={href} href={href} aria-current={path === href ? 'page' : undefined}>
@@ -47,10 +52,11 @@ function Desk({ path, url }: { path: string; url: URL }) {
             </Link>
           ))}
         </nav>
-        <button className="btn on-dark" onClick={() => api('/logout', { method: 'POST' }).finally(() => navigate('/login'))}>
+        <button className="btn small" onClick={() => api('/logout', { method: 'POST' }).finally(() => navigate('/login'))}>
           Sign out
         </button>
       </header>
+      <div className="band" />
       <main id="main" tabIndex={-1}>
         {!ready ? (
           <p className="empty">Checking your session…</p>

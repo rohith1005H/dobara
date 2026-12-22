@@ -35,7 +35,7 @@ export function Demo() {
   return (
     <div className="page demo">
       <header className="page-hero">
-        <p className="eyebrow">Try it yourself</p>
+        <p className="caption">Try it yourself</p>
         <h1>Play the customer in a failed delivery</h1>
         <p>
           This creates a real test NDR in the TMS sandbox and opens its chat. You reply as the customer and watch the bot fix
@@ -107,7 +107,7 @@ function DemoRun({ result, onAgain }: { result: { conversationId: string; chatUr
     <div className="page demo-run">
       <header className="run-head">
         <div>
-          <p className="eyebrow">Your demo is running</p>
+          <p className="caption">Your demo is running</p>
           <h1>Reply as the customer on the left. The desk view on the right updates live.</h1>
         </div>
         <div className="run-actions">
@@ -126,7 +126,7 @@ function DemoRun({ result, onAgain }: { result: { conversationId: string; chatUr
             <iframe src={chatHref} title="Customer chat" />
           </div>
           <dl className="try">
-            <dt className="eyebrow">Things to try</dt>
+            <dt className="caption">Things to try</dt>
             {TRY.map(([what, text]) => (
               <dd key={what}><span>{what}</span> <span className="mono">{text}</span></dd>
             ))}
@@ -203,7 +203,7 @@ function BrandForm({ brand }: { brand: Brand }) {
     >
       <h2 id={id}>{brand.brand}</h2>
       <fieldset>
-        <legend className="eyebrow">Tone</legend>
+        <legend className="caption">Tone</legend>
         <div className="segmented">
           {(['friendly', 'formal'] as const).map((t) => (
             <label key={t}>
@@ -214,7 +214,7 @@ function BrandForm({ brand }: { brand: Brand }) {
         </div>
       </fieldset>
       <fieldset>
-        <legend className="eyebrow">Languages</legend>
+        <legend className="caption">Languages</legend>
         <div className="chips">
           {(Object.keys(LANGS) as Lang[]).map((l) => (
             <label key={l} className="chip">
@@ -225,7 +225,7 @@ function BrandForm({ brand }: { brand: Brand }) {
         </div>
       </fieldset>
       <fieldset className="wide">
-        <legend className="eyebrow">The bot may</legend>
+        <legend className="caption">The bot may</legend>
         <div className="chips">
           {(Object.keys(ACTIONS) as Action[]).map((a) => (
             <label key={a} className="chip">
