@@ -8,6 +8,7 @@ import { newState } from '../src/engine.ts'
 import { pollOnce, setHuman, startConversation } from '../src/conversation.ts'
 import { llmConfig, merge } from '../src/llm.ts'
 import { parseRules } from '../src/understand.ts'
+import { LANGS } from '../src/lang.ts'
 import { sql, dbStats } from '../src/db.ts'
 import { spawn } from 'node:child_process'
 
@@ -484,4 +485,27 @@ describe('the process', () => {
     expect(r.code).toBe(0)
     expect(r.out).toContain('stopped')
   }, 30_000)
+})
+
+describe('the output guard', () => {
+  it("does not block the customer's own address when it is read back", async () => {
+    const c = await start({ reason_code: 'ADDRESS_ISSUE' })
+    const confirm = await c.say('Flat 12, Free School Street, near the park, pincode 700016')
+    expect(confirm.join(' ')).toContain('Free School Street')
+    await c.say('ok')
+    expect(fake.writes.map((w) => w.body.line1)).toEqual(['Flat 12, Free School Street'])
+  })
+
+  it('nothing is confirmed unless its confirmation was actually sent', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    const real = LANGS.en.t.confirm
+    LANGS.en.t.confirm = 'Free delivery: {summary}. Reply YES.' // a template that fails the guard
+    try {
+      await c.say('tomorrow evening')
+    } finally {
+      LANGS.en.t.confirm = real
+    }
+    await c.say('ok')
+    expect(fake.writes).toEqual([])
+  })
 })

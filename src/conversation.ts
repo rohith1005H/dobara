@@ -105,6 +105,13 @@ function render(c: Row, lang: Lang, tone: string, s: Say, now: Date): string {
   })
 }
 
+const noAddress = <T extends object>(a: T): T => ({ ...a, line1: '', landmark: '', city: '', pincode: '' })
+function withoutAddress(s: Say): Say {
+  if (!s.vars) return s
+  const summary = s.vars.summary?.map((a) => (a.type === 'address' ? noAddress(a) : a))
+  return { ...s, vars: { ...s.vars, address: s.vars.address && noAddress(s.vars.address), summary } }
+}
+
 // Renders, runs the output guard and stores each message. Returns the texts and whether the guard fired.
 async function sendAgent(c: Row, lang: Lang, says: Say[], now: Date, type = 'message_out') {
   const brand = await brandSettings(c.brand)
@@ -112,8 +119,8 @@ async function sendAgent(c: Row, lang: Lang, says: Say[], now: Date, type = 'mes
   let blocked = false
   for (const s of says) {
     let text = render(c, lang, brand.tone, s, now)
-    // Templates are reviewed; only the restated address carries customer text, so that is what this catches.
-    if (hasPromiseWords(text)) {
+    // Checked without the customer's own address: "Free School Street" is theirs, not our promise.
+    if (hasPromiseWords(render(c, lang, brand.tone, withoutAddress(s), now))) {
       await logEvent(c.id, 'guard_blocked', 'system', null, { template: s.key })
       text = LANGS[lang].t.unsafe
       blocked = true
@@ -279,7 +286,11 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
     }
 
     const { texts, blocked } = await sendAgent(c, lang, says, now)
-    if (blocked) status = 'needs_human'
+    if (blocked) {
+      // The customer may not have seen what they would be agreeing to: nothing stays up for a yes.
+      Object.assign(st, { pending: undefined, asked: undefined })
+      status = 'needs_human'
+    }
     const waiting = ['awaiting_customer', 'active'].includes(status) && texts.length > 0 && !finalising
     await tx`update conversations set state = ${sql.json(st as any)}, status = ${status}, outcome = ${outcome}, language = ${lang},
       address = ${sql.json((patch.address ?? c.address) as any)}, payment_mode = ${patch.payment_mode ?? c.payment_mode},
