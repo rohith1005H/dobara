@@ -74,29 +74,50 @@ export const REASONS: Record<string, string> = {
 // plus backend templates; fonts for Telugu script are already in styles.css.
 export const LANGS = { en: 'English', hinglish: 'Hinglish', hi: 'हिन्दी', ta: 'தமிழ்' } as const
 export type Lang = keyof typeof LANGS
-// Words on the customer chat screen around the messages, by the script the bot writes in.
-// Hinglish customers read the English set. Telugu later: add a `te` entry.
-// Hindi and Tamil wording needs a native speaker's review before the pilot.
+// Words on the customer chat screen around the messages, chosen by the language the bot writes in.
+// `slots` and `answers` are quick replies; they send plain text, exactly as if typed.
+// Telugu later: add a `te` entry. Hindi, Hinglish and Tamil wording needs a native speaker's review.
 export const CHAT_UI = {
   en: {
-    sub: 'Delivery help', intro: 'Messages about your order. Reply STOP to stop them.', placeholder: 'Type a message', send: 'Send',
-    ended: 'This chat has ended. Thank you.', optedOut: 'You stopped messages about this order. We will not message you again.',
+    locale: 'en-IN', sub: 'Delivery update', intro: 'Messages about your order. Reply STOP to stop them.',
+    placeholder: 'Type a message', send: 'Send', today: 'Today', yesterday: 'Yesterday',
+    ended: 'This chat has ended', endedSub: 'Thank you for replying.', optedOut: 'Messages stopped',
+    optedOutSub: 'You will not get more messages from us about this order.',
     notSent: 'Not sent. Tap to try again.', team: 'Support team', typing: 'Typing…',
+    slots: ['Tomorrow morning', 'Tomorrow evening'], answers: ['Yes', 'No'],
+    stop: 'Stop messages', stopAsk: 'Stop all messages about this order?', stopYes: 'Yes, stop them', cancel: 'Keep them',
+  },
+  hinglish: {
+    locale: 'en-IN', sub: 'Delivery update', intro: 'Aapke order ke baare mein messages. Band karne ke liye STOP likhein.',
+    placeholder: 'Message likhein', send: 'Bhejein', today: 'Aaj', yesterday: 'Kal',
+    ended: 'Yeh chat khatam ho gayi', endedSub: 'Jawab dene ke liye dhanyavaad.', optedOut: 'Messages band',
+    optedOutSub: 'Is order ke baare mein hum aapko ab message nahi karenge.',
+    notSent: 'Nahi gaya. Dobara bhejne ke liye tap karein.', team: 'Support team', typing: 'Likh rahe hain…',
+    slots: ['kal subah', 'kal shaam'], answers: ['haan', 'nahi'],
+    stop: 'Messages band karein', stopAsk: 'Is order ke sabhi messages band karein?', stopYes: 'Haan, band karein', cancel: 'Rehne dein',
   },
   hi: {
-    sub: 'डिलीवरी सहायता', intro: 'आपके ऑर्डर के बारे में संदेश। बंद करने के लिए STOP लिखें।', placeholder: 'संदेश लिखें', send: 'भेजें',
-    ended: 'यह चैट समाप्त हो गई है। धन्यवाद।', optedOut: 'आपने इस ऑर्डर के संदेश बंद कर दिए हैं। हम आपको दोबारा संदेश नहीं भेजेंगे।',
+    locale: 'hi-IN', sub: 'डिलीवरी अपडेट', intro: 'आपके ऑर्डर के बारे में संदेश। बंद करने के लिए STOP लिखें।',
+    placeholder: 'संदेश लिखें', send: 'भेजें', today: 'आज', yesterday: 'कल',
+    ended: 'यह चैट समाप्त हो गई', endedSub: 'जवाब देने के लिए धन्यवाद।', optedOut: 'संदेश बंद',
+    optedOutSub: 'इस ऑर्डर के बारे में हम आपको अब संदेश नहीं भेजेंगे।',
     notSent: 'नहीं भेजा गया। फिर से भेजने के लिए टैप करें।', team: 'सहायता टीम', typing: 'लिख रहे हैं…',
+    slots: ['कल सुबह', 'कल शाम'], answers: ['हाँ', 'नहीं'],
+    stop: 'संदेश बंद करें', stopAsk: 'इस ऑर्डर के सभी संदेश बंद करें?', stopYes: 'हाँ, बंद करें', cancel: 'रहने दें',
   },
   ta: {
-    sub: 'டெலிவரி உதவி', intro: 'உங்கள் ஆர்டர் பற்றிய செய்திகள். நிறுத்த STOP என அனுப்பவும்.', placeholder: 'செய்தியை எழுதவும்', send: 'அனுப்பு',
-    ended: 'இந்த உரையாடல் முடிந்தது. நன்றி.', optedOut: 'இந்த ஆர்டர் பற்றிய செய்திகளை நிறுத்திவிட்டீர்கள். இனி உங்களுக்கு செய்தி அனுப்ப மாட்டோம்.',
+    locale: 'ta-IN', sub: 'டெலிவரி தகவல்', intro: 'உங்கள் ஆர்டர் பற்றிய செய்திகள். நிறுத்த STOP என அனுப்பவும்.',
+    placeholder: 'செய்தியை எழுதவும்', send: 'அனுப்பு', today: 'இன்று', yesterday: 'நேற்று',
+    ended: 'இந்த உரையாடல் முடிந்தது', endedSub: 'பதில் அளித்ததற்கு நன்றி.', optedOut: 'செய்திகள் நிறுத்தப்பட்டன',
+    optedOutSub: 'இந்த ஆர்டர் பற்றி இனி உங்களுக்கு செய்தி அனுப்ப மாட்டோம்.',
     notSent: 'அனுப்பப்படவில்லை. மீண்டும் முயல தட்டவும்.', team: 'உதவிக் குழு', typing: 'எழுதுகிறது…',
+    slots: ['நாளை காலை', 'நாளை மாலை'], answers: ['ஆம்', 'இல்லை'],
+    stop: 'செய்திகளை நிறுத்து', stopAsk: 'இந்த ஆர்டர் பற்றிய எல்லா செய்திகளையும் நிறுத்தவா?', stopYes: 'ஆம், நிறுத்து', cancel: 'வேண்டாம்',
   },
-}
+} satisfies Record<Lang, Record<string, string | string[]>>
 
 export const STATUSES: Record<Status, string> = {
-  needs_human: 'Needs human',
+  needs_human: 'Needs a person',
   human: 'Taken over',
   active: 'Active',
   awaiting_customer: 'Waiting on customer',
