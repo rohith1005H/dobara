@@ -11,6 +11,7 @@ import { parseRules } from '../src/understand.ts'
 import { LANGS } from '../src/lang.ts'
 import { sql, dbStats } from '../src/db.ts'
 import { spawn } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
 import { serve } from '@hono/node-server'
 
 const NOW = new Date('2026-12-22T03:30:00Z') // Tue 09:00 IST
@@ -758,14 +759,25 @@ describe('the pages', () => {
     for (const u of new Set([...(await first('/')), ...(await first('/demo')), ...(await first('/settings'))])) expect((await app.request(u, { headers: { cookie } })).status, u).toBe(200)
   })
 
-  it('a browser may keep a page, but only for the session cookie it came with', async () => {
+  it('a browser may keep a page, but only for the session cookie it came with, and the sign-in form only for /login', async () => {
     const cookie = await login(), forged = 'sid=ops.9999999999999.forged'
     for (const [path, sid, desk] of [['/', '', false], ['/', forged, false], ['/', cookie, true], ['/login', cookie, false], ['/chat/some-token', '', true]] as const) {
       const { headers } = await app.request(path, { headers: { cookie: sid } })
-      expect(headers.get('cache-control')).toBe('private, max-age=43200')
+      expect(headers.get('cache-control'), `${path} ${sid}`).toBe(desk || path === '/login' ? 'private, max-age=43200' : 'no-store')
       expect(headers.get('vary')).toMatch(/cookie/i)
       expect(headers.has('link'), `${path} ${sid}`).toBe(desk) // only the sign-in page asks for nothing
     }
+  })
+
+  it('a page knows whether the browser kept it, whatever that browser says', async () => {
+    const script = (await readFile('web/index.html', 'utf8')).match(/<script>([^]*?)<\/script>/)![1]
+    const kept = (visit?: object) => new Function('performance', 'addEventListener', `${script}; return kept()`)({ getEntriesByType: () => (visit ? [visit] : []) }, () => {})
+    expect(kept({ type: 'navigate', transferSize: 0 })).toBe(true) // Chrome, Firefox, and Safari with a large page
+    expect(kept({ type: 'navigate', transferSize: 300 })).toBe(true) // Safari with a small one
+    expect(kept({ type: 'navigate' })).toBe(true) // an old Safari does not say
+    expect(kept({ type: 'navigate', transferSize: 791 })).toBe(false)
+    expect(kept({ type: 'reload', transferSize: 300 })).toBe(false) // or a file that is missing for good would load it for ever
+    expect(kept()).toBe(false)
   })
 
   it('no cache on the way may keep what the API says', async () => {

@@ -91,8 +91,10 @@ const app = (
 )
 // The page may be one that this browser kept from an earlier visit (see src/server.ts). It is there at once, and only now we ask for the newest, which
 // replaces it for the next visit. If that names other files, there has been an update: start over with it, unless somebody is busy with this one already.
-const visit = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-if (visit?.transferSize === 0)
+// kept() is in index.html. Of a kept page Chrome and Firefox say that 0 bytes came over the line, Safari 0 or 300. A page just loaded again never counts as
+// kept, so this cannot go round in circles.
+declare const kept: () => boolean
+if (kept())
   fetch(location.href, { cache: 'no-cache', priority: 'low' }).then(async (r) => {
     const files = (r.ok && (await r.text()).match(/\/assets\/index-[\w-]+\.\w+/g)) || []
     if (files.some((f) => !document.head.innerHTML.includes(f)) && !navigator.userActivation?.hasBeenActive) location.reload()

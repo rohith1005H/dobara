@@ -8,7 +8,10 @@
     <title>Dobara</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23e2082f' d='M0 0h32v32H0z'/%3E%3Cpath fill='%23d9a064' d='M7 8h18v17H7z'/%3E%3Cpath fill='%23854f20' d='M14 8h4v17h-4z'/%3E%3C/svg%3E" />
     <!-- A page kept from before an update may name files that are gone by now: get the new page. -->
-    <script>addEventListener('error', (e) => e.target.matches?.('script, [rel=stylesheet]') && performance.getEntriesByType('navigation')[0]?.transferSize === 0 && location.reload(), true)</script>
+    <script>
+      const kept = () => { const v = performance.getEntriesByType('navigation')[0]; return !!v && v.type !== 'reload' && !(v.transferSize > 300) }
+      addEventListener('error', (e) => e.target.matches?.('script, [rel=stylesheet]') && kept() && location.reload(), true)
+    </script>
   </head>
   <body>
     <div id="root"></div>

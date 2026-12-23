@@ -339,14 +339,15 @@ const FIRST: Record<string, string[]> = {
 }
 // Signed out, every address of the desk is the sign-in page, with its form already in it (door.html, see web/vite.config.ts).
 // A browser may keep the page as long as a session lasts, so that a later visit starts at once; web/src/main.tsx then looks for a newer one.
-// It keeps it for this very session cookie only: signed in or out, the same address is another page.
+// It keeps it for this very session cookie only: signed in or out, the same address is another page. The sign-in form it may keep for /login alone:
+// Safari files an answer under the cookie of the moment it arrives, so whoever signs in quickly could later be handed a form kept for the desk.
 const page = (name: string) => serveStatic({ path: `./web/dist/${name}.html`, precompressed: true })
 const index = page('index'), door = page('door')
 app.get('*', compress(), async (c, next) => {
-  const { path, url } = c.req, chat = path.startsWith('/chat/')
-  c.header('Cache-Control', `private, max-age=${SESSION_HOURS * 3600}`)
+  const { path, url } = c.req, chat = path.startsWith('/chat/'), signedOut = !chat && path !== '/login' && !(await signedIn(c))
+  c.header('Cache-Control', signedOut ? 'no-store' : `private, max-age=${SESSION_HOURS * 3600}`)
   c.header('Vary', 'Cookie')
-  if (!chat && (path === '/login' || !(await signedIn(c)))) return door(c, next)
+  if (signedOut || path === '/login') return door(c, next)
   const first = chat ? [path] : url.includes('?') ? [] : FIRST[path] ?? []
   if (first.length) c.header('Link', first.map((u) => `</api${u}>; rel=preload; as=fetch; crossorigin`).join(', '))
   return index(c, next)
