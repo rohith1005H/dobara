@@ -16,6 +16,7 @@ export type Parsed = {
   refuseReason?: boolean // "it was damaged", "already bought it": a reason for refusing (the engine uses it only in refused chats)
   human: boolean // asks for a person on our side
   maybeOptOut?: boolean // "don't send" and no word of what, or only the model read a "stop": we ask instead of opting out
+  dontSend?: boolean // "don't send" and nothing more: with the order named it is a refusal, without it a maybeOptOut
   guessed?: boolean // set by merge() in llm.ts: the rules found nothing, so all of this is the model's reading
   address: AddressParts
   masked: string // what the model is allowed to see
@@ -44,7 +45,7 @@ const R = {
   yes: union((w) => w.yes), no: union((w) => w.no),
   optOutStrong: union((w) => w.optOutStrong), optOutWeak: union((w) => w.optOutWeak),
   msgNoun: union((w) => w.msgNoun), stopVerb: union((w) => w.stopVerb), notStop: union((w) => w.notStop),
-  sendNeg: union((w) => w.sendNeg), dontDeliver: union((w) => [...w.sendNeg, ...w.comeNeg]), dayRef: union((w) => w.dayRef), orderNoun: union((w) => w.orderNoun),
+  sendNeg: union((w) => w.sendNeg), dontDeliver: union((w) => [...w.sendNeg, ...w.comeNeg]), dayRef: union((w) => w.dayRef), dontReturn: union((w) => w.dontReturn), orderNoun: union((w) => w.orderNoun),
   abuse: union((w) => w.abuse), discount: union((w) => w.discount), refuse: union((w) => w.refuse),
   payOnline: union((w) => w.payOnline), wantIt: union((w) => w.wantIt),
   nearBefore: union((w) => w.nearBefore), nearAfter: union((w) => w.nearAfter), selfPlace: union((w) => w.selfPlace),
@@ -348,14 +349,14 @@ function scanTime(text: string, now: Date) {
     const [, m, d] = istToday(now).split('-').map(Number)
     day = { kind: 'date', month: day.date >= d ? m : (m % 12) + 1, date: day.date }
   }
-  return { day, slot: kept(slots), negSpans, mentioned: both.length > 0, donts: donts.length > 0 }
+  return { day, slot: kept(slots), negSpans, mentioned: both.length > 0, donts }
 }
 // True when a clause says "don't send it" and nothing more: "don't send the same boy" is about something else.
-const FILLER = /^(?:it|us|me|so|then|to|toh|abhi|isliye|please|pls|plz|kindly|na|ji|parcel|order|andi|అండి|దయచేసి|अभी|इसलिए|तो|कृपया|தயவுசெய்து)$/iu
-function saysOnly(text: string, x: Mention<unknown>) {
+const FILLER = /^(?:it|us|me|so|then|to|toh|abhi|isliye|please|pls|plz|kindly|na|ji|andi|అండి|దయచేసి|अभी|इसलिए|तो|कृपया|தயவுசெய்து|the|my|this|that|any ?more|ye|yeh|ab|mera|मेरा|यह|ये|अब|இந்த|என்|ఈ|నా)$/iu
+function saysOnly(text: string, x: { start: number; end: number }) {
   const head = text.slice(0, x.start).split(CLAUSE).at(-1)!
   const tail = text.slice(x.end).replace(/^[\p{L}\p{M}]+/u, '').split(CLAUSE)[0] // a stem's ending first
-  return `${head} ${tail}`.split(/\s+/).filter(Boolean).every((w) => FILLER.test(w))
+  return `${head} ${tail}`.split(/\s+/).filter(Boolean).every((w) => FILLER.test(w) || has(R.orderNoun, w))
 }
 
 // --- address --------------------------------------------------------------------------
@@ -490,23 +491,26 @@ const CUED_HOUR = `(?:${[CUE.preBefore, CUE.preBy, CUE.preAfter, CUE.preAt].map(
 TIME_WORDS = new RegExp([...SLOT_RE, ...DAY_RE.slice(0, 12)].map(([re]) => re.source).concat(TIME_RE.source, TA_TIME_RE.source, CUED_HOUR).join('|'), 'iu')
 
 // --- opt-out --------------------------------------------------------------------------
-// Strong: the whole message is "stop" (with "please" etc.), an explicit phrase ("unsubscribe"), a clause
+// Strong: the whole message, or a whole clause ("STOP, kal mat aana"), is "stop" (with "please" etc.), an explicit phrase ("unsubscribe"), a clause
 // with a messaging word and a stop word ("मैसेज न करें", "message mat karo", "மெசேஜ் அனுப்பாதீங்க").
-// Maybe: "don't send" alone, which can mean the parcel; `aboutParcel` says the message names a day or a reason. "don't stop" and "band mat karo" are removed first, and
+// dontSend: "don't send" alone, which can mean the parcel; `aboutParcel` says the message names a day or a reason. "don't stop" and "band mat karo" are removed first, and
 // "bus stop" has no messaging word, so neither opts out. Weak ("leave me alone"): opt out unless abusive.
 const POLITE = new Set(['please', 'pls', 'plz', 'kindly', 'now', 'sir', 'madam', 'bhai', 'ji', 'yaar', 'just', 'andi', 'అండి'])
-function optOutLevel(text: string, aboutParcel: boolean): 'strong' | 'weak' | 'maybe' | undefined {
+function optOutLevel(text: string, aboutParcel: boolean, service: boolean, wants: boolean): 'strong' | 'weak' | 'maybe' | 'dontSend' | undefined {
   const t = blankAll(R.notStop, text)
-  const words = t.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? []
-  const rest = words.filter((w) => !POLITE.has(w))
-  if (rest.length && rest.every((w) => w === 'stop' || w === 'ஸ்டாப்' || w === 'स्टॉप')) return 'strong'
-  if (has(R.optOutStrong, t)) return 'strong'
+  const isStop = (s: string) => {
+    const rest = (s.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? []).filter((w) => !POLITE.has(w))
+    return rest.length > 0 && rest.every((w) => w === 'stop' || w === 'ஸ்டாப்' || w === 'स्टॉप')
+  }
+  if (isStop(t) || has(R.optOutStrong, t)) return 'strong'
   for (const clause of t.split(CLAUSE)) {
     if (has(R.msgNoun, clause) && has(R.stopVerb, clause)) return 'strong'
     if (has(R.sendNeg, clause) && has(R.msgNoun, clause)) return 'strong'
   }
-  if (has(R.optOutWeak, t)) return 'weak'
-  if (!aboutParcel && t.split(CLAUSE).some((c) => has(R.sendNeg, c) && !has(R.orderNoun, c))) return 'maybe'
+  // "STOP, come tomorrow evening" and "cancel it. stop" ask for two things: we ask which.
+  if (t.split(CLAUSE).flatMap((c) => c.split(/\s[-–—]+\s/)).some(isStop)) return wants ? 'maybe' : 'strong'
+  if (has(R.optOutWeak, t)) return service ? undefined : 'weak' // "stop it at the gate, leave with security tomorrow" is an instruction
+  if (!aboutParcel && !service && t.split(CLAUSE).some((c) => has(R.sendNeg, c) && !has(R.orderNoun, c))) return 'dontSend'
 }
 
 // --- a request for a person ------------------------------------------------------------
@@ -554,30 +558,36 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   const asksFor = humanLevel(text)
   const { parts: address, span } = parseAddress(asksFor ? withoutRequest(text) : text, ctx.city, ctx.asked)
   // Dates and slots are read outside the address, so "Sector 21" or "12/4 MG Road" is not a date.
-  const outside = span ? text.slice(0, span[0]) + ' '.repeat(span[1] - span[0]) + text.slice(span[1]) : text
+  const acts = blankAll(R.dontReturn, text) // "don't send it back" is no "send back" and no "don't send"
+  const outside = span ? acts.slice(0, span[0]) + ' '.repeat(span[1] - span[0]) + acts.slice(span[1]) : acts
   const time = scanTime(spellHours(outside), ctx.now)
   // "நாளை வேண்டாம்" (not tomorrow) and "kal nahi" rule out a day; they are not a refusal or a "no".
-  let intents = text
+  let intents = acts
   for (const [s, e] of time.negSpans) intents = intents.slice(0, Math.max(0, s)) + ' '.repeat(Math.min(e, text.length) - Math.max(0, s)) + intents.slice(Math.min(e, text.length))
   // "I don't want a bot, I want a human" refuses the bot, not the order.
   if (asksFor) intents = intents.split(/(?<=[,.;!?।\n])/).map((c) => (has(R.botWord, c) ? ' '.repeat(c.length) : c)).join('')
-  const refuse = has(R.refuse, intents)
-  const payOnline = has(R.payOnline, text)
-  const wantIt = !refuse && !has(R.unsure, text) && has(R.wantIt, blankAll(R.dontDeliver, text)) // "kya chahiye?" is a question, not "I want it"
-  // A weak "stop" next to a delivery request is an instruction: "stop it at the gate, leave with security tomorrow".
-  const service = Boolean(time.day || time.slot || address.line1 || address.landmark || address.pincode || payOnline || wantIt || has(R.dropOff, text))
   const reason = has(R.busyWord, text)
-  let level = optOutLevel(text, time.mentioned || reason || refuse || has(R.refuseReason, text))
-  if (level !== 'strong' && service) level = undefined
+  const asks = has(R.dontReturn, text) || has(R.wantIt, blankAll(R.dontDeliver, acts))
+  // "Order mat bhejo" with no day, reason or anything else refuses the order. "Not now" ("abhi") is no refusal.
+  const dontSend = !time.mentioned && !reason && !asks && time.donts.some((x) => {
+    const clause = clauseAt(acts, x.start)
+    return has(R.orderNoun, clause) && !/abhi|अभी/i.test(clause) && saysOnly(acts, x)
+  })
+  const refuse = dontSend || has(R.refuse, intents)
+  const payOnline = has(R.payOnline, text)
+  const wantIt = !refuse && !has(R.unsure, text) && asks // "kya chahiye?" is a question, not "I want it"
+  const service = Boolean(time.day || time.slot || address.line1 || address.landmark || address.pincode || payOnline || wantIt || has(R.dropOff, text))
+  const level = optOutLevel(acts, time.mentioned || reason || refuse || has(R.refuseReason, text), service, service || refuse || Boolean(asksFor))
   const no = has(R.no, intents)
   const digit = /^\W*(?:option\s*)?([1-9])\W*$/iu.exec(text)
   return {
     strongOptOut: level === 'strong',
     optOut: level === 'strong' || level === 'weak',
-    maybeOptOut: level === 'maybe',
+    maybeOptOut: level === 'maybe' || level === 'dontSend',
     abuse: has(R.abuse, text),
     discount: has(R.discount, text),
     refuse,
+    dontSend: dontSend || level === 'dontSend',
     payOnline,
     wantIt,
     refuseReason: has(R.refuseReason, text),
@@ -586,7 +596,7 @@ export function parseRules(raw: string, ctx: Context): Parsed {
     no,
     day: time.day,
     slot: time.slot,
-    negatedTime: time.negSpans.length > 0 || (time.donts && reason && !time.mentioned), // "I'm out, don't send now"
+    negatedTime: time.negSpans.length > 0 || (time.donts.length > 0 && reason && !time.mentioned), // "I'm out, don't send now"
     choice: digit ? Number(digit[1]) : undefined,
     address,
     masked: maskForModel(text, span, ctx.name),

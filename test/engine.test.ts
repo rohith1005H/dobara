@@ -211,6 +211,36 @@ describe('message classes', () => {
     expect(keys(p)).toEqual(['ask_change'])
     expect(p.commit).toBeUndefined()
   })
+  it.each(['STOP, kal mat bhejna', 'kal mat aana. STOP', 'please stop, I am busy', 'STOP - do not come', 'ஸ்டாப், நாளைக்கு வராதீங்க', 'STOP, రేపు రాకండి', 'you idiots, STOP',
+    'lose my number, i am done with these pings', 'delete my number', 'please remove my phone number from your list', 'mera number hata do', 'apni list se mera number delete kar do',
+    'मेरा फोन नंबर डिलीट कर दीजिए', 'என் நம்பரை நீக்குங்க', 'en number delete pannunga', 'నా నంబర్ తీసేయండి', 'naa number teeseyandi'])('a STOP clause or "lose my number" opts out at once: %s', (t) => {
+    expect(run([t])[0].commit).toEqual([{ type: 'opt-out' }])
+    expect(run(['tomorrow evening', t])[1].commit).toEqual([{ type: 'opt-out' }])
+  })
+  it.each(['STOP, come tomorrow evening', 'stop. kal shaam bhej do', 'cancel it. stop.'])('STOP next to a request is asked about, also while a proposal waits: %s', (t) => {
+    for (const turns of [[t], ['thursday morning', t]]) {
+      const d = run(turns).at(-1)!
+      expect(keys(d)).toEqual(['ask_opt_out'])
+      expect(d.commit).toBeUndefined()
+      expect(d.state.pending).toBeUndefined()
+    }
+  })
+  it.each(['stop it at the gate, leave with security tomorrow', 'bus stop, near the temple', 'last stop, MG road', 'stop by tomorrow evening', "don't stop, come tomorrow", "don't lose my number",
+    'did you lose my number?', 'delete my number and add the new one 9876543210', 'mera number mat hatao', 'mera number delete mat karna', 'mera number hata ke naya number daal do', 'मेरा नंबर मत हटाओ',
+    'என் நம்பரை நீக்காதீங்க', 'నా నంబర్ తీసేయకండి'])('no stop in it: %s', (t) => {
+    expect(parse(t)).toMatchObject({ optOut: false, maybeOptOut: false })
+  })
+  it.each(['order mat bhejo', 'ye parcel mat bhejna please', "don't send the order", "please don't send it", 'ऑर्डर मत भेजो', 'பார்சல் அனுப்ப வேண்டாம்', 'order anuppadheenga', 'ఆర్డర్ పంపకండి', 'పార్సిల్ పంపొద్దు'])('"%s" refuses the order: confirmed first, and only a yes returns it', (t) => {
+    const [d1, d2, d3] = run([t, t, 'yes'])
+    expect(d1.state.pending).toEqual([{ type: 'rto' }])
+    expect(d1.commit).toBeUndefined()
+    expect(d2.commit).toBeUndefined() // said to "send it back?", it could mean either
+    expect(d3.commit).toEqual([{ type: 'rto' }])
+  })
+  it.each(['kal order mat bhejo', 'order abhi mat bhejo', 'main bahar hoon, order mat bhejo', 'order gate pe mat bhejna', 'parcel dusre address pe mat bhejna', "don't send it with that boy",
+    "don't send the order tomorrow", 'ఆర్డర్ రేపు పంపకండి', 'order wapas mat bhejo', "don't send it back, I want it", 'वापस मत भेजो', 'திருப்பி அனுப்பாதீங்க', 'తిరిగి పంపకండి', 'order mat bhejo, main khud le lunga'])('not a refusal and not a stop: %s', (t) => {
+    expect(parse(t)).toMatchObject({ refuse: false, optOut: false, maybeOptOut: false })
+  })
   it('"done" is a yes, "done with you" and "not done" are not', () => {
     for (const t of ['done', 'Done!', 'ok done', 'done bhai', 'yes done', 'done deal']) expect(parse(t).yes, t).toBe(true)
     for (const t of ['lose my number, i am done with these pings', "i'm done with this", 'so done with you', 'not done yet', 'is it done?', 'we are done here']) expect(parse(t).yes, t).toBe(false)

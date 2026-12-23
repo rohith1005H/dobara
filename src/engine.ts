@@ -62,7 +62,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   let moved = false // they named a day or slot we cannot do, so what we propose is not what they said
   const say: Say[] = m.discount ? [{ key: 'no_promise' }] : []
   // "Don't send" to a proposal is a no to it.
-  const dont = Boolean(m.maybeOptOut && !m.guessed && st.pending)
+  const dont = Boolean(m.maybeOptOut && m.dontSend && st.pending)
   if (!m.human && ((m.maybeOptOut && !dont) || (st.asked === 'opt_out' && m.guessed && m.yes))) return ask('opt_out', { key: 'ask_opt_out' })
   // "kal nahi" while a proposal waits is a no.
   const no = m.no || dont || Boolean(m.negatedTime && st.pending)
@@ -198,7 +198,8 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     // Not compared as JSON text: the stored proposal comes back from jsonb with its keys in another order. The stored
     // one is what we commit, so the payload hash in the idempotency key is the same as for a plain "yes".
     // Nor is anything the model alone read: the same guess twice is not an agreement.
-    if (m.guessed && st.asked === 'confirm' && isDeepStrictEqual(st.pending, actions)) return stuck({ key: 'confirm', vars: { summary: actions } })
+    // To a return, "don't send it" could mean either way, so it needs the yes too.
+    if ((m.guessed || (m.dontSend && !m.yes)) && st.asked === 'confirm' && isDeepStrictEqual(st.pending, actions)) return stuck({ key: 'confirm', vars: { summary: actions } })
     const agrees = !no && !moved && !m.human && (m.yes || !actions.some((x) => x.type === 'reattempt' || x.type === 'address'))
     if (st.asked === 'confirm' && agrees && isDeepStrictEqual(st.pending, actions)) {
       const commit = st.pending
