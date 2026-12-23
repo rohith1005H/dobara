@@ -60,6 +60,12 @@ intents, a day expression, a slot and a language. `merge()` in `src/llm.ts` comb
 is answered with "reply just YES or NO", and a guessed return or day repeated is not an agreement: only words
 the rules read complete a write. In tests models took "maybe" and "देखता हूँ" ("I'll see") for a yes.
 
+**A return needs a yes.** A return cannot be undone, and any refusal word can be misread ("the delivery boy
+refused to come"). So a refusal only proposes the return. "Yes return it" and "haan wapas kar do" agree to
+it; the refusal said again does not. It gets a plain "YES or NO", then the desk takes over and the bot stays
+quiet about it. Days, slots and addresses follow the same rule (`propose()` in `src/engine.ts`). Only online
+payment asked for twice counts as agreed: nothing is paid until the customer uses the link.
+
 ### When the model is asked
 
 Only when the rules are unsure: `rulesUnsure()` in `src/llm.ts` is true when the rules found **none**

@@ -27,6 +27,7 @@ export type State = {
   // Set while a request for a person waits for the desk: what the customer had asked for when we last passed it on.
   // Until the desk takes over or closes the chat it stays needs_human, even after a booking.
   person?: string
+  handed?: Action[] // the proposal they kept repeating without a yes, now with the desk: not asked about again
   booked?: { date: string; slot: Slot }
   done: Action['type'][]
 }
@@ -42,7 +43,7 @@ const ALLOWED_NAME: Record<string, string> = { address: 'address_update', 'payme
 export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, now: Date): Decision {
   const st: State = structuredClone(c.state)
   const d = st.draft
-  const fails = st.fails ?? 0
+  let fails = st.fails ?? 0
   st.fails = 0 // any answer that moves things on resets the count; stuck() raises it
   const reply = (say: Say[], extra: Partial<Decision> = {}): Decision => ({
     say, state: st, ...(st.person !== undefined && { status: 'needs_human' as const, handoff: 'asked' as const }), ...extra })
@@ -64,8 +65,11 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   // "Don't send" to a proposal is a no to it.
   const dont = Boolean(m.maybeOptOut && m.dontSend && st.pending)
   if (!m.human && ((m.maybeOptOut && !dont) || (st.asked === 'opt_out' && m.guessed && m.yes))) return ask('opt_out', { key: 'ask_opt_out' })
-  // "kal nahi" while a proposal waits is a no.
-  const no = m.no || dont || Boolean(m.negatedTime && st.pending)
+  // It was already delivered, or they want an exchange: nothing we can write, the desk takes it.
+  if (m.desk === 'received') { st.person ??= m.desk; return handOver() }
+  if (m.desk) return notAllowed()
+  // "kal nahi" or "I'm not at home" while a proposal waits is a no.
+  const no = m.no || dont || Boolean((m.negatedTime || m.missed) && st.pending)
   let wantIt = m.wantIt, refuse = m.refuse
 
   // An answer to numbered options ("2") becomes what that option stands for.
@@ -129,14 +133,14 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
       return reply([...say, { key: 'ask_change' }])
     }
     if (st.pending) return stuck({ key: 'confirm', vars: { summary: st.pending } })
-    if (wantIt && st.done.includes('rto')) return reply([...say, { key: 'rto_already' }])
+    // A yes, or "when will it come?", after a write: say what is already done instead of asking again.
+    if ((m.yes || wantIt) && st.done.includes('rto')) return reply([...say, { key: 'rto_already' }])
+    if ((m.yes || (wantIt && !m.missed)) && st.booked) return reply([...say, { key: 'already_booked', vars: st.booked }])
     if (wantIt || (m.yes && c.reason === 'CUSTOMER_REFUSED' && !st.done.length)) {
+      if (st.asked === 'day' || st.asked === 'slot' || st.asked === 'choice_slot') return stuck(question()) // "anytime" again
       st.asked = 'day'
       return reply([...say, { key: 'ask_day_slot' }])
     }
-    // A yes right after a write: say what is already done instead of asking again.
-    if (m.yes && st.booked) return reply([...say, { key: 'already_booked', vars: st.booked }])
-    if (m.yes && st.done.includes('rto')) return reply([...say, { key: 'rto_already' }])
     // A bare yes/no with nothing pending writes nothing: ask the open question again.
     if (m.yes || no) return stuck(question())
     if (say.length) return reply(say)
@@ -193,20 +197,24 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   return propose(actions)
 
   function propose(actions: Action[]) {
-    // Agreement that repeats what is waiting ("yes return it", "haan wapas kar do", "yes tomorrow evening") is a yes.
-    // A return or online payment asked for a second time is one too, but a day, slot or address needs the yes itself:
-    // "what time in the evening?" names the same slot. Next to a request for a person the yes is asked for once more.
-    // Not compared as JSON text: the stored proposal comes back from jsonb with its keys in another order. The stored
-    // one is what we commit, so the payload hash in the idempotency key is the same as for a plain "yes".
-    // Nor is anything the model alone read: the same guess twice is not an agreement.
-    // To a return, "don't send it" could mean either way, so it needs the yes too.
-    if ((m.guessed || (m.dontSend && !m.yes)) && st.asked === 'confirm' && isDeepStrictEqual(st.pending, actions)) return stuck({ key: 'confirm', vars: { summary: actions } })
-    const agrees = !no && !moved && !m.human && (m.yes || !actions.some((x) => x.type === 'reattempt' || x.type === 'address'))
-    if (st.asked === 'confirm' && agrees && isDeepStrictEqual(st.pending, actions)) {
-      const commit = st.pending
-      Object.assign(st, { pending: undefined, asked: undefined, draft: {}, seq: st.seq + 1 })
-      return reply(say, { commit })
+    // The same proposal again. With a yes the rules read ("yes return it", "haan wapas kar do") it is agreed. Without one
+    // it is not, however often it is said: we ask for a plain YES or NO, then the desk takes over. Only online payment
+    // asked for twice is agreed: nothing is paid until they use the link. The stored proposal is what we commit, so the
+    // payload hash in the idempotency key is the same as for a plain "yes" (jsonb changes the order of its keys).
+    if (st.asked === 'confirm' && !moved && isDeepStrictEqual(st.pending, actions)) {
+      if (!no && !m.guessed && !m.human && (m.yes || actions.every((x) => x.type === 'payment-mode'))) {
+        const commit = st.pending
+        Object.assign(st, { pending: undefined, asked: undefined, draft: {}, seq: st.seq + 1 })
+        return reply(say, { commit })
+      }
+      if (!m.human) {
+        fails = Math.max(fails, 1) // the full question was asked already
+        if (fails >= 2) st.handed = actions
+        return stuck({ key: 'confirm', vars: { summary: actions } })
+      }
     }
+    if (!m.yes && !m.human && isDeepStrictEqual(st.handed, actions)) { st.fails = fails; return reply(say, { status: 'needs_human', handoff: 'unclear' }) }
+    delete st.handed
     st.pending = actions
     st.asked = 'confirm'
     return reply([...say, { key: 'confirm', vars: { summary: actions } }])

@@ -3,6 +3,7 @@ import { serve } from '@hono/node-server'
 import { app } from './server.ts'
 import { migrate } from './db.ts'
 import { checkFeed, startBackground, stopBackground } from './conversation.ts'
+import { parseRules } from './understand.ts'
 
 // Secrets that must survive restarts in production: a new SESSION_SECRET logs the desk out, a new
 // EVAL_KEY_SECRET makes stored eval keys unreadable. Neither may change while the app is live.
@@ -26,6 +27,9 @@ const watch = () => { polling = polling.then(() => checkFeed()).catch((e) => con
 const watching = Boolean(process.env.TMS_API_KEY) && process.env.FEED_WATCH !== '0'
 if (watching) watch() // the first check after a start reads the feed (cap and 48-hour rule apply)
 const feedTimer = watching ? setInterval(watch, Number(process.env.FEED_CHECK_MINUTES ?? 4) * 60_000) : undefined
+
+// The word patterns are compiled on first use (once per kind of script), so a customer's first message need not wait for it.
+for (const text of ['kal', 'kal', 'நாளை', 'நாளை']) parseRules(text, { city: '', brand: '', name: '', now: new Date() })
 
 const port = Number(process.env.PORT ?? 3000)
 const server = serve({ fetch: app.fetch, port }, () => console.log(`listening on :${port}`))

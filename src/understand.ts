@@ -16,6 +16,8 @@ export type Parsed = {
   refuseReason?: boolean // "it was damaged", "already bought it": a reason for refusing (the engine uses it only in refused chats)
   human: boolean // asks for a person on our side
   maybeOptOut?: boolean // "don't send" and no word of what, or only the model read a "stop": we ask instead of opting out
+  missed?: boolean // "nobody came", "not at home"
+  desk?: 'received' | 'exchange' // "it was already delivered", "I want an exchange": only the desk can help
   dontSend?: boolean // "don't send" and nothing more: with the order named it is a refusal, without it a maybeOptOut
   guessed?: boolean // set by merge() in llm.ts: the rules found nothing, so all of this is the model's reading
   address: AddressParts
@@ -31,21 +33,34 @@ type W = (typeof all)[number]['words']
 // bounded, a trailing virama is dropped ("ஆன்லைன்" matches "ஆன்லைனில்", "ఆఫీస్" matches "ఆఫీసులో"), and so is a
 // final "ம்" or "ం" on longer words ("மதியம்" matches "மதியத்துல", "సాయంత్రం" matches "సాయంత్రానికి").
 // Latin words, romanised Tamil and Telugu included, are bounded on both sides.
-function rx(source: string, suffixes: boolean) {
+const START = '(?<![\\p{L}\\p{M}\\p{N}])', END = '(?![\\p{L}\\p{M}\\p{N}])'
+function word(source: string, suffixes: boolean) {
   let s = source.normalize('NFC').replace(/ \?/g, '\\s*').replace(/ /g, '\\s+')
   const stem = suffixes && /[^\x00-\x7f]/.test(source)
   if (stem) s = s.length > 4 && s.endsWith('ம்') ? s.slice(0, -2) : s.length > 3 && s.endsWith('ం') ? s.slice(0, -1) : s.replace(/[\u0BCD\u0C4D]$/, '')
-  return `(?<![\\p{L}\\p{M}\\p{N}])(?:${s})${stem ? '' : '(?![\\p{L}\\p{M}\\p{N}])'}`
+  return { s, stem }
 }
+function rx(source: string, suffixes: boolean) {
+  const { s, stem } = word(source, suffixes)
+  return `${START}(?:${s})${stem ? '' : END}`
+}
+// The boundaries are the slow part to compile, so neighbouring words share them: (?<!x)(?:(?:a|b)(?!x)|stem).
 function union(pick: (w: W) => string[], packs = all) {
-  const parts = packs.flatMap((l) => pick(l.words).map((s) => rx(s, l.suffixes)))
-  return parts.length ? new RegExp(parts.join('|'), 'giu') : /$^/gu
+  const groups: { stem: boolean; words: string[] }[] = []
+  for (const l of packs) for (const w of pick(l.words)) {
+    const { s, stem } = word(w, l.suffixes), last = groups.at(-1)
+    if (last?.stem === stem) last.words.push(s)
+    else groups.push({ stem, words: [s] })
+  }
+  return groups.length ? new RegExp(`${START}(?:${groups.map((g) => `(?:${g.words.join('|')})${g.stem ? '' : END}`).join('|')})`, 'giu') : /$^/gu
 }
 const R = {
   yes: union((w) => w.yes), no: union((w) => w.no),
   optOutStrong: union((w) => w.optOutStrong), optOutWeak: union((w) => w.optOutWeak),
   msgNoun: union((w) => w.msgNoun), stopVerb: union((w) => w.stopVerb), notStop: union((w) => w.notStop),
-  sendNeg: union((w) => w.sendNeg), dontDeliver: union((w) => [...w.sendNeg, ...w.comeNeg]), dayRef: union((w) => w.dayRef), dontReturn: union((w) => w.dontReturn), returnAsked: union((w) => w.returnAsked), orderNoun: union((w) => w.orderNoun),
+  sendNeg: union((w) => w.sendNeg), dontDeliver: union((w) => [...w.sendNeg, ...w.comeNeg]), dayRef: union((w) => w.dayRef), dontReturn: union((w) => w.dontReturn), returnAsked: union((w) => w.returnAsked),
+  missed: union((w) => w.missed), anyDay: union((w) => w.anyDay), received: union((w) => w.received), exchange: union((w) => w.exchange),
+  orderNoun: union((w) => w.orderNoun),
   abuse: union((w) => w.abuse), discount: union((w) => w.discount), refuse: union((w) => w.refuse),
   payOnline: union((w) => w.payOnline), wantIt: union((w) => w.wantIt),
   nearBefore: union((w) => w.nearBefore), nearAfter: union((w) => w.nearAfter), selfPlace: union((w) => w.selfPlace),
@@ -313,7 +328,7 @@ function spellHours(text: string) {
 // After that the last mention wins, so "not tomorrow, day after" and "kal nahi, parso" pick the correction.
 // "Don't send / don't come" rules out the time it stands next to ("kal mat bhejna", "don't send in the morning"), or the
 // last one before it when it says nothing else ("kal bahar hoon, mat bhejna"). `refs` ("that day") can only be ruled out.
-function scanTime(text: string, now: Date) {
+function scanTime(text: string, now: Date, missed: Mention<null>[] = []) {
   const days = longest(DAY_RE.flatMap(([re, f]) => mentions(text, re, f)))
   const slots = longest(slotMentions(text))
   const refs = mentions(text, R.dayRef, () => null)
@@ -332,6 +347,8 @@ function scanTime(text: string, now: Date) {
       && (!CLAUSE.test(text.slice(end, x.start)) || saysOnly(text, x)))
     if (dontBefore) negSpans.push([dontBefore.start, end])
     else if (dontAfter) negSpans.push([start, dontAfter.end])
+    // "Kal ghar pe nahi hu", "aaj koi nahi aaya": the day belongs to the missed visit.
+    else if (missed.some((x) => x.start >= end && x.end <= nextStart && !CLAUSE.test(text.slice(end, x.start)))) negSpans.push([start, end])
     else if (has(R.negPre, before)) negSpans.push([start - before.length - 1, end])
     else if (has(R.negPost, after)) negSpans.push([start, end + after.length + 1])
     else { i = j + 1; continue }
@@ -557,20 +574,21 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   text = fixTypos(text)
   const asksFor = humanLevel(text)
   // "Don't cancel", "I never refused it" and "why was it cancelled?" are no refusal, no "no" and no "don't send".
-  const keeps = has(R.dontReturn, text), about = keeps || has(R.returnAsked, text)
+  const keeps = has(R.dontReturn, text), missed = has(R.missed, text), anyDay = has(R.anyDay, text)
+  const about = keeps || missed || anyDay || [R.returnAsked, R.received, R.exchange].some((re) => has(re, text))
   // Nor are they the house line or landmark we asked for.
   const { parts: address, span } = parseAddress(asksFor ? withoutRequest(text) : text, ctx.city, about ? undefined : ctx.asked)
   // Dates and slots are read outside the address, so "Sector 21" or "12/4 MG Road" is not a date.
   const acts = blankAll(R.returnAsked, blankAll(R.dontReturn, text))
   const outside = span ? acts.slice(0, span[0]) + ' '.repeat(span[1] - span[0]) + acts.slice(span[1]) : acts
-  const time = scanTime(spellHours(outside), ctx.now)
+  const time = scanTime(spellHours(blankAll(R.missed, outside)), ctx.now, mentions(outside, R.missed, () => null))
   // "நாளை வேண்டாம்" (not tomorrow) and "kal nahi" rule out a day; they are not a refusal or a "no".
-  let intents = acts
+  let intents = blankAll(R.missed, acts)
   for (const [s, e] of time.negSpans) intents = intents.slice(0, Math.max(0, s)) + ' '.repeat(Math.min(e, text.length) - Math.max(0, s)) + intents.slice(Math.min(e, text.length))
   // "I don't want a bot, I want a human" refuses the bot, not the order.
   if (asksFor) intents = intents.split(/(?<=[,.;!?।\n])/).map((c) => (has(R.botWord, c) ? ' '.repeat(c.length) : c)).join('')
   const reason = has(R.busyWord, text)
-  const asks = keeps || has(R.wantIt, blankAll(R.dontDeliver, acts))
+  const asks = keeps || missed || anyDay || has(R.wantIt, blankAll(R.dontDeliver, acts))
   // "Order mat bhejo" with no day, reason or anything else refuses the order. "Not now" ("abhi") is no refusal.
   const dontSend = !time.mentioned && !reason && !asks && time.donts.some((x) => {
     const clause = clauseAt(acts, x.start)
@@ -578,7 +596,7 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   })
   const refuse = dontSend || has(R.refuse, intents)
   const payOnline = has(R.payOnline, text)
-  const wantIt = !refuse && asks && (keeps || !has(R.unsure, text)) // "kya chahiye?" is a question, not "I want it"
+  const wantIt = !refuse && asks && (keeps || missed || anyDay || !has(R.unsure, text)) // "kya chahiye?" is a question, not "I want it"
   const refuseReason = !keeps && has(R.refuseReason, text) // "it was late but I never refused it" gives no reason for a return
   const service = Boolean(time.day || time.slot || address.line1 || address.landmark || address.pincode || payOnline || wantIt || has(R.dropOff, text))
   const level = optOutLevel(acts, time.mentioned || reason || refuse || refuseReason, service, service || refuse || Boolean(asksFor))
@@ -595,6 +613,8 @@ export function parseRules(raw: string, ctx: Context): Parsed {
     payOnline,
     wantIt,
     refuseReason,
+    missed,
+    desk: has(R.received, text) ? 'received' : !refuse && has(R.exchange, text) ? 'exchange' : undefined,
     human: asksFor === 'strong' || (asksFor === 'weak' && !service),
     yes: !no && has(R.yes, intents),
     no,

@@ -707,3 +707,84 @@ describe('a cancel or return they say no to, deny or ask about', () => {
     expect(keys(run(["don't cancel it"], { state: { ...newState(), done: ['rto'] } })[0])).toEqual(['rto_already'])
   })
 })
+
+describe('a return needs a yes', () => {
+  const rto = [{ type: 'rto' }]
+  it.each(['cancel it', 'dont want it', 'nahi chahiye', 'no, cancel it', 'delivery boy refused to come', 'my order was cancelled', "don't want to pay cod", 'रिटर्न पॉलिसी क्या है', 'money return karo', 'वापस ले जाओ', 'வேண்டாம்', 'వద్దు', 'order mat bhejo'])(
+    'saying "%s" again is not a yes: a plain YES or NO, then the desk, then quiet', (t) => {
+      for (const reason of ['CUSTOMER_REFUSED', 'CUSTOMER_NOT_REACHABLE']) {
+        const ds = run(Array(6).fill(t), { reason })
+        expect(ds.map(keys)).toEqual([['confirm'], ['confirm_simple'], ['handoff'], [], [], []])
+        expect(ds.every((d) => !d.commit)).toBe(true)
+        expect(ds.slice(2).every((d) => d.status === 'needs_human')).toBe(true)
+        expect(run([t, t, 'yes'], { reason })[2].commit).toEqual(rto)
+      }
+    })
+  it.each([['cancel it', 'yes'], ['cancel it', 'yes return it'], ['return karo', 'haan return karo'], ['cancel kar do', 'cancel kar do'], ['वापस ले जाओ', 'हाँ वापस भेज दो'], ['வேண்டாம்', 'ஆமா திருப்பி அனுப்புங்க'], ['వద్దు', 'అవును, వెనక్కి పంపండి']])('"%s", then "%s" is agreed', (a, b) => {
+    expect(run([a, b])[1].commit).toEqual(rto)
+  })
+  it('after the desk has it, another wish or a yes with the return is still asked about', () => {
+    const three = ['cancel it', 'cancel it', 'cancel it']
+    expect(keys(run([...three, 'tomorrow evening'])[3])).toEqual(['confirm'])
+    expect(run([...three, 'yes'])[3].commit).toBeUndefined()
+    expect(keys(run([...three, 'yes, cancel it'])[3])).toEqual(['confirm'])
+  })
+  it('the same slot again without a yes does not go round for ever; online payment asked for twice is agreed', () => {
+    const ds = run(Array(5).fill('kal shaam'))
+    expect(ds.map(keys)).toEqual([['confirm'], ['confirm_simple'], ['handoff'], [], []])
+    expect(ds.every((d) => !d.commit)).toBe(true)
+    expect(run(['pay online', 'pay online'])[1].commit).toEqual([{ type: 'payment-mode' }])
+  })
+  it.each(['wapas', 'wapis', 'vapas', 'vapis'])('"%s bhej do" is a return', (w) => {
+    expect(parse(`${w} bhej do`)).toMatchObject({ refuse: true, wantIt: false })
+    expect(parse(`${w} mat bhejo`)).toMatchObject({ refuse: false, wantIt: true })
+  })
+})
+
+describe('common messages that got the generic reply', () => {
+  const missed = ['not at home', 'i was not at home', 'nobody came', 'no one came today', 'delivery boy did not come', 'not at home tomorrow', 'koi nahi aaya', 'aaj koi nahi aaya', 'kal koi nahi aaya tha', 'ghar pe nahi hu', 'kal ghar pe nahi hu',
+    'कोई नहीं आया', 'घर पर नहीं हूँ', 'யாரும் வரல', 'வீட்டில இல்ல', 'yaarum varala', 'ఎవరూ రాలేదు', 'ఇంట్లో లేను', 'evaru raledu']
+  const anyDay = ['anytime', 'jaldi bhejo', 'please send it fast', 'where is my order', 'order kab aayega', 'mera order kaha hai', 'when will it come', 'ऑर्डर कब आएगा', 'जल्दी भेजो', 'ஆர்டர் எப்போ வரும்', 'order eppo varum', 'ఆర్డర్ ఎప్పుడు వస్తుంది', 'ఎప్పుడైనా']
+  it.each([...missed, ...anyDay])('they want it, we ask for a day: %s', (t) => {
+    for (const reason of ['CUSTOMER_REFUSED', 'CUSTOMER_NOT_REACHABLE']) {
+      const ds = run([t, t, t, t], { reason })
+      expect(ds.map(keys)).toEqual([['ask_day_slot'], ['ask_day_slot'], ['choice_slot'], ['handoff']])
+      expect(ds.every((d) => !d.commit && !d.state.pending)).toBe(true)
+      expect(keys(run(['send it back', t], { reason })[1])).toEqual(['ask_day_slot'])
+    }
+    expect(parse(t, 'landmark').address).toEqual({})
+  })
+  it('a day they can take it is used, and a cancel next to it is still a refusal', () => {
+    for (const t of ['i am not at home, come tomorrow evening', 'ghar pe nahi hu, kal shaam aana', 'aaj koi nahi aaya, kal shaam bhejo', 'anytime tomorrow evening']) {
+      expect(run([t], { reason: 'CUSTOMER_REFUSED' })[0].state.pending, t).toEqual([{ type: 'reattempt', date: '2026-12-23', slot: 'evening' }])
+    }
+    for (const t of ['nobody came, cancel it', 'ghar pe nahi hu, cancel kar do', 'order kab aayega, nahi chahiye']) expect(run([t])[0].state.pending, t).toEqual([{ type: 'rto' }])
+    expect(keys(run(['kal shaam', 'ghar pe nahi hu'])[1])).toEqual(['ask_change'])
+    expect(keys(run(['Where is the nearest bus stop?'])[0])).toEqual(['off_topic'])
+  })
+  it('asked for the slot, "anytime" gets the slot question; once booked, "when will it come" gets the booking', () => {
+    expect(keys(run(['tomorrow', 'anytime'])[1])).toEqual(['ask_slot'])
+    expect(keys(run(['when will it come'], { state: { ...newState(), done: ['reattempt'], booked: { date: '2026-12-23', slot: 'evening' } } })[0])).toEqual(['already_booked'])
+  })
+  it.each(['mil gaya', 'order mil gaya', 'already delivered', 'it was delivered', 'i already received it', 'मिल गया', 'ஆர்டர் வந்துடுச்சு', 'ఆర్డర్ వచ్చేసింది'])('already has it: the desk looks, told once: %s', (t) => {
+    for (const before of [[], ['tomorrow evening'], ['send it back']]) {
+      const ds = run([...before, t, t], { reason: 'CUSTOMER_REFUSED' }).slice(before.length)
+      expect(ds.map(keys)).toEqual([['human'], []])
+      expect(ds.every((d) => !d.commit && !d.state.pending && d.status === 'needs_human')).toBe(true)
+    }
+  })
+  it.each(['link mil gaya', 'abhi tak nahi mila', 'i have not received it', 'i want it delivered tomorrow', 'not received my order', 'exchange nahi chahiye'])('not that: %s', (t) => expect(parse(t).desk).toBeUndefined())
+  it.each(['exchange karna hai', 'i want to exchange', 'एक्सचेंज करना है'])('an exchange goes to the desk: %s', (t) => {
+    const [d] = run([t], { reason: 'CUSTOMER_REFUSED' })
+    expect(keys(d)).toEqual(['not_allowed'])
+    expect(d).toMatchObject({ status: 'needs_human', handoff: 'not_allowed' })
+  })
+})
+
+it('the longest message we read is parsed fast, whatever it repeats', () => {
+  for (const u of ['cancel nahi ', 'cancel ', 'why did you ', 'why ', 'i have ', ' ', 'a', 'manager se ', 'ghar pe koi ', 'कैंसिल नहीं ', 'கேன்சல் ', 'ఎందుకు ', 'nobody was ', '12/']) {
+    const t = u.repeat(1000).slice(0, 999) + '!'
+    const ms = Math.min(...[1, 2, 3].map(() => { const at = performance.now(); parse(t, 'landmark'); return performance.now() - at }))
+    expect(ms, u).toBeLessThan(150) // about 30 on a laptop; the room is for a busy test machine
+  }
+})
