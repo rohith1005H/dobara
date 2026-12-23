@@ -1,5 +1,5 @@
 // The numbers of the console. How many are rescued is the giant number made of boxes behind the page (see swarm/); here is its caption,
-// the share, the period, and a small sheet with everything else.
+// the share, the same count out of those who replied, the period, and a small sheet with everything else.
 import { useEffect, useRef } from 'react'
 import { rupees, useFetch, REASONS, type Metrics } from './api.ts'
 import { showNumber, useSwarm } from './swarm/host.ts'
@@ -31,6 +31,7 @@ export function Numbers({ range, version, live, onRange }: { range: string; vers
   }, [m, range])
 
   const caption = m && `${count(m.rescued)} of ${count(m.contacted)} ${m.contacted === 1 ? 'delivery' : 'deliveries'} rescued${PERIOD[range] ?? ''}`
+  const replied = m && (m.replied ? `${count(m.rescued)} of ${count(m.replied)} who replied` : 'No replies yet')
   return (
     <section className="numbers" aria-label="Rescued deliveries">
       <div className="numbers-row">
@@ -41,7 +42,9 @@ export function Numbers({ range, version, live, onRange }: { range: string; vers
         <button className="link" popoverTarget="all-numbers">More numbers</button>
         {live === 'polling' && <span role="status">Refreshing every 10 s</span>}
       </div>
-      <h1 className="caption-line" style={{ '--chars': caption?.length ?? 30 } as React.CSSProperties} aria-live="polite">{caption}</h1>
+      <h1 className="caption-line" style={{ '--chars': (caption?.length ?? 30) + (replied?.length ?? 0) * 0.6 + 1 } as React.CSSProperties} aria-live="polite">
+        {caption}{replied && <><span className="sr-only">, </span><small>{replied}</small></>}
+      </h1>
       {error && <p className="inline-error banner" role="alert">The numbers didn’t load. <button className="link" onClick={reload}>Try again</button></p>}
       {m && mode !== 'boxes' && <p className="figure" aria-hidden="true" style={{ '--digits': Math.max(3, String(m.rescued).length) } as React.CSSProperties}>{m.rescued}</p>}
 

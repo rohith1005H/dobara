@@ -167,7 +167,7 @@ async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
     : c.reason_code === 'ADDRESS_ISSUE' && !st.done.includes('address') ? 'address' : undefined
   const rules = parseRules(text, { city: c.city, brand: c.brand, name: c.customer_name, asked, now })
   const flags = (p: Parsed) => ({
-    intents: (['optOut', 'abuse', 'discount', 'refuse', 'payOnline', 'wantIt', 'yes', 'no'] as const).filter((k) => p[k]),
+    intents: (['optOut', 'abuse', 'human', 'discount', 'refuse', 'payOnline', 'wantIt', 'yes', 'no'] as const).filter((k) => p[k]),
     day: p.day, slot: p.slot, address: Object.keys(p.address), language: p.language,
   })
   // The model is a second reader, asked only when the rules found nothing (rulesUnsure in llm.ts). Never while an
@@ -258,6 +258,7 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
     let status: Status = d.status ?? 'active'
     let outcome = d.outcome ?? c.outcome
     const says = [...d.say]
+    let writeFailed = false
     let finalising = false // a write is still with the worker: we are not waiting for the customer
     const patch: Partial<Pick<Row, 'address' | 'payment_mode'>> = {}
 
@@ -280,6 +281,7 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
       Object.assign(patch, after.patch)
       if (after.outcome) outcome = after.outcome === 'rto' || !RESCUED.includes(outcome ?? '') ? after.outcome : outcome
       status = after.status
+      writeFailed ||= status === 'needs_human'
       if (status !== 'resolved') break
     }
     // An address alone does not bring the courier back (the TMS keeps status NDR), so ask for a slot. Not booked unless they give one.
@@ -288,10 +290,12 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
       st.asked = 'day'
     }
 
+    status = keepForDesk(st, status)
+
     const { texts, blocked } = await sendAgent(c, lang, says, now)
-    // Why the desk takes over: the engine says (unclear answers, an action this brand does not allow), else a
+    // Why the desk takes over: the engine says (unclear answers, an action this brand does not allow, asked for), else a
     // blocked reply or a failed write.
-    let handoff: string = d.handoff ?? 'write_failed'
+    let handoff: string = writeFailed ? 'write_failed' : d.handoff ?? 'write_failed'
     if (blocked) {
       handoff = 'output_blocked'
       // The customer may not have seen what they would be agreeing to: nothing stays up for a yes.
@@ -305,12 +309,17 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
       resolved_at = ${status === 'resolved' ? c.resolved_at ?? now : c.resolved_at}
       where id = ${id}`
     if (waiting) remindLater(c.tenant, now)
-    if (status === 'needs_human' && c.status !== 'needs_human') await logEvent(id, 'handoff', 'system', null, { reason: handoff })
+    // A chat the desk already has gets a new reason when the customer first asks for a person, or a write fails.
+    const newReason = c.status !== 'needs_human' || writeFailed || (handoff === 'asked' && c.state.person === undefined)
+    if (status === 'needs_human' && newReason) await logEvent(id, 'handoff', 'system', null, { reason: handoff })
     return texts
   }))
   bus.emit('conversation', id)
   return out
 }
+
+// A customer who asked for a person stays with the desk until it takes over or closes the chat, booked or not.
+const keepForDesk = (st: State, status: Status): Status => (st.person !== undefined && ['active', 'resolved'].includes(status) ? 'needs_human' : status)
 
 // What a finished write means for the customer. Used right after the write and by the worker.
 type WriteResult = { kind: 'ok'; shipment: Shipment } | { kind: 'pending' } | { kind: 'failed'; error: TmsError }
@@ -423,13 +432,13 @@ async function finishLater(id: string, action: Action, r: Exclude<WriteResult, {
     if (action.type === 'opt-out') return
     const quiet = c.status === 'opted_out' || (await isOptedOut(c.tenant, c))
     const { texts } = quiet ? { texts: [] } : await sendAgent(c, c.language, after.say, now)
-    const status = quiet ? c.status : c.status === 'human' ? 'human' : after.status
+    const status = quiet ? c.status : c.status === 'human' ? 'human' : keepForDesk(st, after.status)
     const outcome = after.outcome && (after.outcome === 'rto' || !RESCUED.includes(c.outcome ?? '')) ? after.outcome : c.outcome
     await tx`update conversations set state = ${sql.json(st as any)}, status = ${status}, outcome = ${outcome},
       address = ${sql.json((after.patch?.address ?? c.address) as any)}, payment_mode = ${after.patch?.payment_mode ?? c.payment_mode},
       last_message = ${texts.at(-1) ?? c.last_message}, last_message_at = ${texts.length ? now : c.last_message_at},
       resolved_at = ${status === 'resolved' ? c.resolved_at ?? now : c.resolved_at} where id = ${id}`
-    if (status === 'needs_human' && c.status !== 'needs_human') {
+    if (status === 'needs_human' && after.status === 'needs_human') {
       // GAVE_UP: the TMS never answered after every retry. The desk can requeue it (retry-write).
       const reason = r.kind === 'failed' && r.error.code === 'GAVE_UP' ? 'write_gave_up' : 'write_failed'
       await logEvent(id, 'handoff', 'system', null, { reason, action: action.type })
@@ -555,7 +564,7 @@ export const scheduled = () => ({ outbox: Number.isFinite(outboxWake.at) ? outbo
 // One statement each, so a message being handled at the same moment cannot have its state overwritten.
 export async function setHuman(id: string, on: boolean) {
   const [r] = on
-    ? await sql`update conversations set status = 'human', state = state || jsonb_build_object('beforeHuman', status)
+    ? await sql`update conversations set status = 'human', state = state - 'person' || jsonb_build_object('beforeHuman', status)
         where id = ${id} and status <> 'human' returning id`
     : await sql`update conversations set status = coalesce(state->>'beforeHuman', 'active'), state = state - 'beforeHuman'
         where id = ${id} and status = 'human' returning id`
@@ -580,7 +589,7 @@ export async function humanMessage(id: string, text: string) {
 
 export async function resolveByHuman(id: string, outcome: string | null) {
   const now = clock.now()
-  const [c] = await sql`update conversations set status = 'resolved', outcome = ${outcome}, resolved_at = coalesce(resolved_at, ${now})
+  const [c] = await sql`update conversations set status = 'resolved', outcome = ${outcome}, state = state - 'person', resolved_at = coalesce(resolved_at, ${now})
     where id = ${id} returning id`
   if (!c) throw new HttpError(404, 'NOT_FOUND', 'No such conversation')
   await logEvent(id, 'resolved', 'human', null, { outcome })

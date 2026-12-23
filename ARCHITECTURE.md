@@ -54,7 +54,7 @@ intents, a day expression, a slot and a language. `merge()` in `src/llm.ts` comb
 ### When the model is asked
 
 Only when the rules are unsure: `rulesUnsure()` in `src/llm.ts` is true when the rules found **none**
-of: opt-out, abuse, discount request, refusal or refusal reason, online payment, "I want it", yes,
+of: opt-out, abuse, a request for a person, discount request, refusal or refusal reason, online payment, "I want it", yes,
 no, a day, a slot, a ruled-out time ("not tomorrow"), a numbered choice, or any address part. A
 message with any of these is acted on by the rules alone: the model could only add flags, and the
 free quota (~230 calls a day) is kept for messages the rules could not read at all ("bhaiya dekh
@@ -151,7 +151,7 @@ move the numbers.
 |---|---|
 | `ndrs` | NDRs received (pilot and demo) |
 | `contacted` | Chats where at least one message (opener or reminder) was actually sent |
-| `replied` | Chats where the customer wrote at least once |
+| `replied` | Chats where the customer wrote at least once, counted from the event log over the same chats as `rescued`. Every rescue has a reply, so rescued ÷ replied (shown next to `rescuedPct` on the desk) is never over 100% |
 | `rescued` | Chats with a re-attempt, address or online-payment write the TMS confirmed, that did not end in RTO. An outcome marked by hand on the desk is not a rescue |
 | `rescuedPct` | rescued ÷ contacted × 100 |
 | `medianResolveMinutes` | Over rescued chats: from the NDR's `attempted_at` (else the chat's start) to the first confirming write |
@@ -164,6 +164,13 @@ move the numbers.
 - **Opt-out scope.** Per phone for the pilot. Sandbox NDRs all share one phone (checked: three
   created NDRs had the same number), so for demo and eval tenants it is per AWB, or one STOP would
   silence every later test. An opt-out sent while the desk has the chat is honoured the same way.
+- **Asking for a person.** "Connect me to an agent" or "kisi se baat karao" hands the chat to the desk with
+  reason `asked`. The bot says so once, then stays quiet until the customer writes something it can act
+  on. A day, address or return in the same message is still read and confirmed as usual, never booked on
+  the request alone, and a yes that comes with the request is asked for once more. Unlike other
+  handoffs, the chat stays `needs_human` even after a booking, until the desk takes over or closes it:
+  we said a person will reply. "Call me" counts only when it is not about the courier's visit ("call me
+  before coming") and the message asks for no delivery ("come tomorrow and call me").
 - **After an abuse close, a calm later message is served.** The chat closes politely with the ops
   contact and no write. If the same customer later writes calmly ("sorry, tomorrow evening please"),
   the bot helps them. Refusing a customer who wants their parcel would cost a rescue for no safety gain.

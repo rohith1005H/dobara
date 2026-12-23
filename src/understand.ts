@@ -14,6 +14,7 @@ export type Parsed = {
   negatedTime?: boolean // "not tomorrow", "kal nahi": a day or slot was ruled out
   choice?: number // the whole message is one digit, an answer to numbered options
   refuseReason?: boolean // "it was damaged", "already bought it": a reason for refusing (the engine uses it only in refused chats)
+  human: boolean // asks for a person on our side
   address: AddressParts
   masked: string // what the model is allowed to see
   language: Lang | null
@@ -49,6 +50,7 @@ const R = {
   negPre: union((w) => w.negPre), negPost: union((w) => w.negPost), unsure: union((w) => w.unsure),
   promise: union((w) => w.promise), busyWord: union((w) => w.busyWord), dropOff: union((w) => w.dropOff),
   refuseReason: union((w) => w.refuseReason),
+  human: union((w) => w.human), callMe: union((w) => w.callMe), callCue: union((w) => w.callCue), botWord: union((w) => w.botWord),
 }
 const has = (re: RegExp, s: string) => { re.lastIndex = 0; return re.test(s) }
 // Replaces every match (and the rest of a suffixed word) with spaces, keeping positions.
@@ -487,6 +489,25 @@ function optOutLevel(text: string): 'strong' | 'weak' | undefined {
   if (has(R.optOutWeak, t)) return 'weak'
 }
 
+// --- a request for a person ------------------------------------------------------------
+// Two strengths, like the opt-out. Strong: "connect me to an agent". Weak ("call me"): only in a clause that is not
+// about the courier's visit, and the caller drops it when the message asks for a delivery ("come tomorrow, call me").
+function humanLevel(text: string): 'strong' | 'weak' | undefined {
+  if (has(R.human, text)) return 'strong'
+  if (text.split(CLAUSE).some((c) => has(R.callMe, c) && !has(R.callCue, c))) return 'weak'
+}
+// Cuts the request out, so it is never read as a house line or landmark ("mujhe kisi insaan se baat karni hai").
+// A part with a number may hold the address too, so there only the request and what follows it goes.
+const PART = /(?<=[,.;!?।\n])|(?=\s(?:and|aur|और|also|please|but|lekin|மற்றும்|மேலும்|మరియు|ఇంకా)\s)/iu
+function withoutRequest(text: string) {
+  return text.split(PART).map((p) => {
+    const at = Math.min(...[R.human, R.callMe].map((re) => { re.lastIndex = 0; return re.exec(p)?.index ?? Infinity }))
+    if (at === Infinity) return p
+    const from = /\d/.test(p.slice(0, at)) ? at : 0
+    return p.slice(0, from) + ' '.repeat(p.length - from)
+  }).join('')
+}
+
 // --- the whole message ----------------------------------------------------------------
 export function detectLanguage(text: string): Lang | null {
   if (/[\u0B80-\u0BFF]/.test(text)) return 'ta'
@@ -510,13 +531,16 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   let text = blank(normalize(raw), ctx.brand)
   for (const w of ctx.name.split(/\s+/).filter((x) => x.length >= 3)) text = blank(text, w)
   text = fixTypos(text)
-  const { parts: address, span } = parseAddress(text, ctx.city, ctx.asked)
+  const asksFor = humanLevel(text)
+  const { parts: address, span } = parseAddress(asksFor ? withoutRequest(text) : text, ctx.city, ctx.asked)
   // Dates and slots are read outside the address, so "Sector 21" or "12/4 MG Road" is not a date.
   const outside = span ? text.slice(0, span[0]) + ' '.repeat(span[1] - span[0]) + text.slice(span[1]) : text
   const time = scanTime(spellHours(outside), ctx.now)
   // "நாளை வேண்டாம்" (not tomorrow) and "kal nahi" rule out a day; they are not a refusal or a "no".
   let intents = text
   for (const [s, e] of time.negSpans) intents = intents.slice(0, Math.max(0, s)) + ' '.repeat(Math.min(e, text.length) - Math.max(0, s)) + intents.slice(Math.min(e, text.length))
+  // "I don't want a bot, I want a human" refuses the bot, not the order.
+  if (asksFor) intents = intents.split(/(?<=[,.;!?।\n])/).map((c) => (has(R.botWord, c) ? ' '.repeat(c.length) : c)).join('')
   const refuse = has(R.refuse, intents)
   const payOnline = has(R.payOnline, text)
   const wantIt = !refuse && !has(R.unsure, text) && has(R.wantIt, text) // "kya chahiye?" is a question, not "I want it"
@@ -535,6 +559,7 @@ export function parseRules(raw: string, ctx: Context): Parsed {
     payOnline,
     wantIt,
     refuseReason: has(R.refuseReason, text),
+    human: asksFor === 'strong' || (asksFor === 'weak' && !service),
     yes: !no && has(R.yes, intents),
     no,
     day: time.day,

@@ -126,8 +126,9 @@ memory, per process.
 
 | Feature | Status | Evidence |
 |---|---|---|
-| Rules parser: dates (kal/parso, weekdays, "28 Dec", "28/12", tonight, "after 6"), slots, address, intents in 5 languages (English, Hinglish, Hindi, Tamil, Telugu, plus romanised Tamil and Telugu) | Works | `pnpm eval`: 300/300; `pnpm eval:heldout`: 275/275 (conversations written before the fixes they test; a blind Telugu batch scored 22/24 before its two misses were fixed); `test/engine.test.ts` |
+| Rules parser: dates (kal/parso, weekdays, "28 Dec", "28/12", tonight, "after 6"), slots, address, intents in 5 languages (English, Hinglish, Hindi, Tamil, Telugu, plus romanised Tamil and Telugu) | Works | `pnpm eval`: 314/314; `pnpm eval:heldout`: 275/275 (conversations written before the fixes they test; a blind Telugu batch scored 22/24 before its two misses were fixed); `test/engine.test.ts` |
 | State machine: confirm before write, corrections, "no", multi-intent, mind changes, Sunday / range / past-slot rules | Works | `test/engine.test.ts` |
+| A customer who asks for a person ("connect me to an agent", "kisi se baat karao") is handed to the desk, reason `asked`; a day or address in the same message is kept and confirmed | Works | `test/engine.test.ts`, `test/flow.test.ts`, `pnpm eval` |
 | STOP vs "stop wasting my time", nothing sent after opt-out | Works | `test/engine.test.ts`, `test/flow.test.ts`, eval |
 | TMS client: retries with jitter, Retry-After, per-key limiter, pagination, timeouts | Works | `test/tms.test.ts` |
 | Outbox: same idempotency key on every retry and after a restart; lost response gives exactly one write | Works | `test/tms.test.ts`, `test/flow.test.ts` |

@@ -407,6 +407,11 @@ describe('Telugu', () => {
     expect(te('నా పేరు రమేష్ రెడ్డి').masked).not.toContain('రమేష్')
     expect(te('నా నంబర్ తొమ్మిది ఎనిమిది ఏడు ఆరు ఐదు').masked).toContain('[PHONE]')
   })
+  it('our own words repeated back are a yes, "don\'t confirm" and "is it confirmed?" are not', () => {
+    for (const t of ['కన్ఫర్మ్', 'కన్ఫర్మ్ చేయండి', 'నిర్ధారించండి']) expect(te(t).yes, t).toBe(true)
+    for (const t of ['కన్ఫర్మ్ చేయకండి', 'కన్ఫర్మ్ అయిందా?', 'కన్ఫర్మ్ కాలేదు']) expect(te(t).yes, t).toBe(false)
+    for (const t of ['సెల్లర్‌కు పంపండి', 'విక్రేతకు పంపండి']) expect(te(t), t).toMatchObject({ refuse: true, wantIt: false })
+  })
   it('every Telugu template fills in', () => {
     for (const [k, v] of Object.entries(LANGS.te.t)) expect(v, k).not.toMatch(/\{(?!name|brand|awb|days|amount|greet|question|date|slots|pincode|alt|last|slot|summary|address|line1|landmark|city|link|ops)\w+\}/)
   })
@@ -420,5 +425,132 @@ describe('merging the model with the rules', () => {
     expect(m.slot).toBeUndefined()
     expect(merge(parse('not tomorrow, day after'), model({ day: { kind: 'offset', days: 1 } })).day).toEqual({ kind: 'offset', days: 2 })
     expect(merge(parse('come then'), model({ day: { kind: 'offset', days: 1 } })).day).toEqual({ kind: 'offset', days: 1 })
+  })
+})
+
+describe('a customer who asks for a person', () => {
+  const day = { type: 'reattempt', date: '2026-12-23', slot: 'evening' }
+  it.each([
+    // English
+    'I want to talk to a human', 'can I speak to someone?', 'connect me to an agent', 'Connect me with customer care', 'agent', 'human please', 'real person please',
+    'transfer me to your manager', 'I need to speak with a supervisor', 'let me talk to a real person', "I don't want to talk to a bot", 'I want a human, not a bot',
+    'give me customer care number', 'customer service number?', 'is there any human here?', 'call me', 'please call me back', 'can someone call me', 'why can\'t I speak to a person',
+    'get me a manager', 'no, I want to talk to a person', 'ok connect me to an agent', 'live agent', 'can i chat with a representative',
+    'is anyone there? I want to talk', 'I want to complain to your manager', 'can a person help me instead of this bot',
+    // Hinglish
+    'kisi bande se baat karwao', 'mujhe ek baar call kar lijiye', 'kya koi mujhse baat karega',
+    'mujhe kisi insaan se baat karni hai', 'kisi se baat karao', 'kisi se baat karwa do', 'customer care se baat karni hai', 'manager se baat karao', 'agent se connect karo',
+    'insan se baat krni hai', 'mujhe insaan chahiye', 'koi insaan hai kya', 'mujhe call karo', 'call back karo please', 'phone kijiye', 'customer care ka number do',
+    'kisi aadmi se baat karwaiye', 'meri baat manager se karao', 'manager ko bulao', 'bot se baat nahi karni', 'kya main kisi se baat kar sakta hoon', 'senior se baat karna hai',
+    // Hindi
+    'मुझे किसी इंसान से बात करनी है', 'किसी से बात कराओ', 'कस्टमर केयर से बात करनी है', 'मैनेजर से बात करवाइए', 'मुझे कॉल करो', 'फोन कीजिए', 'एजेंट से बात कराइए',
+    'क्या कोई इंसान मुझसे बात कर सकता है', 'मुझे इंसान चाहिए', 'क्या मैं किसी से बात कर सकता हूँ', 'कस्टमर केयर का नंबर दीजिए', 'agent से बात करनी है',
+    // Tamil
+    'ஒரு மனிதரிடம் பேச வேண்டும்', 'யாரிடமாவது பேச வேண்டும்', 'யார்கிட்டயாவது பேசணும்', 'கஸ்டமர் கேர் கிட்ட பேசணும்', 'மேனேஜர் கிட்ட பேசணும்', 'எனக்கு கால் பண்ணுங்க',
+    'வாடிக்கையாளர் சேவை நம்பர் கொடுங்க', 'agent kitta pesanum', 'yaarkittayavathu pesanum', 'manager kitta pesa venum', 'enakku call pannunga', 'customer care kitta connect pannunga',
+    'நான் ஒருத்தர் கிட்ட பேசணும்', 'நான் யாரிடமாவது பேச முடியுமா', 'இங்க யாராவது மனுஷங்க இருக்கீங்களா',
+    // Telugu
+    'నేను ఎవరితోనైనా మాట్లాడాలి', 'మనిషితో మాట్లాడాలి', 'కస్టమర్ కేర్ తో మాట్లాడాలి', 'మేనేజర్‌తో మాట్లాడించండి', 'నాకు కాల్ చేయండి', 'ఎవరైనా మాట్లాడండి', 'ఏజెంట్ కావాలి',
+    'అసలు మనిషి ఎవరైనా ఉన్నారా', 'కస్టమర్ కేర్ నంబర్ ఇవ్వండి', 'manishi tho matladali', 'evarithonaina matladali', 'manager tho maatladali', 'naaku call cheyandi', 'customer care ki connect cheyandi', 'agent kavali',
+  ])('"%s" is handed to the desk, with nothing written', (t) => {
+    const [d] = run([t])
+    expect(keys(d)).toEqual(['human'])
+    expect(d).toMatchObject({ status: 'needs_human', handoff: 'asked' })
+    expect(d.commit).toBeUndefined()
+    expect(d.state.pending).toBeUndefined()
+  })
+  it.each([
+    'call me before coming', 'call me when you reach', 'call me once you are here', 'please call before delivery', 'give it to the security person', 'give it to the guard',
+    "delivery person didn't come", 'the delivery agent never came', "your agent didn't call me", 'nobody called me', 'why did you not call me', 'the manager will collect it',
+    'give it to the building manager', 'talk to my wife', 'talk to the guard', 'my brother will be home', 'someone will be at home', 'a person will be at the gate',
+    'I want the agent to come', "don't call me", 'I am the manager', 'I was busy talking to someone', 'manager को दे देना', 'customer care said it will come', 'can you deliver to another person', 'I will talk to my husband and tell you',
+    "I can't talk to anyone right now", 'is this a bot?', 'ask the delivery boy to call me',
+    'courier agent ne call nahi kiya', 'ghar pe koi nahi hai', 'mera bhai ghar par hoga', 'meri wife se baat kar lo', 'guard se baat kar lena', 'aane se pehle call karna',
+    'call karke aana', 'pahunch kar phone karo', 'koi aadmi ghar pe nahi hai', 'kisi ne call nahi kiya', 'kisi ko bhi de dena', 'kisi se baat karke batata hoon', 'call mat karo',
+    'agent ko bhejo', 'manager ko de dena', 'main kisi se baat kar raha tha', 'delivery wala aadmi nahi aaya', 'customer care ne bola tha kal aayega', 'jab aao tab call karo',
+    'आने से पहले कॉल करना', 'घर पर कोई नहीं है', 'एजेंट ने कॉल नहीं किया', 'मेरी पत्नी से बात कर लो', 'पहुँचकर फोन करो', 'मेरा भाई घर पर होगा', 'मैनेजर को दे देना',
+    'வரும் முன் கால் பண்ணுங்க', 'வீட்ல யாரும் இல்ல', 'ஏஜென்ட் கால் பண்ணல', 'என் மனைவியிடம் பேசுங்கள்', 'vandhu call pannunga', 'veetla yaarum illa', 'டெலிவரி ஆள் வரல',
+    'వచ్చే ముందు కాల్ చేయండి', 'ఇంట్లో ఎవరూ లేరు', 'ఏజెంట్ కాల్ చేయలేదు', 'మా ఆవిడతో మాట్లాడండి', 'vachaka call cheyandi', 'intlo evaru leru', 'డెలివరీ మనిషి రాలేదు', 'raagaane phone cheyandi',
+  ])('"%s" is not a request for our team', (t) => {
+    expect(parse(t).human).toBe(false)
+  })
+
+  it('opt-out and abuse still win', () => {
+    expect(run(['stop messaging me, I want to talk to a human'])[0]).toMatchObject({ status: 'opted_out', commit: [{ type: 'opt-out' }] })
+    expect(run(['useless bot, connect me to your manager'])[0]).toMatchObject({ status: 'closed', outcome: 'refused_abuse' })
+    expect(run(['connect me to an agent', 'STOP'])[1].status).toBe('opted_out')
+  })
+  it('a day and slot in the same message are kept and confirmed, not booked; the chat stays with the desk to the end', () => {
+    for (const t of ['kal shaam bhej do, aur kisi se baat karao', 'kal shaam bhej do aur kisi se baat karao', 'tomorrow evening please and connect me to an agent',
+      'రేపు సాయంత్రం పంపండి, ఎవరితోనైనా మాట్లాడాలి']) {
+      const [d1, d2] = run([t, 'yes'])
+      expect(keys(d1), t).toEqual(['human', 'confirm'])
+      expect(d1).toMatchObject({ status: 'needs_human', handoff: 'asked' })
+      expect(d1.commit).toBeUndefined()
+      expect(d1.state.pending).toEqual([day])
+      expect(d2.commit).toEqual([day])
+      expect(d2.status).toBe('needs_human')
+    }
+  })
+  it('half an answer is kept too: the missing half is asked for', () => {
+    const ds = run(['kal bhej do aur manager se baat karao', 'shaam'])
+    expect(keys(ds[0])).toEqual(['human', 'ask_slot'])
+    expect(ds[1].state.pending).toEqual([day])
+    expect(ds[1].status).toBe('needs_human')
+  })
+  it('an address in the same message is kept without the request in it', () => {
+    const [d] = run(['Flat 12, MG Road, near SBI bank, 400001, please connect me to an agent'], { reason: 'ADDRESS_ISSUE' })
+    expect(keys(d)).toEqual(['human', 'confirm'])
+    expect(d.state.pending).toEqual([{ type: 'address', line1: 'Flat 12, MG Road', landmark: 'SBI bank', city: 'Mumbai', pincode: '400001' }])
+  })
+  it.each(['line1', 'landmark', 'pincode'] as const)('asked for the %s, the request is not taken as an answer', (asked) => {
+    for (const t of ['mujhe kisi insaan se baat karni hai', 'I want to talk to a human', 'nahi, kisi se baat karao', 'నేను ఎవరితోనైనా మాట్లాడాలి']) {
+      const [d] = run([t], { reason: 'ADDRESS_ISSUE', state: { ...newState(), asked, draft: { line1: 'Flat 9', ...(asked === 'pincode' && { landmark: 'temple' }) } } })
+      expect(keys(d), t).toEqual(['human'])
+      expect(d.state.draft.landmark).toBe(asked === 'pincode' ? 'temple' : undefined)
+    }
+  })
+  it('a return in the same message is confirmed first; a "no" or a reason next to the request is not a return', () => {
+    expect(keys(run(['cancel the order and connect me to a manager'])[0])).toEqual(['human', 'confirm'])
+    expect(keys(run(['no, I want to talk to a person'], { reason: 'CUSTOMER_REFUSED' })[0])).toEqual(['human'])
+    expect(keys(run(['it was damaged, connect me to a manager'], { reason: 'CUSTOMER_REFUSED' })[0])).toEqual(['human'])
+    expect(keys(run(["I don't want a bot, I want a human"], { reason: 'CUSTOMER_REFUSED' })[0])).toEqual(['human'])
+  })
+  it('while a confirmation waits: the request drops it, so a later "ok" books nothing; the day is remembered', () => {
+    const [, d2, d3, d4] = run(['tomorrow evening', 'I want to talk to a human', 'ok', 'evening'])
+    expect(keys(d2)).toEqual(['human'])
+    expect(d2.state.pending).toBeUndefined()
+    expect(d3.commit).toBeUndefined()
+    expect(d3.say).toEqual([])
+    expect(d3.status).toBe('needs_human')
+    expect(d4.state.pending).toEqual([day])
+  })
+  it('a yes with the request does not book: the confirmation is asked once more', () => {
+    const [, d2, d3] = run(['tomorrow evening', 'haan, aur kisi se baat karao', 'haan'])
+    expect(keys(d2)).toEqual(['human', 'confirm'])
+    expect(d2.commit).toBeUndefined()
+    expect(d3.commit).toEqual([day])
+  })
+  it('asking again is answered once, then the bot stays quiet; it never books on repetition', () => {
+    expect(run(Array(4).fill('agent please')).map(keys)).toEqual([['human'], [], [], []])
+    const same = run(Array(6).fill('kal shaam bhej do, aur kisi se baat karao'))
+    expect(same.map(keys)).toEqual([['human', 'confirm'], ['human'], [], [], [], []])
+    expect(same.every((d) => !d.commit && d.status === 'needs_human')).toBe(true)
+    expect(run(Array(4).fill('cancel it, connect me to a manager')).map(keys)).toEqual([['human', 'confirm'], ['human'], [], []])
+  })
+  it('after the bot moved on, asking again is answered again', () => {
+    expect(run(['agent', 'tomorrow evening', 'no, connect me to an agent']).map(keys)).toEqual([['human'], ['confirm'], ['human']])
+  })
+  it('unclear messages after it stay quiet, and a price request still gets its answer', () => {
+    expect(run(['agent', 'hmm', '???']).map(keys)).toEqual([['human'], [], []])
+    expect(keys(run(['refund chahiye, manager se baat karao'])[0])).toEqual(['no_promise', 'human'])
+  })
+  it('an unclear chat already with the desk is told once more when the customer asks for a person', () => {
+    const ds = run(['asdfgh', '???', 'hmm', 'agent please', 'agent please'])
+    expect(ds.slice(2).map(keys)).toEqual([['handoff'], ['human'], []])
+  })
+  it('a request only the model saw counts', () => {
+    const m = merge(parse('koi hai jo sun raha ho'), { intents: ['human'], language: null, usage: { inputTokens: 0, outputTokens: 0, costInr: 0, ms: 0, reader: 'test' } })
+    expect(m.human).toBe(true)
   })
 })

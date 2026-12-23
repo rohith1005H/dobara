@@ -23,13 +23,16 @@ export type State = {
   draft: { date?: string; slot?: Slot; line1?: string; landmark?: string; pincode?: string; prepaid?: boolean }
   pending?: Action[] // proposal waiting for the customer's yes
   seq: number // bumped on every confirmed proposal; part of the idempotency key
+  // Set while a request for a person waits for the desk: what the customer had asked for when we last passed it on.
+  // Until the desk takes over or closes the chat it stays needs_human, even after a booking.
+  person?: string
   booked?: { date: string; slot: Slot }
   done: Action['type'][]
 }
 export type Status = 'awaiting_customer' | 'active' | 'needs_human' | 'human' | 'resolved' | 'closed' | 'opted_out'
 export type Conv = { reason: string; paymentMode: string; city: string; allowed: string[]; state: State }
 // handoff: why the desk takes over when status is needs_human (logged with the handoff event).
-export type Decision = { say: Say[]; state: State; commit?: Action[]; status?: Status; outcome?: string; handoff?: 'unclear' | 'not_allowed' }
+export type Decision = { say: Say[]; state: State; commit?: Action[]; status?: Status; outcome?: string; handoff?: 'unclear' | 'not_allowed' | 'asked' }
 export type PincodeStatus = 'ok' | 'invalid' | 'not_serviceable'
 
 export const newState = (): State => ({ draft: {}, seq: 0, done: [] })
@@ -40,7 +43,8 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   const d = st.draft
   const fails = st.fails ?? 0
   st.fails = 0 // any answer that moves things on resets the count; stuck() raises it
-  const reply = (say: Say[], extra: Partial<Decision> = {}): Decision => ({ say, state: st, ...extra })
+  const reply = (say: Say[], extra: Partial<Decision> = {}): Decision => ({
+    say, state: st, ...(st.person !== undefined && { status: 'needs_human' as const, handoff: 'asked' as const }), ...extra })
 
   // Opt-out beats everything except abuse that never asked us to stop messaging ("stop wasting my time").
   if (m.optOut && (m.strongOptOut || !m.abuse)) {
@@ -70,7 +74,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   if (m.slot) { d.slot = m.slot; news = true }
   const a = m.address
   if (a.line1) { d.line1 = correctLine1(d.line1, a.line1); news = true }
-  if (st.asked === 'landmark' && no && !a.line1 && !a.pincode) { d.landmark = ''; news = true } // "no landmark"
+  if (st.asked === 'landmark' && no && !m.human && !a.line1 && !a.pincode) { d.landmark = ''; news = true } // "no landmark"
   else if (a.landmark) { d.landmark = a.landmark; news = true }
   if (a.pincode) { d.pincode = a.pincode; news = true }
   if (a.badPincode) { delete d.pincode; news = true }
@@ -79,8 +83,19 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   // The customer does not want the order: confirm once, then return it. No arguing.
   // Judged on this message alone, so "cancel it" also works while another proposal waits.
   // In a refused chat a plain "no", or a reason ("it was damaged", "already bought it"), means a return too.
-  const refuses = (refuse || ((no || m.refuseReason) && !st.pending && c.reason === 'CUSTOMER_REFUSED' && !st.done.length))
+  const refuses = (refuse || ((no || m.refuseReason) && !m.human && !st.pending && c.reason === 'CUSTOMER_REFUSED' && !st.done.length))
     && !dayCounts && !m.slot && !a.line1 && !a.pincode && !a.badPincode && !m.payOnline
+  // They ask for a person: the desk gets the chat and we say so. What else the message carries (a day, an address, a
+  // return) is still read and confirmed below. A yes next to it ("haan, aur kisi se baat karao") is asked for once more
+  // instead of booking. Nothing new since the last time: hand over without going round again.
+  if (m.human) {
+    const wish = [d.date, d.slot, d.line1, d.landmark, d.pincode, d.prepaid, refuses].join('|')
+    const again = st.person === wish, agrees = m.yes && st.pending && !news && !refuses
+    st.person = wish
+    if (again || !(news || refuses || agrees)) return handOver()
+    say.push({ key: 'human' })
+    if (agrees) return reply([...say, { key: 'confirm', vars: { summary: st.pending } }])
+  }
   if (refuses) {
     if (st.done.includes('rto')) return reply([...say, { key: 'rto_already' }])
     if (!c.allowed.includes('rto')) return notAllowed()
@@ -176,6 +191,12 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     st.asked = 'confirm'
     return reply([...say, { key: 'confirm', vars: { summary: actions } }])
   }
+  // The proposal is dropped, so an "ok" to "our team will reply" books nothing; the draft stays for a later "evening".
+  // Told once; quiet after that until the chat moves on (fails counts as in stuck).
+  function handOver() {
+    Object.assign(st, { pending: undefined, asked: undefined, fails: 3 })
+    return reply(fails >= 3 && c.state.person !== undefined ? [] : [...say, { key: 'human' }])
+  }
   function ask(what: Asked, s: Say) {
     if (what === c.state.asked) return stuck(s, what) // the same question again, e.g. a second bad pincode
     st.asked = what
@@ -210,7 +231,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   }
   function notAllowed() {
     Object.assign(st, { pending: undefined, asked: undefined, draft: {} })
-    return reply([...say, { key: 'not_allowed' }], { status: 'needs_human', handoff: 'not_allowed' })
+    return reply([...say.filter((s) => s.key !== 'human'), { key: 'not_allowed' }], { status: 'needs_human', handoff: 'not_allowed' })
   }
   function question(): Say {
     if (st.asked === 'slot' && d.date) return { key: 'ask_slot', vars: { date: d.date, slots: validSlots(d.date, now) } }

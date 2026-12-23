@@ -60,6 +60,7 @@ export function describeTry(e: TimelineEvent) {
 // ---- Everything else that happened to the shipment.
 const HANDOFF: Record<string, string> = {
   unclear: 'Couldn’t follow the customer after three tries',
+  asked: 'The customer asked for a person',
   not_allowed: 'The brand doesn’t allow this without a person',
   output_blocked: 'A reply was held back by the safety check',
   write_failed: 'The courier’s system didn’t save the change',
@@ -68,7 +69,7 @@ const HANDOFF: Record<string, string> = {
   unsupported_request: 'Asked for something the bot can’t promise',
 }
 const WANTS: Record<string, string> = {
-  optOut: 'stop messages', opt_out: 'stop messages', abuse: 'abusive message', discount: 'wants a discount', refuse: 'doesn’t want it',
+  optOut: 'stop messages', opt_out: 'stop messages', abuse: 'abusive message', human: 'wants a person', discount: 'wants a discount', refuse: 'doesn’t want it',
   payOnline: 'pay online', wantIt: 'still wants it', yes: 'yes', no: 'no', reschedule: 'another time',
 }
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']

@@ -36,6 +36,11 @@ type Words = {
   busyWord: string[] // "office", "kaam", "வேலை": "in office till 5" = free after 5
   dropOff: string[] // "gate", "guard ko de dena": a delivery instruction, so a "stop" next to it is no opt-out
   refuseReason: string[] // "damaged", "galat size", "ஏற்கனவே வாங்கிட்டேன்": why someone refused (counts only in a refused chat)
+  human: string[] // asks for a person on our side: "connect me to an agent", "kisi se baat karao", "మనిషితో మాట్లాడాలి"
+  // "call me", "phone karo": a request for a person too, unless the message asks for a delivery or the clause is
+  // about the courier's visit (callCue: "call me before coming", "pahunch kar phone karo").
+  callMe: string[]; callCue: string[]
+  botWord: string[] // "I don't want a bot": what they refuse is the bot, not the order
   holidays: Record<string, string[]> // 'MM-DD' -> names ("christmas", "नया साल")
   negPre: string[]; negPost: string[] // "not tomorrow", "kal nahi", "நாளை வேண்டாம்"
   nameIntro: string[] // "my name is", "मेरा नाम": the next words are a name (masked for the model)
@@ -43,6 +48,28 @@ type Words = {
   hours: string[][] // spelled hours, index 0 = one: "paanch baje tak" reads like "5 baje tak"
   promise: string[] // output guard: never allowed in anything the bot sends
 }
+
+// Who a customer means by "a person", per language. "Security person" and "building manager" are not in these lists,
+// so "give it to the guard" stays a delivery instruction.
+const EN_WHO = '(?:(?:a|an|the|your|any|some|one|real|live|actual|human|customer|support|service|care|senior|concerned) )*' +
+  '(?:humans?(?: being)?|person|agents?|executives?|managers?|supervisors?|representatives?|rep|operators?|someone|somebody|anyone|anybody|' +
+  'customer ?(?:care|service|support)|support|help ?(?:desk|line)|team|seniors?)(?! (?:at|in|on|from my) )'
+const EN_STAFF = '(?:(?:a|an|the|your|any|some|one|real|live|actual|customer|support|service|senior) )*' +
+  '(?:humans?(?: being)?|(?:real|live|actual) person|agents?|executive|manager|supervisor|representative|operator|customer ?(?:care|service|support))' +
+  "(?:'s)?(?! (?:to|who|did|came|will|was|is) )"
+const EN_NOT = "(?<!(?:don'?t|do not|didn'?t|did not|never|not|no need to|can'?t|cannot|couldn'?t|no one|nobody) (?:(?:want|need|have) to |wanna )?)"
+const HG_WHO = '(?:insaa?n(?:on)?|inss?an|aa?dmi|vyakti|agent|executive|manager|menager|supervisor|senior|operator|representative|human|person|band[ae]|' +
+  'customer ?(?:care|service|support)|support(?: team)?|helpline|team)'
+// "Talk" as something asked for: "baat karao", "baat karni hai", "baat kar sakta hoon"; not "baat karke batata hoon" or "baat kar lo".
+const HG_TALK = '(?:meri |mujhe |hi |seedha |direct )*(?:baa?t|connect|contact|sampark) (?:k(?:a)?r(?! ?(?:l|chuk|ke|kr|rah|t))\\w*|ho (?:sak|jaye)\\w*)(?! nahi)'
+const HI_WHO = '(?:इंसान|इन्सान|इंसानों|आदमी|व्यक्ति|एजेंट|एजेन्ट|मैनेजर|सुपरवाइज़?र|सीनियर|अधिकारी|एग्ज़?ीक्यूटिव|' +
+  'कस्टमर ?(?:केयर|सर्विस|सपोर्ट)|सपोर्ट(?: टीम)?|टीम|हेल्पलाइन|agent|manager|human|customer ?care|supervisor)'
+const HI_TALK = '(?:मेरी |मुझे |ही |सीधे )*(?:बात|कनेक्ट|संपर्क) (?:कर(?! ?(?:ल|चुक|के|रह|त))\\S*|हो सक\\S*)(?! नहीं)'
+const TA_WHO = '(?:மனித|மனுஷ|ஆள்|ஆளு|ஏஜென்ட்|ஏஜன்ட்|மேனேஜர்|மேலாளர்|அதிகாரி|சூப்பர்வைசர்|சப்போர்ட்|(?:கஸ்டமர்|வாடிக்கையாளர்) ?(?:கேர்|சேவை|சர்வீஸ்)|' +
+  'யாரிடமாவது|யாரிடமாச்சும்|யார் ?கிட்ட|யார்ட்ட|யாராவது|யாராச்சும்|ஒருத்தர் ?(?:கிட்ட|இடம்)|agent|manager|human|customer ?care|supervisor)'
+const TA_WHO_LATIN = '(?:manith?ar\\w*|manush\\w*|yaa?r ?kitt?a\\w*|yaa?r(?:aa?|idamaa?)(?:v[ai]?[dt]h?u|chum)|agent|manager|supervisor|human|person|customer ?(?:care|service)|support)'
+const TE_WHO = '(?:మనిషి|మనుషు|ఏజెంట్|ఏజంట్|మేనేజర్|సూపర్ ?వైజర్|అధికారి|సపోర్ట్|టీమ్|కస్టమర్ ?(?:కేర్|సర్వీస్)|ఎవరితో|ఎవరైనా|ఎవరన్నా|ఎవరినైనా|agent|manager|human|customer ?care|supervisor)'
+const TE_WHO_LATIN = '(?:manishi|manushul|evari ?th?o|evaraina|evaranna|agent|manager|supervisor|human|person|customer ?(?:care|service)|support)'
 
 const en = {
   locale: 'en-IN',
@@ -110,6 +137,15 @@ const en = {
       'not what i ordered', 'too late', '(?:was|came|arrived|is) (?:so |very |too )?late', 'delayed',
       '(?:already )?(?:bought|got|purchased|ordered) (?:it |one )?(?:from )?(?:elsewhere|somewhere else|another (?:site|app|shop|store)|outside|locally|(?:a|the|local) (?:shop|store|market))',
       'already (?:bought|got|purchased) (?:it|one)', 'changed my mind', 'too (?:expensive|costly)'],
+    human: [EN_NOT + '(?:talk|speak|chat|connect|transfer|put|pass|forward|escalate|redirect|hand|complain)(?: (?:me|us|this|it))?(?: (?:directly|through|over))? (?:to|with) ' + EN_WHO,
+      "(?<!(?:don'?t|do not|no) )(?:want|need|give me|get me|prefer|is there|are there) " + EN_STAFF, '(?:real|live|actual|human) (?:human|person|agent|support|being)',
+      '(?:customer ?(?:care|service|support)|help ?line|toll ?free) (?:number|no|contact|phone)', 'escalate (?:this|it)',
+      "(?:don'?t|do not|not|no) (?:want to |wanna |want )?(?:(?:talk|speak|chat)(?:ing)? (?:to|with) )?(?:a |the |this |any )?(?:ro)?bots?",
+      '^(?:please |pls |i want |need )?(?:human|agent|manager|supervisor|executive|representative|operator|customer ?(?:care|service|support))(?: please| pls| plz)?[^\\p{L}\\p{M}]*$',
+      '(?:want|need) to (?:talk|speak)[^\\p{L}\\p{M}]*$', 'can (?:a|any|some) (?:real )?(?:person|human) (?:please )?(?:help|assist|reply|talk|call)'],
+    callMe: [EN_NOT + '(?<!to )(?:call|phone|ring|contact) (?:me|us)', 'call ?back', '(?:some(?:one|body)|any(?:one|body)) (?:to |please )?(?:call|phone|contact) (?:me|us)', 'give me a (?:call|ring)'],
+    callCue: ['before', 'when', 'once', 'if', 'reach\\w*', 'arriv\\w*', 'come', 'coming', 'deliver', 'here', 'driver', 'courier', 'rider', 'delivery (?:boy|guy|man|person|partner|agent)'],
+    botWord: ['(?:ro)?bots?'],
     holidays: { '12-25': ['christmas(?: day)?', 'x-?mas'], '01-01': ["new year'?s?(?: day)?"], '12-31': ["new year'?s? eve"] },
     afterCue: ['after', 'post', 'past'],
     atCue: ['at', 'around', 'about', '@'],
@@ -171,6 +207,7 @@ const en = {
     not_allowed: "Sorry, I can't do that for this order here. I've passed your request to our team.",
     reminder: 'Reminder from {brand}: your order {awb} is waiting. {question}',
     unsafe: "Thanks. I've passed this to our team and they will reply here.",
+    human: "Okay. I've passed your chat to our team and they will reply here.",
     handoff: "Sorry, I couldn't follow that. I've passed your chat to our team and they will reply here.",
     confirm_simple: 'Please reply just YES or NO: {summary}?',
     choice_slot: 'To make it easy: reply 1 for {date} morning, 2 for afternoon, or 3 for evening. Or tell me another day.',
@@ -239,6 +276,12 @@ const hinglish: Pack = {
       'galat (?:saman|samaan|item|size|product|order|colou?r|cheez)', 'late (?:ho gaya|hua|tha|aaya)', 'der se',
       '(?:pehle hi|already) (?:le liya|kharid liya|mil gaya|mangwa liya)', 'bahar se (?:le liya|kharid liya)', '(?:dusri|doosri) jagah se',
       'mehe?nga', 'mann? badal gaya', 'mood badal gaya'],
+    human: ['(?:kisi|koi)(?: (?:aur|bhi|asli|real|bade|acche))*(?: ' + HG_WHO + ')?(?: se| ke saath)? ' + HG_TALK, HG_WHO + ' (?:wal[eo]n? )?(?:se|ke saath) ' + HG_TALK,
+      '(?:meri|hamari) baa?t (?:(?:kisi|' + HG_WHO + ')(?: ' + HG_WHO + ')? se )?kar(?:a|wa|va)\\w*', HG_WHO + ' (?:ko )?(?:chaa?hi?ye|bula\\w*)',
+      'koi (?:insaa?n|human|asli aa?dmi) hai', 'koi (?:\\w+ )?(?:mujh ?se|hum ?se|mere se) baa?t kar(?:e|o|ega| sak\\w*)', 'customer ?(?:care|service|support) ka (?:number|no|num)', '(?:ro)?bot se (?:baa?t )?nahi+'],
+    callMe: ['(?:call|phone|fone)(?: back)? (?:k(?:a)?ro|kare|karein|kariye|kijiye|karna|kar (?:do|dijiye|lijiye|sak\\w*)|kardo|kara\\w*|karwa\\w*|lagao|chaa?hi?ye)(?! (?:mat|nahi))'],
+    callCue: ['pehle', 'pahle', 'phle', 'jab', 'agar', 'aane', 'aana', 'aao', 'aate', 'aa(?:kar|ke)', 'aa (?:jao|kar|ke)', 'p(?:a|o)?h(?:u|o)n?ch\\w*', 'neeche', 'niche', 'delivery (?:boy|wal[aei])'],
+    botWord: [],
     holidays: { '12-25': ['christmas', 'krismas', 'bada din'], '01-01': ['naya saal', 'naye saal', 'new year'] },
     afterCue: ['ke baad', 'ke bad', 'baad', 'se baad'],
     atCue: [],
@@ -298,6 +341,7 @@ const hinglish: Pack = {
     not_allowed: 'Maaf kijiye, yeh yahan nahi ho sakta. Hamne aapki request team ko bhej di hai.',
     reminder: '{brand} se ek reminder: aapka order {awb} abhi bhi aapka intezaar kar raha hai. {question}',
     unsafe: 'Dhanyavaad. Hamne yeh team ko bhej diya hai, woh yahin jawab denge.',
+    human: 'Theek hai. Hamne aapki chat team ko de di hai, woh yahin jawab denge.',
     handoff: 'Maaf kijiye, baat samajh nahi aayi. Hamne aapki chat team ko de di hai, woh yahin jawab denge.',
     confirm_simple: 'Bas HAAN ya NAHI likhein: {summary}?',
     choice_slot: 'Aasaani ke liye: {date} subah ke liye 1, dopahar ke liye 2, ya shaam ke liye 3 likhein. Koi aur din chahiye to bata dijiye.',
@@ -358,6 +402,12 @@ const hi: Pack = {
       'छोड़ (?:देना|दो|दीजिए|दें)', 'रख (?:देना|दो|दीजिए|दें)'],
     refuseReason: ['ख\\u093C?राब', 'टूट\\S*', 'फट(?:ा|ी)', 'ग\\u093C?लत (?:सामान|साइज\\S*|प्रोडक्ट|ऑर्डर|रंग|चीज\\S*)', 'देर से', 'लेट (?:हो|आया)\\S*',
       'पहले ही (?:ले लिया|खरीद लिया|मिल गया|मंगा लिया)', '(?:दूसरी जगह|बाहर) से (?:ले लिया|खरीद लिया)', 'महंगा', 'महँगा', 'मन बदल गया'],
+    human: ['(?:किसी|कोई)(?: (?:और|भी|असली|बड़े))*(?: ' + HI_WHO + ')?(?: से| के साथ)? ' + HI_TALK, HI_WHO + ' (?:से|के साथ) ' + HI_TALK,
+      'मेरी बात (?:(?:किसी|' + HI_WHO + ')(?: ' + HI_WHO + ')? से )?कर(?:ा|वा)\\S*', HI_WHO + ' (?:को )?(?:चाहिए|चाहिये|बुला\\S*)', 'कोई (?:इंसान|इन्सान) है', 'कोई (?:\\S+ )?(?:मुझसे|हमसे) बात कर(?:े|ो|ेगा| सक\\S*)',
+      'कस्टमर ?(?:केयर|सर्विस|सपोर्ट) (?:का )?(?:नंबर|नम्बर)', '(?:बॉट|रोबोट|मशीन) से (?:बात )?नहीं'],
+    callMe: ['(?:कॉल|फ\\u093C?ोन)(?: बैक)? (?:करो|करें|करिए|करिये|करना|कीजिए|कीजिये|कर (?:दो|दीजिए|दें|सक\\S*)|करा\\S*|करवा\\S*|लगाओ|चाहिए)(?! (?:मत|नहीं))'],
+    callCue: ['पहले', 'जब', 'अगर', 'आने', 'आना', 'आओ', 'आकर', 'आते', 'पहु(?:ँ|ं)?च\\S*', 'नीचे', 'डिलीवरी (?:बॉय|वाल\\S*)', 'कूरियर'],
+    botWord: ['बॉट', 'रोबोट'],
     holidays: { '12-25': ['क्रिसमस', 'बड़ा दिन', 'बड़े दिन'], '01-01': ['नया साल', 'नए साल', 'न्यू ईयर'] },
     afterCue: ['के बाद', 'बाद'],
     atCue: [],
@@ -417,6 +467,7 @@ const hi: Pack = {
     not_allowed: 'माफ़ कीजिए, यह यहाँ नहीं हो सकता। हमने आपका अनुरोध अपनी टीम को भेज दिया है।',
     reminder: '{brand} की ओर से याद दिला रहे हैं: आपका ऑर्डर {awb} अभी भी आपका इंतज़ार कर रहा है। {question}',
     unsafe: 'धन्यवाद। हमने यह अपनी टीम को भेज दिया है, वे यहीं जवाब देंगे।',
+    human: 'ठीक है। हमने आपकी बातचीत अपनी टीम को सौंप दी है, वे यहीं जवाब देंगे।',
     handoff: 'माफ़ कीजिए, बात साफ़ नहीं हो पाई। हमने आपकी बातचीत अपनी टीम को सौंप दी है, वे यहीं जवाब देंगे।',
     confirm_simple: 'बस हाँ या नहीं लिखें: {summary}?',
     choice_slot: 'आसानी के लिए: {date} सुबह के लिए 1, दोपहर के लिए 2, या शाम के लिए 3 लिखें। कोई और दिन चाहिए तो बता दीजिए।',
@@ -494,6 +545,12 @@ const ta: Pack = {
       'கிட்ட (?:கொடு|குடு)', 'kitta (?:kudu|kodu)\\w*'],
     refuseReason: ['சேத', 'உடை(?:ந்த|ஞ்ச|ஞ்சு)', 'கிழி(?:ந்த|ஞ்ச)', 'தப்பான', 'தவறான', 'லேட்', 'தாமத', 'ஏற்கனவே (?:வாங்கி|கடையில|வேற)',
       'வேற கடை', 'கடையில வாங்கி', 'விலை அதிக', 'damage aa\\w*', 'late aa\\w*', '(?:already|erkanave) vaang?i\\w*', 'vera kadai\\w*'],
+    human: [TA_WHO + '\\S*(?: \\S+){0,2}? பேச(?!ி|ா|ல)\\S*(?! (?:வேண்டாம்|வேணாம்|விரும்பவில்லை|முடிய(?:ாது|வில்லை|ல)))', '(?:யாராவது|மனுஷங்க|மனிதர்கள்) இருக்கீங்களா', TA_WHO + '\\S*(?: \\S+)? (?:கனெக்ட்|இணை)',
+      '(?:மனிதர்|மனுஷங்க|ஏஜென்ட்|மேனேஜர்|மேலாளர்|கஸ்டமர் ?கேர்) (?:வேண்டும்|வேணும்)', '(?:கஸ்டமர்|வாடிக்கையாளர்) ?(?:கேர்|சேவை|சர்வீஸ்) (?:நம்பர்|எண்)',
+      TA_WHO_LATIN + '(?: \\w+){0,2}? pes(?:anum|avendum|a ve?nd?um|a venum|alaa?ma|a mudiyuma|unga)', TA_WHO_LATIN + '(?: \\w+)? connect pann?\\w*', '(?:agent|manager|human|customer ?care) (?:venum|ve?nd?um)'],
+    callMe: ['(?:கால்|போன்|ஃபோன்) (?:பண்ணு|செய்யுங்க|செய்யவும்|செய்ய முடியுமா)', 'அழையுங்க', 'அழைக்கவும்', '(?:call|phone) pann?(?:unga\\w*|avum|u)', '(?:call|phone) pann?a mudiyuma'],
+    callCue: ['முன்', 'வரும்', 'வந்து', 'வந்த', 'வரப்போ', 'டெலிவரி (?:பாய்|ஆள்)', 'கூரியர்', 'munn?\\w*', 'varum\\w*', 'van[dt]h?\\w*', 'varappo'],
+    botWord: [],
     holidays: { '12-25': ['கிறிஸ்துமஸ்', 'கிறிஸ்மஸ்'], '01-01': ['புத்தாண்டு', 'நியூ இயர்', 'புது வருஷ'] },
     afterCue: ['மேல', 'மேல்', 'மேலே', 'பிறகு', 'அப்புறம்', 'அப்பறம்', 'mela', 'mel', 'appuram', 'apram', 'piragu'],
     atCue: [],
@@ -555,6 +612,7 @@ const ta: Pack = {
     not_allowed: 'மன்னிக்கவும், இதை இங்கே செய்ய முடியாது. உங்கள் கோரிக்கையை எங்கள் குழுவுக்கு அனுப்பியுள்ளேன்.',
     reminder: '{brand} நினைவூட்டல்: உங்கள் ஆர்டர் {awb} காத்திருக்கிறது. {question}',
     unsafe: 'நன்றி. இதை எங்கள் குழுவுக்கு அனுப்பியுள்ளேன், அவர்கள் இங்கே பதில் அளிப்பார்கள்.',
+    human: 'சரி. உங்கள் சாட்டை எங்கள் குழுவுக்கு அனுப்பியுள்ளேன், அவர்கள் இங்கேயே பதில் சொல்வார்கள்.',
     handoff: 'மன்னிக்கவும், எனக்குப் புரியவில்லை. உங்கள் உரையாடலை எங்கள் குழுவிடம் ஒப்படைத்துள்ளேன், அவர்கள் இங்கே பதில் அளிப்பார்கள்.',
     confirm_simple: 'ஆம் அல்லது இல்லை என்று மட்டும் அனுப்புங்கள்: {summary}?',
     choice_slot: 'சுலபமாகப் பதிலளிக்க: {date} காலைக்கு 1, மதியத்துக்கு 2, மாலைக்கு 3 என அனுப்புங்கள். வேறு நாள் வேண்டுமென்றால் சொல்லுங்கள்.',
@@ -576,7 +634,7 @@ const te: Pack = {
   cueFirst: false,
   slots: { morning: 'ఉదయం', afternoon: 'మధ్యాహ్నం', evening: 'సాయంత్రం' },
   words: {
-    yes: ['అవును', 'అవునండి', 'సరే', 'సరేనండి', 'ఓకే', 'అలాగే', 'తప్పకుండా', 'కరెక్ట్', 'హా(?![\\p{L}\\p{M}])',
+    yes: ['అవును', 'అవునండి', 'సరే', 'సరేనండి', 'ఓకే', 'అలాగే', 'తప్పకుండా', 'కరెక్ట్', '(?:కన్ఫర్మ్|నిర్ధార\\S*) (?:చేయండి|చెయ్యండి|చేస్తున్నా)', 'నిర్ధారించండి', '^కన్ఫర్మ్[^\\p{L}\\p{M}]*$', 'హా(?![\\p{L}\\p{M}])',
       'avu?nu', 'avunandi', 'sare', 'sarenandi', 'alaa?ge', 'thappaku?nda', 'ok andi', 'okay andi', 'haa? andi'],
     // "కుదరదు" (not possible) and "వద్దు" (don't want) are refusals of a time when they follow one (see negPost).
     no: ['కాదు', 'లేదు', 'వద్దు', 'తప్పు', 'కుదరదు', 'kaa?du', 'ledu', 'vaddu', 'thappu', 'kudaradu'],
@@ -593,7 +651,7 @@ const te: Pack = {
       'mosam'],
     discount: ['డిస్కౌంట్', 'తగ్గింపు', 'రీఫండ్', 'ఉచిత', 'ఫ్రీ', 'ధర తగ్గించ', '(?:ఛార్జ్|చార్జ్|ఛార్జీ|చార్జీ) లేకుండా', 'క్యాష్ ?బ్యాక్',
       'charge lekunda', 'free ga', 'dhara thaggi\\w*'],
-    refuse: ['ఆర్డర్ (?:చేయలేదు|చెయ్యలేదు|పెట్టలేదు)', 'వద్దు', 'వెనక్కి పంప', 'తిరిగి (?:పంప|ఇచ్చ)', 'రిటర్న్', 'క్యాన్సిల్', 'రద్దు',
+    refuse: ['ఆర్డర్ (?:చేయలేదు|చెయ్యలేదు|పెట్టలేదు)', 'వద్దు', 'వెనక్కి పంప', 'తిరిగి (?:పంప|ఇచ్చ)', '(?:సెల్లర్|విక్రేత)\\S* పంప', 'రిటర్న్', 'క్యాన్సిల్', 'రద్దు',
       'vaddu', 'order (?:cheyy?aledu|pettaledu)', '(?:return|cancel) chey\\w*', 'venakki pamp\\w*', 'thirigi (?:pamp|ichh?)\\w*'],
     payOnline: ['ఆన్ ?లైన్', 'యూపీఐ', 'యుపిఐ', 'లింక్', 'ఫోన్ ?పే', 'గూగుల్ ?పే', 'జీ ?పే', 'పేటీఎం', 'కార్డ్', 'కార్డు',
       'online ?lo', 'online(?:lo)? kad\\w*'],
@@ -629,6 +687,12 @@ const te: Pack = {
       '(?:ki|ku) ivv?andi', 'daggara ivv?andi'],
     refuseReason: ['డ్యామేజ్', 'పాడై', 'విరిగి', 'చిరిగి', 'తప్పు (?:సైజ్|ఐటమ్|వస్తువు|ఆర్డర్)', 'ఆలస్య', 'లేట్', 'ఇప్పటికే కొన్నా', 'బయట కొన్నా',
       'వేరే చోట కొన్నా', 'ధర ఎక్కువ', 'damage ayy?\\w*', 'late ayy?\\w*', '(?:already|ippatike) (?:\\w+ )?konn\\w*', 'bayata konn\\w*'],
+    human: [TE_WHO + '\\S*(?: \\S+){0,2}? (?:మాట్లాడ|మాట్లాడు)(?!ి(?!ం)|ల|క|ొ|వ|ాలని లేదు)\\S*', TE_WHO + '\\S*(?: \\S+)? కనెక్ట్', '(?:మనిషి|ఏజెంట్|మేనేజర్|కస్టమర్ ?కేర్) కావాలి',
+      'కస్టమర్ ?(?:కేర్|సర్వీస్) (?:నంబర్|నెంబర్)', 'ఎవరైనా ఉన్నారా', TE_WHO_LATIN + '\\w*(?: \\w+){0,2}? maa?th?laa?d(?!i\\b|aledu|alenu|akandi|oddu)\\w*',
+      TE_WHO_LATIN + '\\w*(?: \\w+)? connect che\\w*', '(?:agent|manager|human|manishi|customer ?care) kaa?vaa?li'],
+    callMe: ['(?:కాల్|ఫోన్) (?:బ్యాక్ )?(?:చేయండి|చెయ్యండి|చేస్తారా|చేయించ|చేయగలరా|చెయ్యగలరా)', '(?:call|phone)(?: back)? che(?:y|yy)?(?:andi|i|stara|inchandi)'],
+    callCue: ['ముందు', 'ముందే', 'వచ్చ', 'వస్తే', 'రాగానే', 'డెలివరీ (?:బాయ్|అతను)', 'కొరియర్', 'mundu', 'vach\\w*', 'vaste', 'raa?gaa?ne'],
+    botWord: [],
     holidays: { '12-25': ['క్రిస్మస్', 'క్రిస్ట్మస్'], '01-01': ['కొత్త సంవత్సరం', 'న్యూ ఇయర్'] },
     afterCue: ['తర్వాత', 'తరువాత', 'తర్వాతే', 'tarv?aa?ta', 'taruvaa?ta', 'tarwa?tha'],
     atCue: [],
@@ -664,23 +728,23 @@ const te: Pack = {
     too_far: '{last} వరకు మాత్రమే డెలివరీ చేయగలం. బదులుగా {alt} రాగలం.',
     past_day: 'ఆ రోజు గడిచిపోయింది. బదులుగా {alt} రాగలం.',
     slot_passed: 'ఈరోజు {slot} సమయం ఇప్పటికే మొదలైంది. బదులుగా {alt} రాగలం.',
-    confirm: 'దయచేసి నిర్ధారించండి: {summary}. సరైనదైతే అవును అని పంపండి, లేదా ఏమి మార్చాలో చెప్పండి.',
+    confirm: 'దయచేసి కన్ఫర్మ్ చేయండి: {summary}. సరైనదైతే అవును అని పంపండి, లేదా ఏమి మార్చాలో చెప్పండి.',
     p_reattempt: '{date} {slot} డెలివరీ',
     p_address: 'కొత్త అడ్రస్ {address}',
     p_prepaid: 'క్యాష్ బదులు ఆన్‌లైన్ చెల్లింపు',
-    p_rto: 'డెలివరీ రద్దు చేసి ఆర్డర్‌ను విక్రేతకు తిరిగి పంపడం',
+    p_rto: 'డెలివరీ రద్దు చేసి ఆర్డర్‌ను సెల్లర్‌కు తిరిగి పంపడం',
     addr: '{line1}, {landmark} దగ్గర, {city} {pincode}',
     addr_nolm: '{line1}, {city} {pincode}',
     done_reattempt: 'పూర్తయింది. మీ డెలివరీ {date}, {slot} సమయానికి షెడ్యూల్ అయింది.',
-    done_address: 'పూర్తయింది. మీ అడ్రస్ ఇలా మార్చబడింది: {address}.',
+    done_address: 'పూర్తయింది. మీ అడ్రస్ ఇలా మార్చాము: {address}.',
     done_prepaid: 'పూర్తయింది. దయచేసి ఈ లింక్ ద్వారా చెల్లించండి: {link}',
-    done_rto: 'పూర్తయింది. ఆర్డర్ విక్రేతకు తిరిగి వెళ్తుంది, ఇంకోసారి డెలివరీ ప్రయత్నం ఉండదు.',
+    done_rto: 'పూర్తయింది. ఆర్డర్ సెల్లర్‌కు తిరిగి వెళ్తుంది, ఇంకోసారి డెలివరీ ప్రయత్నం ఉండదు.',
     done_optout: 'సరే, ఈ ఆర్డర్ గురించి ఇకపై మీకు మా నుండి మెసేజ్‌లు రావు.',
-    finalising: 'ధన్యవాదాలు. కొరియర్‌తో దీన్ని ఖరారు చేస్తున్నాం, నిర్ధారణ అయిన వెంటనే ఇక్కడ మెసేజ్ పంపుతాం.',
+    finalising: 'ధన్యవాదాలు. కొరియర్‌తో దీన్ని ఖరారు చేస్తున్నాం, కన్ఫర్మ్ అయిన వెంటనే ఇక్కడ మెసేజ్ పంపుతాం.',
     write_failed: 'క్షమించండి, కొరియర్ సిస్టమ్ దీన్ని అంగీకరించలేదు. మా టీమ్ దీన్ని పరిశీలించి మిమ్మల్ని సంప్రదిస్తుంది.',
     already_booked: 'మీ డెలివరీ ఇప్పటికే {date}, {slot} సమయానికి షెడ్యూల్ అయింది.',
-    already_prepaid: 'ఈ ఆర్డర్ ఇప్పటికే ఆన్‌లైన్ చెల్లింపుకు మార్చబడింది.',
-    rto_already: 'ఈ ఆర్డర్ ఇప్పటికే విక్రేతకు తిరిగి వెళ్తోంది. ఏదైనా మారితే మా టీమ్ మిమ్మల్ని సంప్రదిస్తుంది.',
+    already_prepaid: 'ఈ ఆర్డర్‌ను ఇప్పటికే ఆన్‌లైన్ చెల్లింపుకు మార్చాము.',
+    rto_already: 'ఈ ఆర్డర్ ఇప్పటికే సెల్లర్‌కు తిరిగి వెళ్తోంది. ఏదైనా మారితే మా టీమ్ మిమ్మల్ని సంప్రదిస్తుంది.',
     no_promise: 'క్షమించండి, ఈ ఆర్డర్ ధర లేదా చెల్లింపు నిబంధనలను నేను మార్చలేను. కొత్త డెలివరీ రోజు ఏర్పాటు చేయగలను, లేదా మీకు వద్దనుకుంటే ఆర్డర్‌ను తిరిగి పంపగలను.',
     off_topic: 'మీ {brand} ఆర్డర్ డెలివరీ విషయంలో మాత్రమే నేను సహాయం చేయగలను. {question}',
     abuse: 'ఇబ్బందికి క్షమించండి. నేను ఇక్కడితో ఆపుతున్నాను. సహాయం కావాలంటే మా సపోర్ట్ టీమ్‌ను {ops} లో సంప్రదించండి.',
@@ -688,6 +752,7 @@ const te: Pack = {
     not_allowed: 'క్షమించండి, ఈ ఆర్డర్ కోసం ఇది ఇక్కడ చేయలేను. మీ అభ్యర్థనను మా టీమ్‌కు పంపాను.',
     reminder: '{brand} నుండి రిమైండర్: మీ ఆర్డర్ {awb} వేచి ఉంది. {question}',
     unsafe: 'ధన్యవాదాలు. దీన్ని మా టీమ్‌కు పంపాను, వారు ఇక్కడే జవాబు ఇస్తారు.',
+    human: 'సరే. మీ చాట్‌ను మా టీమ్‌కు పంపాను, వాళ్లు ఇక్కడే రిప్లై ఇస్తారు.',
     handoff: 'క్షమించండి, నాకు సరిగ్గా అర్థం కాలేదు. మీ చాట్‌ను మా టీమ్‌కు అప్పగించాను, వారు ఇక్కడే జవాబు ఇస్తారు.',
     confirm_simple: 'దయచేసి అవును లేదా కాదు అని మాత్రమే పంపండి: {summary}?',
     choice_slot: 'సులువుగా ఉండేందుకు: {date} ఉదయానికి 1, మధ్యాహ్నానికి 2, సాయంత్రానికి 3 పంపండి. వేరే రోజు కావాలంటే చెప్పండి.',

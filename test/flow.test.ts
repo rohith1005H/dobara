@@ -5,7 +5,7 @@ import { app, resetLimits } from '../src/server.ts'
 import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers, scheduled, startBackground, stopBackground } from '../src/conversation.ts'
 import { tmsConfig } from '../src/tms.ts'
 import { newState } from '../src/engine.ts'
-import { checkFeed, resetFeed, setHuman, startConversation } from '../src/conversation.ts'
+import { checkFeed, resetFeed, resolveByHuman, setHuman, startConversation } from '../src/conversation.ts'
 import { llmConfig, merge, resetCircuits, validate } from '../src/llm.ts'
 import { parseRules } from '../src/understand.ts'
 import { LANGS } from '../src/lang.ts'
@@ -364,9 +364,14 @@ describe('metrics', () => {
     await e.say('yes')
 
     const m: any = await (await app.request('/api/metrics?range=all', { headers: { cookie } })).json()
-    expect(m).toMatchObject({ ndrs: 3, contacted: 2, rescued: 1, rescuedPct: 50, optedOut: 1 })
+    expect(m).toMatchObject({ ndrs: 3, contacted: 2, replied: 1, rescued: 1, rescuedPct: 50, optedOut: 1 })
     expect(m.medianResolveMinutes).toBeCloseTo(90, 0)
     expect(m.byReason).toEqual([{ reason: 'CUSTOMER_NOT_REACHABLE', contacted: 2, rescued: 1 }])
+
+    // A crash after the write rolls the chat row back but keeps the write and the event log: still a reply, never 1 of 0.
+    await sql`update conversations set last_customer_at = null where id = ${pilot.id}`
+    const after: any = await (await app.request('/api/metrics?range=all', { headers: { cookie } })).json()
+    expect(after).toMatchObject({ replied: 1, rescued: 1 })
   })
 })
 
@@ -646,6 +651,49 @@ describe('handoff reasons', () => {
     await r.say('I never ordered this')
     const [n] = await sql`select data from events where conversation_id = ${r.id} and type = 'handoff'`
     expect(n.data).toMatchObject({ reason: 'not_allowed' })
+  })
+})
+
+describe('a customer who asks for a person', () => {
+  const handoffs = async (id: string) => (await sql`select data->>'reason' as reason from events where conversation_id = ${id} and type = 'handoff' order by id`).map((e) => e.reason)
+  it('goes to the desk with its own reason, also from a chat the desk already has as unclear', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE', language: 'hinglish' })
+    expect(await c.say('mujhe kisi insaan se baat karni hai')).toEqual([LANGS.hinglish.t.human])
+    expect(await c.say('mujhe kisi insaan se baat karni hai')).toEqual([])
+    expect(await status(c.id)).toEqual({ status: 'needs_human', outcome: null })
+    expect(await handoffs(c.id)).toEqual(['asked'])
+    const u = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    for (const t of ['asdf', 'qwer', 'zxcv', 'connect me to an agent']) await u.say(t)
+    expect(await handoffs(u.id)).toEqual(['unclear', 'asked'])
+  })
+  it('a booking they confirm themselves is made, and the chat still waits for a person until the desk acts', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    expect(await c.say('kal shaam bhej do, aur kisi se baat karao')).toHaveLength(2)
+    expect(fake.writes).toEqual([])
+    await c.say('haan')
+    expect(fake.writes.map((w) => w.action)).toEqual(['reattempt'])
+    expect(await status(c.id)).toEqual({ status: 'needs_human', outcome: 'reattempt' })
+    await resolveByHuman(c.id, 'reattempt')
+    await c.say('thursday morning')
+    await c.say('yes')
+    expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
+  })
+  it('the same message sent again and again books nothing and does not loop', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    const said: number[] = []
+    for (let i = 0; i < 5; i++) said.push((await c.say('kal shaam bhej do, aur kisi se baat karao')).length)
+    expect(said).toEqual([2, 1, 0, 0, 0])
+    expect(fake.writes).toEqual([])
+  })
+  it('a write that fails or is given up on is still named as the reason, so the desk can send it again', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('connect me to an agent, and come tomorrow morning')
+    fake.faults.push(...Array(6).fill('500'))
+    await c.say('yes')
+    await sql`update outbox set attempts = 29, locked_until = null`
+    fake.faults.push(...Array(6).fill('500'))
+    await runOutbox()
+    expect(await handoffs(c.id)).toEqual(['asked', 'write_gave_up'])
   })
 })
 

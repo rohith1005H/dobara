@@ -183,6 +183,7 @@ app.get('/api/metrics', async (c) => {
   const chats = () => sql`
     select c.*,
       exists (select 1 from events e where e.conversation_id = c.id and e.type in ('message_out', 'reminder')) as was_contacted,
+      exists (select 1 from events e where e.conversation_id = c.id and e.type = 'message_in') as has_replied,
       (select min(o.updated_at) from outbox o where o.conversation_id = c.id and o.status = 'done'
         and o.action in ('reattempt', 'address', 'payment-mode')) as rescued_at,
       coalesce((n.data->>'attempted_at')::timestamptz, c.created_at) as attempted_at
@@ -192,7 +193,7 @@ app.get('/api/metrics', async (c) => {
   const [m] = await sql`
     with c as (${chats()})
     select count(*) filter (where was_contacted)::int as contacted,
-      count(*) filter (where last_customer_at is not null)::int as replied,
+      count(*) filter (where has_replied)::int as replied,
       count(*) filter (where status = 'resolved')::int as resolved,
       count(*) filter (where ${rescued})::int as rescued,
       percentile_cont(0.5) within group (order by extract(epoch from rescued_at - attempted_at) / 60) filter (where ${rescued}) as median,

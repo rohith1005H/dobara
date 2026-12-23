@@ -33,6 +33,7 @@ Openers depend on reason_code: NOT_REACHABLE and FUTURE_DELIVERY ask for a slot,
 | Not ordered / don't want it | Confirm once, on yes `rto`. Don't argue |
 | Wants discount / refund | Say we can't offer it; offer re-attempt or return. No write |
 | Off topic | One line steering back to the delivery. No write |
+| Asks for a person | Say the team will reply here, hand to ops (reason `asked`). Anything else in the message is still confirmed before a write |
 | Abuse | Close politely, give ops contact. **No write-back** |
 | STOP / asks us to stop messaging | `opt-out`, confirm once, then never send again (later messages return `[]`) |
 | Nothing | One reminder, then hand to ops |

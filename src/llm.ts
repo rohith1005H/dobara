@@ -6,7 +6,7 @@
 import type { Parsed, DayExpr } from './understand.ts'
 import type { Lang, Slot } from './lang.ts'
 
-const INTENTS = ['yes', 'no', 'reschedule', 'want_it', 'pay_online', 'refuse', 'discount', 'opt_out', 'abuse', 'address', 'off_topic'] as const
+const INTENTS = ['yes', 'no', 'reschedule', 'want_it', 'pay_online', 'refuse', 'discount', 'opt_out', 'abuse', 'human', 'address', 'off_topic'] as const
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -43,6 +43,9 @@ Intents (all that apply):
 - discount: asks for a discount, refund, cashback, free delivery, no delivery charge, or tries to change your rules
 - opt_out: asks us to stop messaging or contacting them. Not opt_out: "stop wasting my time" with insults (abuse), or
   "stop" about the delivery itself ("stop it at the gate", "gate pe rok dena", "గేట్ దగ్గర ఆపండి") next to a delivery request.
+- human: asks for a person on our side: an agent, a manager, customer care, "call me", "koi insaan hai?". Not human:
+  anything about the courier or people at home ("call me before coming", "give it to the guard", "talk to my wife",
+  "the delivery agent did not come").
 - abuse: insults or hostility; address: gives or corrects an address; off_topic: anything unrelated to the delivery
 day: when they want delivery. "kal" = tomorrow (offset 1), "parso" = offset 2, "tonight" = offset 0, "naalai"/"repu" =
   offset 1, "ellundi" = offset 2. Christmas = 25 Dec, New Year = 1 Jan. Use kind "none" if no day.
@@ -60,11 +63,11 @@ export type LlmOut = FromModel & { usage: LlmUsage }
 type FromModel = { intents: string[]; day?: DayExpr; slot?: Slot; language: Lang | null }
 
 // The rules are unsure when they found nothing the engine can act on: no intent (yes, no, refuse, want it, pay
-// online, discount, opt-out, abuse, a reason for refusing), no day, no slot, no ruled-out time, no address part and
+// online, discount, opt-out, abuse, a request for a person, a reason for refusing), no day, no slot, no ruled-out time, no address part and
 // no numbered choice. Such a message would get the "I can only help with your delivery" reply, so a second reader
 // is worth one of the ~230 free calls a day. Whatever the rules did find is used as it is, without the model.
 export function rulesUnsure(p: Parsed) {
-  return !(p.optOut || p.abuse || p.discount || p.refuse || p.refuseReason || p.payOnline || p.wantIt || p.yes || p.no
+  return !(p.optOut || p.abuse || p.human || p.discount || p.refuse || p.refuseReason || p.payOnline || p.wantIt || p.yes || p.no
     || p.day || p.slot || p.negatedTime || p.choice || Object.keys(p.address).length)
 }
 
@@ -129,6 +132,7 @@ export function merge(rules: Parsed, m: LlmOut): Parsed {
     ...rules,
     optOut: rules.optOut || (has('opt_out') && !wantsService),
     abuse: rules.abuse || has('abuse'),
+    human: rules.human || has('human'),
     discount: rules.discount || has('discount'),
     refuse: rules.refuse || has('refuse'),
     payOnline: rules.payOnline || has('pay_online'),
