@@ -2,8 +2,10 @@
 
 What the bot must do. The tests and evals check it. For how the code does it, see [ARCHITECTURE.md](../ARCHITECTURE.md).
 
-**Principle:** understanding and deciding are separate. The rules parser (and an optional model) turns a message into
-facts. A state machine picks the action. Replies come from fixed templates in English, Hinglish, Hindi, Tamil and Telugu.
+**Principle:** understanding and deciding are separate. The rules parser turns a message into facts. An
+optional model (on in the live demo) is asked only when the rules find nothing; without it, or when it fails, the rules'
+result is used. A state machine picks the action. Replies come from fixed templates in English, Hinglish, Hindi, Tamil
+and Telugu.
 
 ## TMS facts (probed by hand on the sandbox, 22 Dec 2026)
 
@@ -70,6 +72,7 @@ A brand can limit the languages.
 
 - Phone, name, email, pincode and address are replaced by placeholders before a model call. Logs hold no message text.
   Addresses are parsed locally; no model call while one is being collected.
+- A model answer alone never writes to the TMS. The demo's model is a trial service: made-up customers only.
 - A guard blocks promise words in every reply.
 - Eval TMS keys are never logged or returned, and are stored encrypted.
 - STOP is per phone for the pilot, per AWB for demo and eval chats.

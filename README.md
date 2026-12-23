@@ -5,14 +5,18 @@ English, Hinglish, Hindi, Tamil or Telugu. It agrees on a fix (a new slot, a cor
 payment, or a return) and writes it to the Dellivery TMS. An ops desk sees every chat live and can take
 one over.
 
-Rules read each message, a state machine decides, and every reply is a fixed template. An AI model can be
-added as a second reader through settings. The bot is complete without one.
+Rules read each message, a state machine decides, and every reply is a fixed template. In the live demo an AI
+model is the second reader: it is asked only when the rules find nothing in a message. If it fails, or is switched
+off, the bot works on rules alone.
 
 **Live:** https://dobara-production.up.railway.app (the desk password is supplied with the submission)
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md) · [behaviour spec](docs/SPEC.md) · [discovery notes](docs/discovery.md)
 
 ## Try it in two minutes
+
+Please do not type real personal details in the demo chat: some messages go to an outside AI model
+([details](#the-ai-model-and-privacy)).
 
 1. Open the live link and sign in. The opening animation has a **Skip** button.
 2. Click **Start a demo**, keep the choices, press **Start**. This creates a real NDR in the TMS sandbox and
@@ -45,7 +49,8 @@ curl -s $APP/api/eval/conversations/<conversation_id>/messages -H 'content-type:
 The key is never logged or returned. It is stored encrypted, so that a pending write survives a restart.
 A write can take up to about 25 s when the TMS is failing. After an opt-out, `messages` is `[]`.
 Limits: 60 new chats and 180 messages a minute per IP, 200 messages per chat, 5,000 characters per message
-(the first 1,000 are read).
+(the first 1,000 are read). On the live app these chats use the AI model too, so a message the rules cannot read
+can take up to 4 s longer.
 
 ## Run it locally
 
@@ -73,8 +78,8 @@ pnpm eval:heldout    # 275 more, written by hand
 pnpm typecheck
 ```
 
-Results on 23 Dec 2026, rules only: all 875 tests pass, `eval` 314/314, `eval:heldout` 275/275, no write
-without a confirmation.
+Results on 23 Dec 2026, rules only: all 876 tests pass, `eval` 314/314, `eval:heldout` 275/275, no write
+without a confirmation. They say nothing about the model.
 
 **100% is not the accuracy on new customers.** The parser was improved until these files passed, so they now
 guard against regressions. The first runs on unseen text are the fairer numbers: 95 of 145 before the parser
@@ -104,16 +109,23 @@ A GitHub Actions job queries the database twice a day, because the free plan pau
 
 ## The AI model and privacy
 
-A model sees a message only if the `LLM_*` settings are filled in and the rules found nothing in it. Before
-that, the customer's name, phone numbers, emails, long numbers and any address found are replaced by
-placeholders. No model is called while an address is being collected. Masking works by patterns, so a
-relative's name or an unusual address can slip through.
+The live demo uses `nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA's hosted trial API, with a 4-second limit, at most
+300 calls a day and no second provider. Past a limit, or on any error, the rules' result is used. The model never
+writes a reply, and its answer alone never changes an order: the customer still has to confirm.
 
-The adapter takes any OpenAI-compatible endpoint. It was tested live only with NVIDIA's hosted API, whose
+**What it sees.** Only messages in which the rules found nothing, and none while an address is being collected. The
+customer's name, phone numbers, emails, long numbers and any address found are first replaced by placeholders.
+Masking works by patterns, so a relative's name or an unusual address can slip through.
+
+**Trial only.** NVIDIA's
 [trial terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
-allow testing only and no personal data. **Never connect real customers to that endpoint.** A real rollout
-needs a provider whose contract allows production use and customer data, or no model at all. Message text is
-kept in our own database, because the desk needs it, and never in the logs.
+allow internal testing and evaluation, not production, and no personal data. NVIDIA may log what is sent and use it to
+improve its products, including AI models. So this is an evaluation demo with made-up customers. **Never connect real
+customers to that endpoint.** A real rollout needs a provider whose contract allows production use and customer data,
+or no model at all. Either one is a change of the `LLM_*` settings: any OpenAI-compatible endpoint fits, and empty
+settings mean rules only.
+
+Message text is kept in our own database, because the desk needs it, and never in the logs.
 
 ## How AI was used to build this
 

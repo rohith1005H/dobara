@@ -91,9 +91,9 @@ Railway, set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30`. A write that is killed an
 
 ## The optional model
 
-Without `LLM_*` settings there is no model. With them, it is asked only when the rules found nothing at all in a
-message (`rulesUnsure()`), and never while an address is being collected. It gets masked text, the delivery problem
-and our last question. Its answer is checked field by field and merged with the rules (`merge()`):
+Without `LLM_*` settings there is no model. The live demo has one: NVIDIA's hosted trial API, no fallback provider.
+A model is asked only when the rules found nothing at all in a message (`rulesUnsure()`), and never while an address
+is being collected. It gets masked text, the delivery problem and our last question. Its answer is checked field by field and merged with the rules (`merge()`):
 
 - **A model answer alone writes nothing.** Its "yes" gets "reply just YES or NO". Its "stop" gets "reply STOP and we
   will". Its "abuse" is ignored, because abuse closes the chat.
@@ -104,7 +104,8 @@ and our last question. Its answer is checked field by field and merged with the 
 `readers` in `/api/metrics` shows how many messages each reader handled. Tested by hand on 23 Dec 2026 with
 NVIDIA's trial API (`nemotron-3-ultra-550b-a55b`): of 82 made-up messages the rules could not read, 72 were read
 right, 6 got a wrong day, and none was misread as a yes, a return or a stop. The prompt had been adjusted on 64 of
-them; of the 18 new ones, 14 were right. That API is for testing only (see the README).
+them; of the 18 new ones, 14 were right. That API is for testing and evaluation only. A rollout would use a provider
+with a production contract, or no model (see the [README](README.md#the-ai-model-and-privacy)).
 
 ## Data
 

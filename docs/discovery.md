@@ -59,7 +59,7 @@ idempotency key. A live desk with takeover, and metrics.
 | A retry books a courier twice | The write and its key are saved first; every retry uses the same key |
 | The TMS is slow, or its answer is lost | Retry, then a background worker finishes. We say "done" only after the TMS confirms |
 | The bot misreads a customer and returns a wanted order | Every booking, address and return is repeated back and needs a yes. A refusal said again is not enough |
-| Personal data reaches an AI provider | Mask first; never send messages while an address is being collected; run without a model if needed |
+| Personal data reaches an AI provider | Mask first; never send messages while an address is being collected; run without a model if needed. The demo uses NVIDIA's trial API with made-up customers only; real ones need a provider with a production contract, or no model |
 | The bot promises something forbidden | Fixed templates, and a check for promise words |
 | A customer who said STOP is messaged again | Opt-out is stored and checked before every message, for the desk too |
 | "I never ordered this" is untrue (a relative ordered) | Confirm once, then return, as Ritu asked |
