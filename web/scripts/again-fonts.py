@@ -1,10 +1,12 @@
-# Makes src/fonts/again-*.woff2 (see src/fonts.css): the Indic fonts cut down to the fixed words the site always shows. Needed only when those
-# words change (`npm run check` says so). In a throwaway environment: pip install fonttools brotli uharfbuzz; python web/scripts/again-fonts.py
+# Makes src/fonts/*.woff2 (see src/fonts.css), except rupee.woff2: the Indic fonts cut down to the fixed words the site always shows
+# (again-*), and each script's whole font in the weights and widths the site uses. Needed only when those words change (`npm run check` says
+# so) or a style below 500, above 800 or wider than 100% appears. In a throwaway environment: pip install fonttools brotli uharfbuzz; python web/scripts/again-fonts.py
 import io, re
 from pathlib import Path
 import uharfbuzz as hb
 from fontTools import subset
 from fontTools.ttLib import TTFont
+from fontTools.varLib import instancer
 
 WEB = Path(__file__).resolve().parent.parent
 read = lambda f: (WEB / 'src' / f).read_text()
@@ -39,3 +41,12 @@ for script, chars in {'devanagari': '\u0900-\u097f', 'tamil': '\u0b80-\u0bff', '
             for a, b in zip(shape(font, w, look), shape(small, w, look), strict=True): assert all(abs(p - q) <= 2 for p, q in zip(a, b)), (w, look)
     print(script, len(words), 'words', len(seen), 'glyphs', out.stat().st_size, 'bytes')
 (WEB / 'src/fonts/again.txt').write_text('\n'.join(everything) + '\n')
+
+for script, kind in {'latin': 'wdth', 'devanagari': 'wght', 'tamil': 'wght', 'telugu': 'wght'}.items():
+    source = WEB / f'node_modules/@fontsource-variable/anek-{script}/files/anek-{script}-{script}-{kind}-normal.woff2'; out = WEB / f'src/fonts/{script}.woff2'
+    f = instancer.instantiateVariableFont(TTFont(source), {'wght': (500, 800)} | ({'wdth': (75, 100)} if kind == 'wdth' else {})); f.flavor = 'woff2'; f.save(out)
+    font, small, ids = load(source), load(out), range(len(f.getGlyphOrder()))
+    for look in LOOKS:      # the very same letters
+        font.set_variations(look); small.set_variations(look)
+        for i in ids: assert font.get_glyph_h_advance(i) == small.get_glyph_h_advance(i) and all(abs(p - q) <= 1 for p, q in zip(font.get_glyph_extents(i), small.get_glyph_extents(i))), (script, i, look)
+    print(script, len(ids), 'glyphs', source.stat().st_size, '->', out.stat().st_size, 'bytes')

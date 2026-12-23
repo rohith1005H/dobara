@@ -52,8 +52,12 @@ export function Chat({ token }: { token: string }) {
   }, [path, ended])
 
   const count = (chat?.messages.length ?? 0) + (sending ? 1 : 0)
+  // Down to the last message, and again when a font arrives after it: the lines then take another height.
   useEffect(() => {
-    log.current?.scrollTo({ top: log.current.scrollHeight, behavior: 'smooth' })
+    const end = () => log.current?.scrollTo({ top: log.current.scrollHeight, behavior: 'smooth' })
+    end()
+    document.fonts.addEventListener('loadingdone', end)
+    return () => document.fonts.removeEventListener('loadingdone', end)
   }, [count, ended])
 
   const remember = (text: string | null) => {

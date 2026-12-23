@@ -73,7 +73,7 @@ export const REASONS: Record<string, string> = {
   COD_NOT_READY: 'Cash not ready',
   CUSTOMER_REFUSED: 'Refused',
 }
-// The one list of chat languages. A new one needs a line here, its words in CHAT_UI, and a font in fonts.ts.
+// The one list of chat languages. A new one needs a line here, its words in CHAT_UI, and a font in fonts.css.
 export const LANGS = { en: 'English', hinglish: 'Hinglish', hi: 'हिन्दी', ta: 'தமிழ்', te: 'తెలుగు' } as const
 export type Lang = keyof typeof LANGS
 // Words on the customer chat screen around the messages, chosen by the language the bot writes in.

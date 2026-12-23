@@ -734,6 +734,20 @@ describe('an idle app (free database that sleeps)', () => {
   })
 })
 
+describe('the pages', () => {
+  it('the answer that carries a page names what the page asks first, and those addresses work', async () => {
+    const cookie = await login(), first = async (path: string) => [...((await app.request(path)).headers.get('link') ?? '').matchAll(/<(.+?)>; rel=preload; as=fetch; crossorigin/g)].map((m) => m[1])
+    expect(await first('/chat/some-token')).toEqual(['/api/chat/some-token'])
+    expect(await first('/login')).toEqual([])
+    expect(await first('/')).toHaveLength(5)
+    for (const u of new Set([...(await first('/')), ...(await first('/demo')), ...(await first('/settings'))])) expect((await app.request(u, { headers: { cookie } })).status, u).toBe(200)
+  })
+
+  it('no cache on the way may keep what the API says', async () => {
+    for (const path of ['/api/me', '/api/conversations', '/api/chat/some-token']) expect((await app.request(path)).headers.get('cache-control')).toBe('no-store')
+  })
+})
+
 describe('the process', () => {
   const run = (env: Record<string, string>, onOut?: (s: string, kill: () => void) => void) =>
     new Promise<{ code: number | null; out: string }>((done) => {

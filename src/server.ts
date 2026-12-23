@@ -31,6 +31,7 @@ app.onError((e, c) => {
 })
 
 app.use('/api/*', compress()) // leaves the live stream alone
+app.use('/api/*', async (c, next) => { await next(); c.header('Cache-Control', 'no-store') }) // people's data: no cache on the way may keep it
 app.use('/api/*', bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: { code: 'TOO_LARGE', message: 'Body over 64 KB' } }, 413) }))
 
 async function body(c: Context) {
@@ -328,7 +329,18 @@ app.use('/assets/*', compress(), serveStatic({
   onFound: (_path, c) => c.header('Cache-Control', 'public, max-age=31536000, immutable'),
 }))
 app.get('/assets/*', (c) => c.text('Not found', 404))
-app.use('/*', async (c, next) => { c.header('Cache-Control', 'no-cache'); await next() }, serveStatic({ root: './web/dist' }))
+// What each page asks the API first. Named in the answer that carries the page, so the browser fetches it while the scripts are still on
+// their way, and the page's own fetch() picks it up. Must be the very same addresses, or they are fetched twice.
+const FIRST: Record<string, string[]> = {
+  '/': ['/me', '/metrics?range=all', '/conversations?status=needs_human', '/conversations?status=human', '/conversations?'],
+  '/demo': ['/me'], '/settings': ['/me', '/brands'],
+}
+app.use('/*', async (c, next) => {
+  const { path, url } = c.req, first = path.startsWith('/chat/') ? [path] : url.includes('?') ? [] : FIRST[path] ?? []
+  if (first.length) c.header('Link', first.map((u) => `</api${u}>; rel=preload; as=fetch; crossorigin`).join(', '))
+  c.header('Cache-Control', 'no-cache')
+  await next()
+}, serveStatic({ root: './web/dist' }))
 app.get('*', async (c) => {
   try {
     return c.html(await readFile('./web/dist/index.html', 'utf8'))

@@ -2,7 +2,7 @@
 // Everything is measured in cells of 6 cm. Every box size below is a whole number of cells, so boxes fit without overlap.
 
 export const CELL = 0.06;
-/** The page's own fonts (see fonts.ts), one per script. */
+/** The page's own fonts (see fonts.css), one per script. */
 export const FAMILY = '"Anek Latin Variable", "Anek Devanagari Variable", "Anek Tamil Variable", "Anek Telugu Variable"';
 
 /** Box sizes in cells: length, width, height. One per product in the data; the box is as big as what is inside it. */
