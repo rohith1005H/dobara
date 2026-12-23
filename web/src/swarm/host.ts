@@ -2,7 +2,7 @@
 // half (theatre.ts) the first time one of them is opened, and says when to fall back to the flat version. Without it both still work.
 import { useEffect, useSyncExternalStore } from 'react'
 import type { Show } from './theatre.ts'
-import { parts } from './begin.ts'
+import { asked, facts, note, parts } from './begin.ts'
 
 export type Person = { id: string; name: string; why: string }
 type Room = 'door' | 'desk' | null
@@ -21,7 +21,8 @@ export const useSwarm = () => useSyncExternalStore((l) => (listeners.add(l), () 
 
 export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 const SEEN = 'dobara.opening-seen'
-const seen = () => { try { return localStorage.getItem(SEEN) !== null } catch { return false } }
+const saw = () => { try { return localStorage.getItem(SEEN) !== null } catch { return false } }
+const seen = () => !asked && saw()
 /** The word stands there from the start: this browser has seen the opening. */
 export const standing = seen()
 const remember = () => { try { localStorage.setItem(SEEN, '1') } catch { /* private window: the opening plays again next time */ } }
@@ -58,8 +59,9 @@ function arrive() {
 }
 let turn: symbol | null = null
 const done = () => { turn = null; tell({ playing: false }) }
-const opened = () => { remember(); done(); idle() }
+const opened = () => { note('opening over'); remember(); done(); idle() }
 const after = () => {
+  note('first picture')
   const sim = theatre?.show.sim      // a word that stands there from the start takes the physics a moment; until then the last test picture would show
   if (room !== 'door' || view.playing || !sim?.busy || sim.time > 0.04) canvas!.classList.remove('dark')
   frames.forEach((f) => f())
@@ -74,6 +76,7 @@ export function skip() {
 if (import.meta.env.DEV) Object.assign(window, { swarm: () => theatre?.show })      // to look inside while developing
 
 async function start() {
+  if (asked) { const skipped = saw(); await import('./why.ts').then((w) => w.watch(() => ({ ...view, room, skipped, canvas })), () => {}) }
   try {
     if (new URLSearchParams(location.search).has('flat')) throw new Error('asked for')
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r)))      // the page shows first: the first use of WebGL can hold it up for half a second
@@ -83,6 +86,7 @@ async function start() {
     // crash as a whole, and with the computer's chip (-gpu host) Chrome in it may never show what WebGL drew. So nothing below may start before this.
     const chip = String(gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER))
     gl.getExtension('WEBGL_lose_context')?.loseContext()
+    facts.chip = chip; note('chip known')
     if (/android emulator|swiftshader|llvmpipe|softpipe|basic render/i.test(chip)) throw new Error('not on this chip: ' + chip)
     worker = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' })
     const loading = parts()
@@ -97,7 +101,7 @@ async function start() {
   } catch (e) { flat(e) }
 }
 function flat(why: unknown) {
-  console.warn('Dobara without 3D:', why)
+  console.warn('Dobara without 3D:', why); facts.reason ||= String(why); note('gave up on 3D')
   theatre?.stop(); theatre = null; canvas?.remove(); worker?.terminate(); stopIdle()
   document.documentElement.classList.remove('turning')
   tell({ mode: 'flat', playing: false, word: 0 })

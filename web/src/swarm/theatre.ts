@@ -1,5 +1,5 @@
 // The heavy half: three.js, the physics worker, and the clock that drives them. Only host.ts loads this file, and only when it is needed.
-import type { Parts } from './begin.ts';
+import { facts, note, type Parts } from './begin.ts';
 import { readLandslide } from './landslide.ts';
 import { Show, upright } from './show.ts';
 import { Sim } from './sim.ts';
@@ -11,17 +11,19 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Sets everything up without showing it. Throws when this machine cannot do it; `fail` is for trouble later on. */
 export async function build(canvas: HTMLCanvasElement, calm: boolean, fail: (why: string) => void, worker: Worker, parts: Parts) {
   // The graphics chip, the physics and the recording get ready at the same time; none needs the other.
-  const others = Promise.all([parts.recording.then(readLandslide), parts.physics.then(async (m) => { const sim = new Sim(worker, m); await sim.ready; return sim; })]);
+  const others = Promise.all([parts.recording.then(readLandslide), parts.physics.then(async (m) => { const sim = new Sim(worker, m); await sim.ready; note('physics ready'); return sim; })]);
   others.catch(() => {});      // looked at below
   await parts.letters;
-  const stage = new Stage(canvas, upright()), [slide, sim] = await others, show = new Show(stage, slide, sim);
+  const stage = new Stage(canvas, upright()); facts.renderer = stage.renderer; facts.targets = () => stage.targets; note('graphics ready');
+  const [slide, sim] = await others, show = new Show(stage, slide, sim);
   let scale = 1;                                                            // drawn pixels per CSS pixel
-  const fit = () => show.resize(innerWidth, innerHeight, scale);
+  const fit = () => { facts.scale = scale; show.resize(innerWidth, innerHeight, scale); };
   show.sim.onFailed = fail; fit();
 
   // How fast is this machine? Draw as sharply as it can in about 10 of the 16.7 ms a frame has.
   let cost = show.cost(); const full = Math.min(2, devicePixelRatio);
   for (let k = 0; cost > 120 && k < 2; k++) { await wait(400); cost = Math.min(cost, show.cost()); }      // perhaps it was only busy with something else
+  facts.costs.push(cost); note('measured');
   if (cost > 120) throw new Error(`too slow: ${Math.round(cost)} ms a frame`);
   scale = Math.min(Math.max(full, 1.5), Math.max(0.6, Math.sqrt(10.5 / cost)));
   if (Math.abs(scale / full - 1) < 0.25) scale = full;                      // close enough: use the screen's own pixels, which look sharpest
@@ -52,7 +54,7 @@ export async function build(canvas: HTMLCanvasElement, calm: boolean, fail: (why
       const loop = (now: number) => {
         if (mine !== playing) return;
         const gap = Math.max(0, now - before); before = now;      // the first frame can carry a time from before we started
-        show.frame(Math.min(0.05, gap / 1000)); after(); if (watching) watch(gap);
+        show.frame(Math.min(0.05, gap / 1000)); after(); if (watching) watch(gap); if (gap < 250) { facts.frames++; facts.spent += gap; }
         awake = !show.still; if (awake) requestAnimationFrame(loop);
       };
       show.wake = () => { if (awake || mine !== playing) return; awake = true; before = performance.now(); requestAnimationFrame(loop); };

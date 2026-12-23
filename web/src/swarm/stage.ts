@@ -321,5 +321,7 @@ export class Stage {
   }
   /** Nothing has changed for a while and the picture is as clean as it gets: no need to draw. */
   get settled() { return !this.moved && this.still > 90; }
+  /** For /login?why. */
+  get targets() { return { shadow: this.shadow, near: this.shadowNear, ...this.T }; }
   get resolution() { return `${this.size.x}x${this.size.y} (${this.scale.toFixed(2)}x)`; }
 }
