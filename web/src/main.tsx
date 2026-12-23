@@ -89,6 +89,14 @@ const app = (
     </CrashGuard>
   </StrictMode>
 )
+// The page may be one that this browser kept from an earlier visit (see src/server.ts). It is there at once, and only now we ask for the newest, which
+// replaces it for the next visit. If that names other files, there has been an update: start over with it, unless somebody is busy with this one already.
+const visit = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+if (visit?.transferSize === 0)
+  fetch(location.href, { cache: 'no-cache', priority: 'low' }).then(async (r) => {
+    const files = (r.ok && (await r.text()).match(/\/assets\/index-[\w-]+\.\w+/g)) || []
+    if (files.some((f) => !document.head.innerHTML.includes(f)) && !navigator.userActivation?.hasBeenActive) location.reload()
+  }, () => {})
 // Whoever is signed out gets the page with the sign-in form already in it (see door in vite.config.ts), whatever the address was. React takes it over as it stands.
 if (root.firstElementChild) {
   if (location.pathname !== '/login') signIn()

@@ -56,7 +56,7 @@ const door = (): Plugin => ({
         page = page.replace(what, (_all, found) => by(found))
       }
       swap(/<title>.*?<\/title>/, () => title)
-      swap(/<link rel="stylesheet"[^>]* href="\/(.*?)">/, (css) => `<style>${text(css)}</style>`)
+      swap(/<link rel="stylesheet"[^>]* href="\/(.*?)">/, (css) => `<style data-file="/${css}">${text(css)}</style>`)
       swap(/<div id="root"><\/div>/, () => `<div id="root">${form}</div>${early}`)
       this.emitFile({ type: 'asset', fileName: 'door.html', source: page })
     },

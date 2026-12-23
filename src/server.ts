@@ -324,7 +324,7 @@ app.all('/api/*', () => { throw fail(404, 'NOT_FOUND', 'Not found') })
 
 // --- the built web app (web/dist): one page for every address, the routes are in the browser ---------
 // Built files carry a hash in their name, so a browser can keep them for good. The build packs them (.br, see web/vite.config.ts);
-// compress() only works for the rare client without Brotli. A file that is gone is a 404, never the page. The page itself is always asked for again.
+// compress() only works for the rare client without Brotli. A file that is gone is a 404, never the page.
 app.use('/assets/*', compress(), serveStatic({
   root: './web/dist',
   precompressed: true,
@@ -337,19 +337,18 @@ const FIRST: Record<string, string[]> = {
   '/': ['/me', '/metrics?range=all', '/conversations?status=needs_human', '/conversations?status=human', '/conversations?'],
   '/demo': ['/me'], '/settings': ['/me', '/brands'],
 }
-// Signed out, every address of the desk is the sign-in page, with its form already in it (door.html, see web/vite.config.ts). A browser may
-// not keep that: once signed in, the same address is another page.
+// Signed out, every address of the desk is the sign-in page, with its form already in it (door.html, see web/vite.config.ts).
+// A browser may keep the page as long as a session lasts, so that a later visit starts at once; web/src/main.tsx then looks for a newer one.
+// It keeps it for this very session cookie only: signed in or out, the same address is another page.
 const page = (name: string) => serveStatic({ path: `./web/dist/${name}.html`, precompressed: true })
 const index = page('index'), door = page('door')
 app.get('*', compress(), async (c, next) => {
   const { path, url } = c.req, chat = path.startsWith('/chat/')
-  if (!chat && (path === '/login' || !(await signedIn(c)))) {
-    c.header('Cache-Control', 'no-store')
-    return door(c, next)
-  }
+  c.header('Cache-Control', `private, max-age=${SESSION_HOURS * 3600}`)
+  c.header('Vary', 'Cookie')
+  if (!chat && (path === '/login' || !(await signedIn(c)))) return door(c, next)
   const first = chat ? [path] : url.includes('?') ? [] : FIRST[path] ?? []
   if (first.length) c.header('Link', first.map((u) => `</api${u}>; rel=preload; as=fetch; crossorigin`).join(', '))
-  c.header('Cache-Control', 'no-cache')
   return index(c, next)
 })
-app.get('*', (c) => c.text('The web app is not built. Run: pnpm build:web', 404))
+app.get('*', (c) => c.text('The web app is not built. Run: pnpm build:web', 404, { 'Cache-Control': 'no-store' }))

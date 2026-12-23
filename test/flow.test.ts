@@ -743,12 +743,14 @@ describe('the pages', () => {
     for (const u of new Set([...(await first('/')), ...(await first('/demo')), ...(await first('/settings'))])) expect((await app.request(u, { headers: { cookie } })).status, u).toBe(200)
   })
 
-  it('signed out, every address but a chat is the sign-in page, which no browser may keep', async () => {
-    const kept = async (path: string, headers = {}) => (await app.request(path, { headers })).headers.get('cache-control')
-    for (const path of ['/', '/demo', '/login', '/?c=1']) expect(await kept(path), path).toBe('no-store')
-    expect(await kept('/', { cookie: 'sid=ops.9999999999999.forged' })).toBe('no-store')
-    expect(await kept('/chat/some-token')).toBe('no-cache')
-    expect(await kept('/', { cookie: await login() })).toBe('no-cache')
+  it('a browser may keep a page, but only for the session cookie it came with', async () => {
+    const cookie = await login(), forged = 'sid=ops.9999999999999.forged'
+    for (const [path, sid, desk] of [['/', '', false], ['/', forged, false], ['/', cookie, true], ['/login', cookie, false], ['/chat/some-token', '', true]] as const) {
+      const { headers } = await app.request(path, { headers: { cookie: sid } })
+      expect(headers.get('cache-control')).toBe('private, max-age=43200')
+      expect(headers.get('vary')).toMatch(/cookie/i)
+      expect(headers.has('link'), `${path} ${sid}`).toBe(desk) // only the sign-in page asks for nothing
+    }
   })
 
   it('no cache on the way may keep what the API says', async () => {
