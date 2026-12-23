@@ -53,11 +53,14 @@ type Words = {
 // so "give it to the guard" stays a delivery instruction.
 const EN_WHO = '(?:(?:a|an|the|your|any|some|one|real|live|actual|human|customer|support|service|care|senior|concerned) )*' +
   '(?:humans?(?: being)?|person|agents?|executives?|managers?|supervisors?|representatives?|rep|operators?|someone|somebody|anyone|anybody|' +
-  'customer ?(?:care|service|support)|support|help ?(?:desk|line)|team|seniors?)(?! (?:at|in|on|from my) )'
+  'customer ?(?:care|service|support)|support|help ?(?:desk|line)|team|seniors?)'
+const EN_TO_WHO = EN_WHO + '(?! (?:at|in|on|from my) )'
+const EN_LINE = '(?:on|over) (?:(?:the|a) )?(?:phone|line|call)'
 const EN_STAFF = '(?:(?:a|an|the|your|any|some|one|real|live|actual|customer|support|service|senior) )*' +
   '(?:humans?(?: being)?|(?:real|live|actual) person|agents?|executive|manager|supervisor|representative|operator|customer ?(?:care|service|support))' +
   "(?:'s)?(?! (?:to|who|did|came|will|was|is) )"
 const EN_NOT = "(?<!(?:don'?t|do not|didn'?t|did not|never|not|no need to|can'?t|cannot|couldn'?t|no one|nobody) (?:(?:want|need|have) to |wanna )?)"
+const EN_NOT_ME = "(?<!(?:will|i'?ll|we'?ll|let me|let us|could not|unable to|he|she|they|driver|courier|rider|guy|boy) )"
 const HG_WHO = '(?:insaa?n(?:on)?|inss?an|aa?dmi|vyakti|agent|executive|manager|menager|supervisor|senior|operator|representative|human|person|band[ae]|' +
   'customer ?(?:care|service|support)|support(?: team)?|helpline|team)'
 // "Talk" as something asked for: "baat karao", "baat karni hai", "baat kar sakta hoon"; not "baat karke batata hoon" or "baat kar lo".
@@ -137,7 +140,11 @@ const en = {
       'not what i ordered', 'too late', '(?:was|came|arrived|is) (?:so |very |too )?late', 'delayed',
       '(?:already )?(?:bought|got|purchased|ordered) (?:it |one )?(?:from )?(?:elsewhere|somewhere else|another (?:site|app|shop|store)|outside|locally|(?:a|the|local) (?:shop|store|market))',
       'already (?:bought|got|purchased) (?:it|one)', 'changed my mind', 'too (?:expensive|costly)'],
-    human: [EN_NOT + '(?:talk|speak|chat|connect|transfer|put|pass|forward|escalate|redirect|hand|complain)(?: (?:me|us|this|it))?(?: (?:directly|through|over))? (?:to|with) ' + EN_WHO,
+    human: [EN_NOT + '(?:talk|speak|chat|connect|transfer|put|pass|forward|escalate|redirect|hand|complain)(?: (?:me|us|this|it))?(?: (?:directly|through|over))? (?:to|with) ' + EN_TO_WHO,
+      // "get someone on the phone"; not "I'll get someone on the phone" or "I have someone on the phone".
+      EN_NOT + EN_NOT_ME + '(?:(?:get|put|bring|want|need)(?: (?:me|us))?|(?:can|could|may) (?:i|we) have) ' + EN_WHO + ' ' + EN_LINE,
+      EN_NOT + EN_NOT_ME + '(?:get|put)(?: (?:me|us))? ' + EN_LINE + ' (?:to|with) ' + EN_TO_WHO,
+      EN_NOT + EN_NOT_ME + '(?:talk|speak|chat) (?:to|with) ' + EN_WHO + ' ' + EN_LINE, EN_WHO + ' (?:to |please )?(?:get|come) ' + EN_LINE + ' with (?:me|us)',
       "(?<!(?:don'?t|do not|no) )(?:want|need|give me|get me|prefer|is there|are there) " + EN_STAFF, '(?:real|live|actual|human) (?:human|person|agent|support|being)',
       '(?:customer ?(?:care|service|support)|help ?line|toll ?free) (?:number|no|contact|phone)', 'escalate (?:this|it)',
       "(?:don'?t|do not|not|no) (?:want to |wanna |want )?(?:(?:talk|speak|chat)(?:ing)? (?:to|with) )?(?:a |the |this |any )?(?:ro)?bots?",
@@ -743,7 +750,7 @@ const te: Pack = {
     finalising: 'ధన్యవాదాలు. కొరియర్‌తో దీన్ని ఖరారు చేస్తున్నాం, కన్ఫర్మ్ అయిన వెంటనే ఇక్కడ మెసేజ్ పంపుతాం.',
     write_failed: 'క్షమించండి, కొరియర్ సిస్టమ్ దీన్ని అంగీకరించలేదు. మా టీమ్ దీన్ని పరిశీలించి మిమ్మల్ని సంప్రదిస్తుంది.',
     already_booked: 'మీ డెలివరీ ఇప్పటికే {date}, {slot} సమయానికి షెడ్యూల్ అయింది.',
-    already_prepaid: 'ఈ ఆర్డర్‌ను ఇప్పటికే ఆన్‌లైన్ చెల్లింపుకు మార్చాము.',
+    already_prepaid: 'ఈ ఆర్డర్ ఇప్పటికే ఆన్‌లైన్ పేమెంట్‌లో ఉంది.',
     rto_already: 'ఈ ఆర్డర్ ఇప్పటికే సెల్లర్‌కు తిరిగి వెళ్తోంది. ఏదైనా మారితే మా టీమ్ మిమ్మల్ని సంప్రదిస్తుంది.',
     no_promise: 'క్షమించండి, ఈ ఆర్డర్ ధర లేదా చెల్లింపు నిబంధనలను నేను మార్చలేను. కొత్త డెలివరీ రోజు ఏర్పాటు చేయగలను, లేదా మీకు వద్దనుకుంటే ఆర్డర్‌ను తిరిగి పంపగలను.',
     off_topic: 'మీ {brand} ఆర్డర్ డెలివరీ విషయంలో మాత్రమే నేను సహాయం చేయగలను. {question}',

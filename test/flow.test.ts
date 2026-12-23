@@ -52,6 +52,41 @@ describe('conversation flow', () => {
     expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
   })
 
+  // The stored proposal comes back from jsonb with its keys in another order.
+  it.each([
+    ['a slot', { reason_code: 'CUSTOMER_NOT_REACHABLE' }, ['tomorrow evening'], 'yes tomorrow evening', ['reattempt']],
+    ['a slot, in Hinglish', { reason_code: 'CUSTOMER_NOT_REACHABLE' }, ['kal shaam ko aana'], 'haan kal shaam', ['reattempt']],
+    ['a slot and a new address', { reason_code: 'ADDRESS_ISSUE' }, ['Flat 4, MG Road, near City Mall, 400021, come tomorrow evening'], 'yes 400021, tomorrow evening', ['address', 'reattempt']],
+    ['an address without a landmark', { reason_code: 'ADDRESS_ISSUE' }, ['the address is wrong', 'Flat 9, Hill Road', 'no landmark', '400050'], 'yes 400050', ['address']],
+    ['a return', { reason_code: 'CUSTOMER_REFUSED' }, ["I didn't order anything"], 'yes return it', ['rto']],
+  ])('a yes that repeats the proposal books it: %s', async (_, seed, before, yes, writes) => {
+    const c = await start(seed)
+    for (const t of before) await c.say(t)
+    expect(fake.writes).toEqual([])
+    await c.say(yes)
+    expect(fake.writes.map((w) => w.action)).toEqual(writes)
+  })
+  it.each(['yes thursday evening', 'yes tomorrow morning', 'yes but morning', 'yes to flat 7, Hill Road, near City Mall, 400050',
+    // The slot said again without a yes, and a yes with a request for a person, are asked once more.
+    'what time in the evening?', 'tomorrow evening', 'yes tomorrow evening, and connect me to an agent',
+  ])('"%s" to a proposal for tomorrow evening asks again and books nothing', async (t) => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('tomorrow evening')
+    expect((await c.say(t)).length).toBeGreaterThan(0)
+    expect(fake.writes).toEqual([])
+    const [{ state }] = await sql`select state from conversations where id = ${c.id}`
+    expect(state).toMatchObject({ asked: 'confirm', pending: expect.any(Array) })
+  })
+  it('a crash that loses the state after a write does not write twice, however the next yes is worded', async () => {
+    const c = await start({ reason_code: 'ADDRESS_ISSUE' })
+    await c.say('Flat 4, MG Road, near City Mall, 400021')
+    const [{ state }] = await sql`select state from conversations where id = ${c.id}`
+    await c.say('yes 400021')
+    await sql`update conversations set state = ${sql.json(state)}, status = 'active' where id = ${c.id}`
+    await c.say('yes')
+    expect(fake.writes.map((w) => w.action)).toEqual(['address'])
+  })
+
   it('sends nothing after an opt-out, records it in the TMS, and the desk cannot message', async () => {
     const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
     expect(await c.say('STOP')).toHaveLength(1) // the one acknowledgement

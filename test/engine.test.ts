@@ -193,6 +193,14 @@ describe('message classes', () => {
     const [d1, d2] = run([first, agree], { reason })
     expect(d2.commit).toEqual(d1.state.pending)
   })
+  it('a day we cannot do, said again, is not a yes to the day we offered instead', () => {
+    for (const again of ['next monday evening', 'yes next monday evening']) {
+      const [d1, d2] = run(['next monday evening', again])
+      expect(keys(d1), again).toEqual(['too_far', 'confirm'])
+      expect(d2.commit, again).toBeUndefined()
+      expect(keys(d2), again).toEqual(['too_far', 'confirm'])
+    }
+  })
   it.each(['👍', '👌', '✅', 'aama seri', 'சரிங்க', 'हांजी', 'ha theek h'])('yes at confirmation: %s', (t) => {
     expect(run(['tomorrow morning', t])[1].commit).toEqual([{ type: 'reattempt', date: '2026-12-23', slot: 'morning' }])
   })
@@ -437,6 +445,9 @@ describe('a customer who asks for a person', () => {
     'give me customer care number', 'customer service number?', 'is there any human here?', 'call me', 'please call me back', 'can someone call me', 'why can\'t I speak to a person',
     'get me a manager', 'no, I want to talk to a person', 'ok connect me to an agent', 'live agent', 'can i chat with a representative',
     'is anyone there? I want to talk', 'I want to complain to your manager', 'can a person help me instead of this bot',
+    'get someone on the phone', 'can you get someone on the phone?', 'please get me somebody on the line', 'get me a real person on the phone', 'put someone on the line',
+    'put me on the phone with someone', 'put your manager on the phone', 'can I get someone on a call', 'I need someone on the phone', 'could I have a person on the phone please',
+    'can I get on the phone with someone', 'I want to talk to someone on the phone', 'can I speak with an agent over the phone', 'get an agent on call', 'can someone get on the phone with me',
     // Hinglish
     'kisi bande se baat karwao', 'mujhe ek baar call kar lijiye', 'kya koi mujhse baat karega',
     'mujhe kisi insaan se baat karni hai', 'kisi se baat karao', 'kisi se baat karwa do', 'customer care se baat karni hai', 'manager se baat karao', 'agent se connect karo',
@@ -465,6 +476,10 @@ describe('a customer who asks for a person', () => {
     'give it to the building manager', 'talk to my wife', 'talk to the guard', 'my brother will be home', 'someone will be at home', 'a person will be at the gate',
     'I want the agent to come', "don't call me", 'I am the manager', 'I was busy talking to someone', 'manager को दे देना', 'customer care said it will come', 'can you deliver to another person', 'I will talk to my husband and tell you',
     "I can't talk to anyone right now", 'is this a bot?', 'ask the delivery boy to call me',
+    'someone will pick up the phone', 'someone at home will answer the phone', 'I am on the phone with someone', 'I have someone on the phone right now', 'my son will be on the phone',
+    "I'll get someone on the phone when the driver comes", 'I will put someone on the line for directions', "the driver couldn't get anyone on the phone", 'he could not get anyone on the phone',
+    'my wife will get on the phone with the agent', 'let me get someone on the phone', 'get someone to pick up the parcel', 'put the parcel with someone', 'my phone is off, someone will be home', 'put my brother on the phone',
+    'I will talk to someone on the phone and tell you', 'the driver put someone on the phone who shouted at me', 'he put me on the phone with someone rude',
     'courier agent ne call nahi kiya', 'ghar pe koi nahi hai', 'mera bhai ghar par hoga', 'meri wife se baat kar lo', 'guard se baat kar lena', 'aane se pehle call karna',
     'call karke aana', 'pahunch kar phone karo', 'koi aadmi ghar pe nahi hai', 'kisi ne call nahi kiya', 'kisi ko bhi de dena', 'kisi se baat karke batata hoon', 'call mat karo',
     'agent ko bhejo', 'manager ko de dena', 'main kisi se baat kar raha tha', 'delivery wala aadmi nahi aaya', 'customer care ne bola tha kal aayega', 'jab aao tab call karo',

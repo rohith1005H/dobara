@@ -1,5 +1,6 @@
 // The state machine: (conversation state, parsed message, now) -> what to say and what to write.
 // Pure: no I/O, so every rule here is unit-testable. The model never decides; this file does.
+import { isDeepStrictEqual } from 'node:util'
 import { resolveDay, correctLine1, checkSlot, nearestValid, validSlots, validDays, istToday, SLOTS, type Parsed } from './understand.ts'
 import type { Slot, TemplateKey } from './lang.ts'
 
@@ -56,6 +57,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     return reply([{ key: 'abuse' }], { status: 'closed', outcome: 'refused_abuse' })
   }
 
+  let moved = false // they named a day or slot we cannot do, so what we propose is not what they said
   const say: Say[] = m.discount ? [{ key: 'no_promise' }] : []
   // "kal nahi" while a proposal waits is a no.
   const no = m.no || Boolean(m.negatedTime && st.pending)
@@ -157,6 +159,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
       const alt = nearestValid(d.date, d.slot ?? 'evening', now)
       const key: TemplateKey = check === 'slot_passed' ? 'slot_passed' : check
       say.push({ key, vars: { date: d.date, slot: d.slot, last: alt.date, alt: { date: alt.date, slot: d.slot ? alt.slot : undefined } } })
+      moved = true
       d.date = alt.date
       if (d.slot) d.slot = alt.slot
     }
@@ -183,9 +186,15 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
 
   function propose(actions: Action[]) {
     // Agreement that repeats what is waiting ("yes return it", "haan wapas kar do", "yes tomorrow evening") is a yes.
-    if (st.asked === 'confirm' && !no && JSON.stringify(st.pending) === JSON.stringify(actions)) {
+    // A return or online payment asked for a second time is one too, but a day, slot or address needs the yes itself:
+    // "what time in the evening?" names the same slot. Next to a request for a person the yes is asked for once more.
+    // Not compared as JSON text: the stored proposal comes back from jsonb with its keys in another order. The stored
+    // one is what we commit, so the payload hash in the idempotency key is the same as for a plain "yes".
+    const agrees = !no && !moved && !m.human && (m.yes || !actions.some((x) => x.type === 'reattempt' || x.type === 'address'))
+    if (st.asked === 'confirm' && agrees && isDeepStrictEqual(st.pending, actions)) {
+      const commit = st.pending
       Object.assign(st, { pending: undefined, asked: undefined, draft: {}, seq: st.seq + 1 })
-      return reply(say, { commit: actions })
+      return reply(say, { commit })
     }
     st.pending = actions
     st.asked = 'confirm'
