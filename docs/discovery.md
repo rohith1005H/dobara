@@ -1,91 +1,89 @@
-# NDR Rescue: discovery notes
+# Discovery notes
 
-Sources: Dellivery's client brief, the kick-off call transcript, and the sandbox data pack (2,000 NDR events, 300 sample conversations). Anything not stated in those is marked **Assumption**.
+Sources: Dellivery's client brief, the kick-off call transcript, and the sandbox data pack (2,000 NDR events,
+300 sample conversations). Anything else is marked **Assumption**.
 
 ## Who uses it
 
 | Who | What they need |
 |---|---|
-| Ritu, Head of Last-Mile Ops | See how many shipments were rescued and what each rescue cost. Above ₹10 per rescue she needs a story for finance. |
-| NDR desk (40 people in Gurugram; Fatima is the lead) | See every conversation and take over any of them. Told to end abusive chats politely. |
-| Customers whose cash-on-delivery order failed | Get a message in their own language. In the north, half reply in Hinglish (Roman script). Older customers in UP and Bihar write in Hindi script. Tamil Nadu customers mostly reply in Tamil. |
-| Brands (pilot brands) | A lower RTO rate, with no promise of refunds, discounts or free delivery. Brands are leaving Dellivery over RTO rates. |
-| Couriers | A re-attempt booked only once. Couriers get penalised when the same shipment appears twice in their run. |
+| Ritu, Head of Last-Mile Ops | How many shipments were rescued, and the cost of each. Above ₹10 per rescue she needs a story for finance |
+| NDR desk, 40 people, led by Fatima | See every chat and take over any of them. End abusive chats politely |
+| Customers with a failed cash-on-delivery order | Messages in their language. In the north half reply in Hinglish; older customers in UP and Bihar use Hindi script; Tamil Nadu mostly Tamil |
+| Brands | Fewer returns (RTO), and no promise of refunds, discounts or free delivery |
+| Couriers | Each re-attempt booked once. They are penalised when a shipment appears twice in a run |
 
 ## How it works today
 
-- About 18% of COD shipments fail on the first attempt. Each failure creates an NDR (non-delivery report).
-- The desk calls customers from a spreadsheet and reaches about 35% of them. That is usually after the courier has already marked the shipment for return.
-- Each return to origin (RTO) costs the brand ₹150 to ₹200 in two-way freight.
-- The TMS has a paginated NDR feed (50 per page) and a webhook. The webhook sometimes drops events, so the feed must be polled. Reads and writes sometimes return 500 errors, and the rate limit is 30 requests per minute per key.
-- The sandbox NDR mix: customer not reachable 38%, address issue 23%, future delivery requested 14%, customer refused 13%, COD not ready 12%. Every event is COD. Preferred language: Hindi 34%, none 31%, English 23%, Tamil 13%.
+- About 18% of COD shipments fail on the first attempt. The desk calls from a spreadsheet and reaches about 35%
+  of customers, usually after the courier has marked the shipment for return.
+- Each return costs the brand ₹150 to ₹200 in freight, and brands are leaving over it.
+- The TMS has a paged NDR feed and a webhook that drops events. Reads and writes sometimes return 500. The
+  limit is 30 requests a minute per key.
+- Reasons in the data pack: not reachable 38%, address issue 23%, later delivery asked 14%, refused 13%, cash
+  not ready 12%. Preferred language: Hindi 34%, none 31%, English 23%, Tamil 13%.
 
 ## Success metrics
 
-| Metric | Definition | Baseline | 4-week target |
+| Metric | Definition | Today | 4-week target |
 |---|---|---|---|
-| RTO rate, pilot brands | Shipments returned to origin ÷ shipments dispatched, for pilot brands. **Assumption:** this denominator; to confirm with Ritu. | 31% | Below 24% |
-| Re-attempt success | Re-attempts booked through the pilot that end in delivery ÷ all re-attempts booked through the pilot. | Not given | Above 70% |
-| Median time to resolve | For rescued shipments: time from the failed attempt (`attempted_at`) to the TMS confirming the fix. **Assumption:** this start and end point. | Not given | Under 2 hours |
-| Cost per rescue | Model spend ÷ rescued shipments. A rescue is a re-attempt, an address update or a prepaid switch that the TMS confirmed. **Assumption:** messaging fees are not counted yet. | Not measured | ₹10 or less |
-| Time to first contact | Failed attempt to the bot's first message. | Calls, usually after the return is marked | Within 30 minutes |
-| Reach rate | NDR customers who reply ÷ NDR customers contacted. | About 35% (calls) | Not set |
+| RTO rate, pilot brands | Returned ÷ dispatched (**Assumption:** this denominator) | 31% | Below 24% |
+| Re-attempt success | Delivered ÷ re-attempts booked by the pilot | Not given | Above 70% |
+| Time to resolve (median) | Failed attempt to the TMS confirming the fix (**Assumption**) | Not given | Under 2 hours |
+| Cost per rescue | Model spend ÷ rescued shipments. Messaging fees not counted yet (**Assumption**) | Not measured | ₹10 or less |
+| First contact | Failed attempt to the first message | After the return is marked | Within 30 minutes |
+| Reach | Customers who reply ÷ customers contacted | About 35% by phone | Not set |
+
+A rescue is a new slot, an address fix or a switch to online payment that the TMS confirmed.
 
 ## Scope
 
-**In scope:**
+**In:** chat in English, Hinglish, Hindi and Tamil, plus Telugu, added once those four worked. New slot (today
+to 3 days ahead, no Sundays), address fix with a pincode check, online payment with the TMS's link. A return
+when the customer refuses and then confirms it. One reminder, then the desk. STOP. Write-back with an
+idempotency key. A live desk with takeover, and metrics.
 
-- Chat in English, Hinglish, Hindi and Tamil.
-- Three fixes the brief asks for: book a new slot (today to 3 days ahead, no Sundays, morning, afternoon or evening), correct an address (house number, landmark, pincode, checked against the pincode endpoint), and switch to online payment with the link the TMS returns.
-- RTO when the customer insists they do not want the order ("don't fight").
-- One reminder, then a hand-off to the desk.
-- STOP sends an opt-out to the TMS and the customer is never messaged again.
-- Every confirmed outcome is written to the TMS with an idempotency key.
-- A desk console that shows every conversation and lets the desk take over, plus metrics for Ritu.
+**Out, and why:**
 
-**Not in scope, and why:**
+- **Discounts, refunds, free delivery.** Brands forbid them. Last year a desk's 10% offer was billed to Dellivery.
+- **The webhook.** It drops events, so we read the feed every 4 minutes.
+- **Sending the link by WhatsApp or SMS.** No provider is named in the sources. This is the biggest gap before a
+  real pilot.
+- **A chat for every NDR.** 30 requests a minute cannot carry it. We keep at most 60 pilot chats open (a setting).
+- **Exchanges.** The TMS has no action for them. The desk gets them.
 
-- **Discounts, refunds, free delivery.** Forbidden by brands. Last year a desk offer of 10% off was billed back to Dellivery.
-- **Relying on the webhook.** It drops events, so we poll.
-- **Telugu.** Planned after the first four languages work well.
-- **Sending the chat link over WhatsApp or SMS.** No channel or provider is named in the sources. **Assumption:** the pilot uses a web chat link, and how the link is delivered is decided with the client.
-- **Opening a chat for every NDR in the feed.** The 30 requests per minute limit cannot support it. The pilot reads the whole feed but opens chats for a configurable cap (60 by default).
+## Risks
 
-## Risks and mitigations
-
-| Risk | Mitigation |
+| Risk | What we do |
 |---|---|
-| A retried write double-books a courier | Every write is saved first with one idempotency key per intent, and retries reuse that key. The customer is told it is done only after the TMS confirms. |
-| The TMS is slow or returns 500s; a write succeeds but the response is lost | Retry with the same key. A background worker finishes writes that run out of time during the request. |
-| The 30 requests per minute limit is shared by polling, chats and write-backs | A cap on open chats, as few calls as possible, and respect for `Retry-After`. |
-| Customer phone numbers or addresses reach AI logs (legal) | Personal details are masked before any model call and in our logs. Addresses are parsed locally and never sent to the model. |
-| The bot promises something brands forbid | Replies come from reviewed templates. A guard blocks promise words. Discount requests, including injected ones, get the standard refusal. |
-| A customer who said STOP gets another message | Opt-out goes to the TMS, and later messages get no reply. |
-| An abusive customer | Close politely, give the ops contact, and write nothing to the TMS. |
-| "I never ordered this" is sometimes untrue (a relative ordered it) | Confirm once, then mark RTO, as Ritu asked. |
-| A wrong or unserviceable pincode | Check it against the pincode endpoint before writing, and ask again if it fails. |
-| The model is down or slow | A rules parser takes over, so chats keep working. |
+| A retry books a courier twice | The write and its key are saved first; every retry uses the same key |
+| The TMS is slow, or its answer is lost | Retry, then a background worker finishes. We say "done" only after the TMS confirms |
+| The bot misreads a customer and returns a wanted order | Every booking, address and return is repeated back and needs a yes. A refusal said again is not enough |
+| Personal data reaches an AI provider | Mask first; never send messages while an address is being collected; run without a model if needed |
+| The bot promises something forbidden | Fixed templates, and a check for promise words |
+| A customer who said STOP is messaged again | Opt-out is stored and checked before every message, for the desk too |
+| "I never ordered this" is untrue (a relative ordered) | Confirm once, then return, as Ritu asked |
 
-## What to measure in week 1
+## Week 1: what to measure
 
-1. Minutes from failed attempt to first message, against the 30-minute goal.
-2. Reply rate against today's 35% reach.
-3. Rescue rate by NDR reason and by language.
-4. Hand-offs to the desk, and how long they wait before someone takes over.
-5. TMS writes: failures, retries, and duplicate re-attempts. Duplicates must be zero.
-6. Opt-out rate and abuse closures.
-7. Cost per rescue, and how often the rules parser was used instead of the model.
-8. Any brand complaint about a promise. The target is zero.
+1. Minutes from failed attempt to first message, against 30.
+2. Reply rate, against today's 35%.
+3. Rescue rate by reason and by language.
+4. Hand-offs to the desk, and how long they wait.
+5. Wrong bookings: the customer writes again after "done", or the TMS holds another day than we asked for. Read
+   these chats by hand, and every return.
+6. TMS writes: failures, retries, duplicates. Duplicates must be zero.
+7. Opt-outs, abuse closures, and any brand complaint about a promise.
+8. Cost per rescue, including message fees once a channel exists.
 
-RTO rate and re-attempt success need delivery results that take days, so week 1 gives early signs only.
+RTO rate and re-attempt success need delivery results, so week 1 gives only early signs.
 
 ## Open questions for Dellivery
 
-1. How does the customer receive the chat link (WhatsApp Business, SMS), and who pays for it? Should that cost count in cost per rescue?
-2. Which brands are in the pilot, and what is the exact RTO rate formula and data source behind the 31%?
-3. Can the TMS tell us whether a re-attempt was delivered? We need that to measure re-attempt success.
-4. What are today's re-attempt success rate and time to resolve, so we have baselines?
-5. What ops contact should the bot give when it closes an abusive chat?
-6. What are the desk's hours? Who handles hand-offs at night?
-7. Does STOP apply per phone across all brands, or per brand? (The pilot uses per phone.)
-8. Can the TMS team raise the 30 requests per minute limit, so the cap of 60 chats can grow?
+1. How does the customer get the link, who pays, and does that count in cost per rescue?
+2. Which brands are in the pilot, and what is the formula behind 31%?
+3. Can the TMS tell us if a re-attempt was delivered? What are today's success rate and time to resolve?
+4. Which contact should the bot give when it closes an abusive chat?
+5. What are the desk's hours, and who takes hand-offs at night?
+6. Does STOP apply to one brand or to all? (The pilot uses one phone, all brands.)
+7. Can the 30 requests a minute be raised, so the cap can grow?
