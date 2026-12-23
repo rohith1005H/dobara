@@ -141,7 +141,7 @@ app.get('/api/conversations', async (c) => {
     ${q.reason ? sql`and reason_code = ${q.reason}` : sql``}
     ${q.brand ? sql`and brand = ${q.brand}` : sql``}
     ${q.language ? sql`and language = ${q.language}` : sql``}
-    ${q.q ? sql`and (awb ilike ${'%' + q.q + '%'} or customer_name ilike ${'%' + q.q + '%'})` : sql``}
+    ${q.q ? sql`and (awb ilike ${'%' + q.q + '%'} or customer_name ilike ${'%' + q.q + '%'} or city ilike ${'%' + q.q + '%'})` : sql``}
     ${after ? sql`and (created_at, id) < (${after[0]}::timestamptz, ${after[1]})` : sql``}
     order by created_at desc, id desc limit 51`) as unknown as Row[]
   const page = rows.slice(0, 50)

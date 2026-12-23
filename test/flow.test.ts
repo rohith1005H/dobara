@@ -725,6 +725,21 @@ describe('an idle app (free database that sleeps)', () => {
     expect((await sql`select 1 from events where conversation_id = ${d.id} and type = 'reminder'`)).toHaveLength(1)
   })
 
+  it('the desk search finds a chat by name, AWB or city', async () => {
+    const pune = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE', city: 'Pune' })
+    const mumbai = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE', city: 'Mumbai' })
+    await sql`update conversations set customer_name = 'Zoya Khan' where id = ${mumbai.id}`
+    const cookie = await login()
+    const search = async (q: string) => {
+      const res = await app.request(`/api/conversations?q=${encodeURIComponent(q)}`, { headers: { cookie } })
+      return ((await res.json()) as { items: { id: string }[] }).items.map((x) => x.id)
+    }
+    expect(await search('pune')).toEqual([pune.id])
+    expect(await search('zoya')).toEqual([mumbai.id])
+    expect(await search(pune.awb)).toEqual([pune.id])
+    expect(await search('Chennai')).toEqual([])
+  })
+
   it('/api/health does not touch the database; /api/health/db does', async () => {
     const n = dbStats.queries
     expect((await app.request('/api/health')).status).toBe(200)

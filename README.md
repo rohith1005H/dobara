@@ -73,7 +73,7 @@ pnpm eval:heldout    # 275 more, written by hand
 pnpm typecheck
 ```
 
-Results on 23 Dec 2026, rules only: all 874 tests pass, `eval` 314/314, `eval:heldout` 275/275, no write
+Results on 23 Dec 2026, rules only: all 875 tests pass, `eval` 314/314, `eval:heldout` 275/275, no write
 without a confirmation.
 
 **100% is not the accuracy on new customers.** The parser was improved until these files passed, so they now

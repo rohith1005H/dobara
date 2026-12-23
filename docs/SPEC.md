@@ -86,7 +86,7 @@ They answer when the write has settled or the 25 s are over. 401: the TMS reject
 
 - Open: `POST /api/login {password}` · `POST /api/logout` · `GET /api/health` · `GET /api/health/db`
 - `GET /api/me`
-- `GET /api/conversations?status=&reason=&brand=&language=&q=&cursor=` → `{items, nextCursor}`; `q` matches name or AWB
+- `GET /api/conversations?status=&reason=&brand=&language=&q=&cursor=` → `{items, nextCursor}`; `q` matches name, AWB or city
 - `GET /api/conversations/:id` → the summary, address, items, `chatUrl` and `timeline` (events)
 - `POST /api/conversations/:id/` + `takeover` · `release` · `messages {text}` (after takeover; 403 if opted out) ·
   `resolve {outcome}` · `retry-write` (a write the worker gave up on)
