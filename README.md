@@ -100,6 +100,7 @@ The tests use a fake TMS that returns 500s and 429s and loses responses. No test
 
 The app runs on Railway and the database on Supabase, both in Singapore, on free plans. There is no uptime
 promise: a free service can stop at its usage limit. If the link is down, the local setup runs the same app.
+A GitHub Actions job queries the database twice a day, because the free plan pauses it when it is not used.
 
 ## The AI model and privacy
 
