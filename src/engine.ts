@@ -129,6 +129,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
       return reply([...say, { key: 'ask_change' }])
     }
     if (st.pending) return stuck({ key: 'confirm', vars: { summary: st.pending } })
+    if (wantIt && st.done.includes('rto')) return reply([...say, { key: 'rto_already' }])
     if (wantIt || (m.yes && c.reason === 'CUSTOMER_REFUSED' && !st.done.length)) {
       st.asked = 'day'
       return reply([...say, { key: 'ask_day_slot' }])

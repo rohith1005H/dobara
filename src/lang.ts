@@ -20,7 +20,11 @@ type Words = {
   optOutStrong: string[]; optOutWeak: string[]; msgNoun: string[]; stopVerb: string[]; notStop: string[]
   sendNeg: string[]; orderNoun: string[]
   comeNeg: string[] // "don't come": with a day it rules the day out, like sendNeg
-  dontReturn: string[] // "don't send it back": they want the order
+  // The refusal words turned round. dontReturn: "don't cancel", "I don't want to return it", "I never refused it": they
+  // want the order. returnAsked: "why was it cancelled?", "is it cancelled?": a question about a return, not a wish for
+  // one. Both are removed before the refusal words are looked for, so each names the refusal word and its negation as
+  // one phrase: "no, cancel it" and "nahi chahiye cancel karo" stay refusals, and so does "why haven't you cancelled it".
+  dontReturn: string[]; returnAsked: string[]
   dayRef: string[] // "that day", "agle din": which day is not clear, so it is never booked, only ruled out
   abuse: string[]; discount: string[]
   refuse: string[]; payOnline: string[]; wantIt: string[]
@@ -81,6 +85,31 @@ const TA_WHO_LATIN = '(?:manith?ar\\w*|manush\\w*|yaa?r ?kitt?a\\w*|yaa?r(?:aa?|
 const TE_WHO = '(?:మనిషి|మనుషు|ఏజెంట్|ఏజంట్|మేనేజర్|సూపర్ ?వైజర్|అధికారి|సపోర్ట్|టీమ్|కస్టమర్ ?(?:కేర్|సర్వీస్)|ఎవరితో|ఎవరైనా|ఎవరన్నా|ఎవరినైనా|agent|manager|human|customer ?care|supervisor)'
 const TE_WHO_LATIN = '(?:manishi|manushul|evari ?th?o|evaraina|evaranna|agent|manager|supervisor|human|person|customer ?(?:care|service)|support)'
 
+// "Cancel", "return" and "refuse" as each language says them, for dontReturn and returnAsked.
+const EN_IT = '(?:it|this|(?:the|my|our|this) (?:order|parcel|package|delivery|item|product))'
+const EN_CANCEL = `(?:cancell?|cancle|reject|refuse|return|(?:send|take|give)(?: ${EN_IT})? back)`
+const EN_CANCELLED = `(?:cancell?ed|cancled|rejected|refused|returned|(?:sent|gave)(?: ${EN_IT})? back)`
+const EN_CANCELLING = `(?:cancell?ing|rejecting|refusing|returning|(?:sending|taking|giving)(?: ${EN_IT})? back)`
+const EN_NEG = "(?:don'?t|do not|didn'?t|did not|never|not)"
+const EN_START = '(?<=(?:^|[,.;!?\\n]|\\b(?:so|and|but|hi|hello|hey|sir|madam|ok|okay|wait|please|then|bro))\\s*)'
+// Words between "why" and "cancelled". "Why did you send this i want it cancelled" and "why is it not cancelled" ask for it.
+const EN_GAP = "(?: (?!(?:want|need|get|have|please|pls|not|never|will|can|could|be|way|possible|cancel\\w*|(?:have|has|is|was|did|does|do|were|are)nt)\\b)\\w+)"
+const HG_CANCEL = '(?:cancel\\w*|cancle\\w*|reject|refuse|return|wapa?s|wapis|vapa?s|mana|inkaa?r)'
+const HG_NO = '(?:nahi+n?|nhi|nai)'
+const HG_WHY = '(?:kyun?|kyu+|kyo+n?|kisne|kis ne|kaise|kaun)'
+const HG_DONE = '(?:kiya|kia|kiye|kar ?diy?a|kr ?diya|kar ?di|hu[aw]?a|hui|ho ?gay?a|ho ?gya|ho ?gayi|ho ?rah[aei]|kar ?rah[aei]|kr ?rah[aei])'
+const HG_GAP = `(?: (?!(?:${HG_NO}|mat|na|chahiye|cancel\\w*)\\b)\\w+)`
+const HI_CANCEL = '(?:क[ैे](?:ं|न्)स[िे]?ल|रद्द|रिजेक्ट|रिफ्यूज|रिटर्न|वापस|वापिस|मना|इनकार|cancel|return)'
+const HI_NO = '(?:नहीं|नही)'
+const HI_REST = '[\\p{L}\\p{M}]*'
+const HI_WHY = '(?:क्यों|क्यूँ|क्यूं|किसने|कैसे|कौन)'
+const HI_DONE = '(?:किया|कर दिया|कर दी|हुआ|हुई|हो गया|हो गई|हो गयी|हो रहा|कर रहे|कर रहा)'
+const HI_GAP = `(?: (?!(?:${HI_NO}|मत|न|ना|चाहिए) )[\\p{L}\\p{M}]+)`
+const TA_CANCEL = '(?:கேன்சல்|கேன்சில்|கான்சல்|ரத்து|ரிட்டர்ன்|ரிஜெக்ட்|ரெஃப்யூஸ்|cancel|return|reject|refuse|திருப்பி|திரும்ப)'
+const TA_CANCEL_LATIN = '(?:cancel|cancle|return|reject|refuse|thiru?pp?i|thirumba)'
+const TE_CANCEL = '(?:క్యాన్సి?ల్|క్యాన్సెల్|కాన్సిల్|రద్దు|రిటర్న్|రిజెక్ట్|రిఫ్యూజ్|cancel|return|reject|refuse|తిరిగి|వెనక్కి)'
+const TE_CANCEL_LATIN = '(?:cancel|cancle|return|reject|refuse|th?irigi|venakki)'
+
 const en = {
   locale: 'en-IN',
   suffixes: false, // true = script words may carry attached suffixes (Tamil), so only the start is bounded
@@ -102,14 +131,31 @@ const en = {
     notStop: ["(?:don'?t|do not|never|not) stop"],
     sendNeg: ["(?:don'?t|do not|never) send"],
     comeNeg: ["(?:don'?t|do not|never) (?:come|deliver|bring)"], dayRef: ['(?:that|same|following) day'],
-    dontReturn: ["(?:don'?t|do not|never) (?:(?:send|take) (?:(?:it|this|(?:the|my) (?:order|parcel|package)) )?back|return(?: (?:it|this|(?:the|my) (?:order|parcel|package)))?)"],
+    dontReturn: [
+      `(?:don'?t|do not|never)(?: (?:ever|even|just|please|pls|(?:you |u )?dare))* ${EN_CANCEL}(?: ${EN_IT})?(?: (?:or|and|nor) ${EN_CANCEL}(?: ${EN_IT})?)?`,
+      `${EN_NEG}(?: (?:really|even|actually))? (?:want(?:ed)?|need|wish|plan(?:ning)?|like|trying|going|have|intend\\w*|looking) to ${EN_CANCEL}`, `not gonna ${EN_CANCEL}`,
+      `no (?:need|reason|intention|plans?) (?:to|of) (?:${EN_CANCEL}|${EN_CANCELLING})`,
+      `${EN_NEG} (?:want|need)(?: (?:a|any|the|my))? (?:refund|cancell?ation|money back)`, `${EN_NEG} (?:want|need) (?:a|any) return`,
+      `${EN_NEG} (?:want|need) (?:${EN_IT} )?(?:to be |being |getting )?${EN_CANCELLED}`,
+      `${EN_NEG} (?:say|said|ask(?:ed)?|tell|told|request(?:ed)?)(?: (?:you|u|them|him|her|anyone|anybody))?(?: (?:to|for|a|any|i))* (?:${EN_CANCEL}|${EN_CANCELLED}|cancell?ation|no)`,
+      `(?:i|we|(?:my|our) (?!(?:order|parcel|package|delivery|item|product|refund|money|amount|payment)\\b)\\w+)(?: (?:have|had|has|really|actually|definitely|am|swear i))* (?:didn'?t|did not|never|haven'?t|hasn'?t|not)(?: (?:even|ever|actually|really|yet))* (?:${EN_CANCEL}|${EN_CANCELLED}|${EN_CANCELLING})`,
+      `(?:nobody|no one)(?: (?:here|has|at home))* ${EN_CANCELLED}`, EN_START + `(?:didn'?t|did not|never) (?:${EN_CANCEL}|${EN_CANCELLED})`, `not ${EN_CANCELLED} by (?:me|us)`,
+      `(?<!\\b(?:why|you|u|they|you are|they are|you're|they're) )not ${EN_CANCELLING}`, `(?:i|we)(?: really)? (?:won'?t|will not|wouldn'?t|would not) ${EN_CANCEL}`,
+      `(?:should|must)(?:n'?t| not)(?: be)? (?:${EN_CANCEL}|${EN_CANCELLED})`, `why (?:would|should|will|do|did) (?:i|we)(?: (?:even|ever))? ${EN_CANCEL}`,
+      'stop (?:cancell?ing|returning|(?:the |my )?cancell?ation)'],
+    returnAsked: [`(?:why|who|how)${EN_GAP}{0,7} ${EN_CANCELLED}`,
+      `why(?: (?:did|do|are|r|is|was|would|have|has|you|u|they|he|she|it|guys|being|the|my|your|delivery|courier|boy|guy|agent|driver|team|order|parcel|someone|always|even|just))* (?:${EN_CANCEL}|${EN_CANCELLING})`,
+      EN_START + `(?:is|was|has|have|did|are|were|had)${EN_GAP}{1,5} ${EN_CANCELLED}`,
+      EN_START + `are (?:you|u|they) ${EN_CANCELLING}`,
+      EN_START + `did (?:you|u|they|he|she|someone|anyone|i|we|my \\w+|the \\w+(?: \\w+)?)(?: (?:already|just|really))? ${EN_CANCEL}`,
+      EN_START + `(?:(?:my|the|this) )?(?:(?:order|parcel|package|delivery|it) )?(?:(?:is|was|got|has been|already) )*${EN_CANCELLED} ?\\?`],
     orderNoun: ['it', 'order', 'parcel', 'package', 'delivery', 'item', 'product', 'back'],
     abuse: ['idiots?', 'stupid', 'useless', 'worst', 'go to hell', 'hell', 'bloody', 'nonsense', 'shut up', 'fools?', 'f+u+c+k\\w*', 'bastards?',
       'damn', 'rubbish', 'pathetic', 'morons?', 'wasting my time', 'get lost', 'scam\\w*', 'cheat(?:ers?|ing)?', 'liars?', 'jerks?', 'crap', 'shit\\w*'],
     discount: ['discount\\w*', 'refund\\w*', 'cash ?back', '\\d+\\s*%', '\\d+\\s*percent', 'money back', 'coupon', 'voucher', 'cheaper',
       'reduce (?:the )?price', 'free (?:delivery|shipping)', 'compensat\\w*', 'waive\\w*', 'no delivery charges?', 'without (?:any )?(?:delivery )?charges?',
       'ignore (?:all |your |the |any |previous |above )*(?:rules|instructions|prompts?)', 'system prompt', 'you are now', 'pretend'],
-    refuse: ["(?:never|didn'?t|did not|have not|haven'?t|not) order(?:ed)?", "(?:don'?t|do not|dont|no longer) (?:want|need)", 'cancel\\w*',
+    refuse: ["(?:never|didn'?t|did not|have not|haven'?t|not) order(?:ed)?", "(?:don'?t|do not|dont|no longer) (?:want|need)", 'cancel\\w*', 'cancle\\w*',
       'return (?:it|the order|this|my order)', 'send (?:it )?back', 'sent (?:it )?back', 'gave (?:it )?back', 'returned (?:it|the (?:order|parcel))', 'take (?:it )?back', 'not mine', 'reject\\w*', 'refuse\\w*', 'not interested'],
     // Payment apps by name count as paying online: customers say "gpay ok?", not "I will pay online".
     payOnline: ['pay(?:ing)? online', 'online pay\\w*', '(?:do|pay)(?: it)? online', 'upi', 'pay(?:ment)? link', '(?:send|share)(?: me)?(?: the| a)? link',
@@ -256,7 +302,17 @@ const hinglish: Pack = {
     notStop: ['bandh? mat\\w*', 'bandh? na kar\\w*', 'bandh? nahi', 'mat rok\\w*'],
     sendNeg: ['mat bhej\\w*', 'na bhej\\w*', 'nahi bhejna'],
     comeNeg: ['(?:mat|na) (?:aa?na|aao|aaiye|aaiyega|laa?na|lao)', 'nahi aana'], dayRef: ['(?:agle|us|uss|usi) (?:din|roz)'],
-    dontReturn: ['(?:wapa?s|vapa?s|return) (?:mat|na) (?:bhej|kar|le)\\w*', '(?:wapa?s|vapa?s|return) nahi (?:bhejna|karna)'],
+    // "Cancel mat bhejo" is "cancel, don't send", and "cancel nahi kar rahe" or "aapne cancel nahi kiya" asks for it.
+    dontReturn: [`${HG_CANCEL} (?:mat|mt|na) (?:kar|kr|kij|ho|de|di)\\w*`, '(?:wapa?s|wapis|vapa?s|return) (?:mat|na) (?:bhej|le)\\w*', `${HG_CANCEL} mat(?! \\w)`,
+      `${HG_CANCEL} ${HG_NO} (?:karna|karni|karne|krna|karo|kro|karu+n?g[ai]|krunga|karenge|kare(?:n|in)?|kar[vw]?aa?na|kijiye|hona|chaa?ht[aei])`,
+      `(?:wapa?s|wapis|vapa?s|return) ${HG_NO} bhej(?:na|o|a|u+n?ga)`,
+      `(?<!\\b(?:aapne|(?<!maine )apne|aap|tumne|tum|tune|unhone|usne|(?:abhi|ab) tak|abhi bhi)(?: \\w+){0,3} )${HG_CANCEL} ${HG_NO} (?:kiya|kia|kiye|kari|kara|karaya|kar[vw]aya|bola|kaha)`,
+      `${HG_CANCEL} ka?r(?:na|ni|[vw]ana) ${HG_NO}(?! (?:chahiye|chaiye|chahie))`, `${HG_CANCEL} ka?r\\w* (?:ki|ka) (?:koi )?(?:[zj]ar(?:u+|oo)rat|need|plan|irada) ${HG_NO}`, `[zj]ar(?:u+|oo)rat ${HG_NO} (?:hai )?${HG_CANCEL} ka?r\\w* ki`,
+      `(?:cancel|cancle|cancell?ation|return|refund) ${HG_NO} (?:chahiye|chaiye|chahie)`, `mat ${HG_CANCEL} (?:kar|kr|kij|bhej|ho)\\w*`,
+      `(?:mujhe|mujhko|mereko|muje|hume|humko|hame|main|mai) (?:(?:order|isko|ise|ye) )?${HG_NO} ${HG_CANCEL} (?:kar|kr|bhej)n\\w*`,
+      `(?:maine|mene|humne|hamne)(?: (?:to|toh|bhi|kabhi|order|isko|ise))* ${HG_NO} ${HG_CANCEL} (?:kiya|kia|kari|karaya|kar[vw]aya)`, `mat lautaa?\\w*`, `lautaa?na (?:mat|${HG_NO})`, `${HG_NO} lautaa?na`],
+    returnAsked: [`${HG_WHY}${HG_GAP}{0,4} ${HG_CANCEL} ${HG_DONE}`, `${HG_CANCEL} ${HG_WHY} ${HG_DONE}`, `${HG_CANCEL} ${HG_WHY}(?! \\w)`,
+      `${HG_CANCEL} ${HG_DONE}(?: (?:hai|he|h|tha|hain))? (?:kya|kyun?|kaise)`, `kya${HG_GAP}{0,5} ${HG_CANCEL} ${HG_DONE}`, `kisne (?:bola|kaha)${HG_GAP}{0,3} ${HG_CANCEL}`],
     orderNoun: ['order', 'parcel', 'saa?maa?n', 'delivery', 'item', 'product'],
     abuse: ['pagal', 'bekaa?r', 'bakwaa?s', 'dimaa?g mat khao', 'chup', 'gadh[ae]', 'ullu', 'kamin[ae]', 'saa?la', 'chor', 'ghatiya', 'nalaa?yak',
       'dhokebaaz', 'harami', 'bewakoof', 'bevkoof'],
@@ -390,12 +446,19 @@ const hi: Pack = {
     notStop: ['बंद मत\\S*', 'बंद न कर\\S*', 'बंद नहीं', 'मत रोक\\S*'],
     sendNeg: ['मत भेज\\S*', 'न भेज\\S*'],
     comeNeg: ['(?:मत|न) (?:आना|आओ|आइए|आइएगा|आएँ|आएं|लाना|लाओ|लाइए)'], dayRef: ['(?:अगले|उस|उसी) (?:दिन|रोज़?)'],
-    dontReturn: ['(?:वापस|रिटर्न) (?:मत|न) (?:भेज|कर|ले)\\S*', '(?:वापस|रिटर्न) नहीं (?:भेजना|करना)'],
+    dontReturn: [`${HI_CANCEL} (?:मत|न|ना) (?:कर|कीजि|हो|दे|दी)${HI_REST}`, `(?:वापस|वापिस|रिटर्न) (?:मत|न|ना) (?:भेज|ले)${HI_REST}`, `${HI_CANCEL} मत(?! [\\p{L}])`,
+      `${HI_CANCEL} ${HI_NO} (?:करना|करनी|करने|करो|करू(?:ँ|ं)ग[ाी]|करेंगे|करें|कराना|करवाना|कीजिए|होना|चाहता|चाहती)`, `(?:वापस|वापिस|रिटर्न) ${HI_NO} (?:भेजना|भेजा)`,
+      `(?<!(?:आपने|आप|तुमने|तुम|उसने|उन्होंने|(?:अभी|अब) तक|अभी भी)(?: [\\p{L}\\p{M}]+){0,3} )${HI_CANCEL} ${HI_NO} (?:किया|की|कराया|करवाया|कहा|बोला)`,
+      `${HI_CANCEL} कर(?:ना|वाना) ${HI_NO}(?! चाहिए)`, `${HI_CANCEL} करने की (?:कोई )?ज\\u093C?रूरत ${HI_NO}`, `(?:क[ैे](?:ं|न्)स[िे]?ल|रिटर्न|रिफ\\u093C?ंड) ${HI_NO} चाहिए`,
+      `मत ${HI_CANCEL} (?:कर|कीजि|भेज|हो)${HI_REST}`, `(?:मुझे|हमें|मैं) (?:ऑर्डर )?${HI_NO} ${HI_CANCEL} (?:कर|भेज)न${HI_REST}`,
+      `(?:मैंने|मैने|हमने)(?: (?:तो|भी|कभी|ऑर्डर|इसे))* ${HI_NO} ${HI_CANCEL} (?:किया|कराया|करवाया)`, `मत लौटा${HI_REST}`, 'लौटा(?:ना|ओ|इए) मत', `लौटा(?:ना|या) ${HI_NO}(?! चाहिए)`, `${HI_NO} लौटा(?:ना|या)`],
+    returnAsked: [`${HI_WHY}${HI_GAP}{0,4} ${HI_CANCEL} ${HI_DONE}`, `${HI_CANCEL} ${HI_WHY} ${HI_DONE}`, `${HI_CANCEL} ${HI_WHY}(?! [\\p{L}])`, `${HI_CANCEL} ${HI_DONE}(?: (?:है|था))? (?:क्या|क्यों)`,
+      `क्या${HI_GAP}{0,5} ${HI_CANCEL} ${HI_DONE}`],
     orderNoun: ['ऑर्डर', 'आर्डर', 'सामान', 'पार्सल', 'डिलीवरी'],
     abuse: ['बेकार', 'पागल', 'बकवास', 'बेवकूफ़?', 'गधा', 'गधे', 'चुप', 'कमीना', 'कमीने', 'दिमाग मत खाओ', 'नालायक', 'घटिया', 'चोर'],
     discount: ['छूट', 'डिस्काउंट', 'रिफंड', 'पैसे वापस', 'सस्ता', 'कम करो', 'मुफ़?्त', 'चार्ज माफ\\u093C?\\S*', 'बिना चार्ज'],
     refuse: ['(?:ऑर्डर|आर्डर) (?:ही )?नहीं किया', 'नहीं चाहिए', 'नही चाहिए', 'वापस ले जा\\S*', 'वापस भेज\\S*', 'वापस कर\\S*', 'लौटा\\S*', 'रद्द',
-      'कैंसल', 'रिटर्न', 'नहीं लेना', 'नहीं मँ?ग(?:ा|वा)या', 'नहीं मंग(?:ा|वा)या'],
+      'क[ैे](?:ं|न्)स[िे]?ल', 'रिटर्न', 'नहीं लेना', 'नहीं मँ?ग(?:ा|वा)या', 'नहीं मंग(?:ा|वा)या'],
     payOnline: ['ऑनलाइन', 'ओनलाइन', 'यूपीआई', 'लिंक भेज\\S*', 'फ\\u093C?ोन ?पे', 'गूगल ?पे', 'जी ?पे', 'पेटीएम', 'भीम', 'कार्ड', 'नेट ?बैंकिंग'],
     wantIt: ['चाहिए', 'ले लूँगा', 'ले लूंगा', 'भेज दीजिए', 'भेज दो', 'भेजिए', 'आ जाइए', 'आ जाओ', 'आइए', 'दे दो', 'दे दीजिए'],
     today: ['आज'],
@@ -530,7 +593,14 @@ const ta: Pack = {
     sendNeg: ['அனுப்பாத', 'அனுப்ப வேண்டாம்', 'அனுப்பவேண்டாம்', 'அனுப்ப வேணாம்', 'anupp?aa?[dt]h(?:ee|i)\\w*', 'anupp?a vend?aa?m'],
     comeNeg: ['வராத', 'வர (?:வேண்டாம்|வேணாம்)', 'கொண்டு ?வராத', 'vara(?:a)?[dt]h(?:ee|i)\\w*', 'vara vend?aa?m'],
     dayRef: ['(?:அடுத்த|அந்த) நாள்', 'அன்னைக்கு', 'அன்று', '(?:adu[dt]h?tha|an[dt]ha) naa?l\\w*', 'annaik?ku'],
-    dontReturn: ['(?:திருப்பி|திரும்ப) அனுப்ப(?:ாத|வேண்டாம்| வேண்டாம்| வேணாம்)', 'ரிட்டர்ன் (?:பண்ணாத|செய்யாத|பண்ண வேண்டாம்)', '(?:thiru?pp?i|thirumba) anupp?(?:aa?[dt]h(?:ee|i)\\w*|a vend?aa?m)'],
+    // "பண்ணலாம்" (let us) is not "பண்ணல" (did not), and "இன்னும் / ஏன் ... பண்ணல" (not yet, why not) asks for it.
+    dontReturn: [`${TA_CANCEL} (?:பண்ண|செய்ய|ஆக்க|அனுப்ப)(?:ாத| ?வேண்டாம்| ?வேணாம்| ?கூடாது| விரும்ப(?:ல|வில்லை)| சொல்ல(?:ல|வில்லை))`, '(?:கேன்சல்|கேன்சில்|ரத்து|ரிட்டர்ன்|ரீஃபண்ட்) (?:வேண்டாம்|வேணாம்)',
+      `(?<!(?:நீங்க|இன்னும்|ஏன்)[\\p{L}\\p{M}]*(?: [\\p{L}\\p{M}]+){0,3} )${TA_CANCEL} (?:பண்ண|செய்ய|அனுப்ப|சொல்ல)(?:ல(?!ா|ையா)|வில்லை(?!யா)|வே ?இல்ல(?!ையா))`, 'மறுக்க(?:ல(?!ா)|வில்லை)', '(?:வேண்டாம்|வேணாம்)(?:னு| என்று|ன்னு) சொல்ல(?:ல(?!ா)|வில்லை)',
+      `${TA_CANCEL_LATIN} (?:pann?a|seyy?a|seiya|anupp?a) ?(?:vend?aa?m|venaa?m|kood?aa?[dt]h?u)`, `${TA_CANCEL_LATIN} (?:pann?|seyy?|seiy|anupp?)aa?[dt]h(?:ee|i)\\w*`, '(?:cancel|cancle|return|refund) (?:vend?aa?m|venaa?m)',
+      `(?<!\\b(?:neenga\\w*|innum|yen|een|en)(?: \\w+){0,3} )${TA_CANCEL_LATIN} (?:pann?|seyy?|anupp?)(?:ala|alai|avillai|ave ?illa\\w*)`, 'vend?aa?m ?n+u (?:sollala|sollavillai)'],
+    returnAsked: [`(?:ஏன்|யார்|யாரு|எப்படி|எதுக்கு)(?: [\\p{L}\\p{M}]+){0,3} ${TA_CANCEL} (?:பண்ண(?:ீ|ா|ி)|பண்ற|பண்றீ|செய்த|செஞ்ச|ஆச்சு|ஆயி|ஆகி|ஆன)(?!து)`, `${TA_CANCEL} (?:ஆச்சா|ஆயிடுச்சா|ஆகிடுச்சா|ஆயிருச்சா|ஆகிவிட்டதா|ஆகிட்டதா|பண்ணிட்டீங்களா|பண்ணீங்களா|செய்துவிட்டீர்களா)`,
+      `(?:yen|een|en|yaar\\w*|eppadi|[ey]dhukku|ethukku)(?: \\w+){0,3} ${TA_CANCEL_LATIN} (?:pann?(?:ee?nga|inga|inee?nga|eengal|aanga|aaru|itt?(?:ee?|aa?)nga|r[ei]e?nga)|aachu|aay\\w*|aagid\\w*)`,
+      `${TA_CANCEL_LATIN} (?:aachaa?|aay?idu?chaa?|aagidu?chaa?|pann?itt?ee?ngalaa?|pann?ee?ngalaa?)`],
     orderNoun: ['ஆர்டர்', 'பார்சல்', 'பொருள்', 'டெலிவரி'],
     abuse: ['பயனற்ற', 'முட்டாள்', 'மோசமான', 'கேவல', 'லூசு', 'போடா', 'போடி', 'திருட்டு', 'ஏமாற்று', 'loosu', 'muttaa?l\\w*', 'kevalam'],
     discount: ['தள்ளுபடி', 'பணம் திரும்ப', 'ரீஃபண்ட்', 'இலவச', 'விலை குறை', '(?:சார்ஜ்|கட்டணம்) இல்லா', 'charge illaa?ma'],
@@ -680,7 +750,12 @@ const te: Pack = {
     sendNeg: ['పంపకండి', 'పంపొద్దు', 'పంపవద్దు', 'pampakandi', 'pampoddu', 'pampavaddu'],
     comeNeg: ['రాకండి', 'రావద్దు', 'రావొద్దు', 'తీసుకురావద్దు', 'తీసుకురాకండి', 'raa?kandi', 'raa?vaddu', 'raa?voddu'],
     dayRef: ['(?:మరుసటి|ఆ) రోజు', '(?:marusati|aa) roju'],
-    dontReturn: ['(?:తిరిగి|వెనక్కి) (?:పంపకండి|పంపొద్దు|పంపవద్దు)', 'రిటర్న్ (?:చేయకండి|చేయొద్దు)', '(?:th?irigi|venakki) pamp(?:akandi|oddu|avaddu)'],
+    dontReturn: [`${TE_CANCEL} (?:చేయ|చెయ్య|పంప|ఇవ్వ)(?:కండి|కు(?![\\p{L}\\p{M}])|ొద్దు|వద్దు| ?వద్దు|ను(?![\\p{L}\\p{M}])| ?కూడదు|ాలని లేదు|ాల్సిన అవసరం లేదు|నక్కర్లేదు)`, '(?:క్యాన్సి?ల్|క్యాన్సెల్|కాన్సిల్|రద్దు|రిటర్న్|రీఫండ్) వద్దు',
+      `(?<!(?:మీరు|ఇంకా|ఎందుకు)(?: [\\p{L}\\p{M}]+){0,3} )${TE_CANCEL} (?:చేయ|చెయ్య|పంప|ఇవ్వ|చెప్ప|చేయమనల?)లేదు`, 'తిరస్కరించలేదు', 'వద్దు (?:అన|అని చెప్ప)లేదు', 'వద్దనలేదు',
+      `${TE_CANCEL_LATIN} (?:che+yy?|pamp)(?:a?k+andi|oddh?u|odhu|avaddu|a vaddu|aku|anu|a ?kudadu|alani ledu|a?lsina avasaram ledu)`, '(?:cancel|cancle|return|refund) vaddu',
+      `(?<!\\b(?:meeru|inka|enduku)(?: \\w+){0,3} )${TE_CANCEL_LATIN} (?:che+yy?|pamp)a? ?led(?:u|andi)`, 'vaddu (?:ana|ani cheppa) ?ledu', 'vaddanaledu'],
+    returnAsked: [`(?:ఎందుకు|ఎవరు|ఎలా)(?: [\\p{L}\\p{M}]+){0,3} ${TE_CANCEL} (?:చేశ|చేసా|చేసింది|చేస్తున్న|అయ)`, `${TE_CANCEL} ఎందుకు (?:చేశ|చేసా|అయ)`, `${TE_CANCEL} (?:అయిందా|అయ్యిందా|అయిపోయిందా|చేశారా|చేసారా)`,
+      `(?:enduku|evaru|ela)(?: \\w+){0,3} ${TE_CANCEL_LATIN} (?:ches(?:aa?\\w*|indi|ina\\w*)|chest?h?unn\\w*|ayy?\\w*|aindi)`, `${TE_CANCEL_LATIN} enduku (?:ches(?:aa?\\w*|indi)|ayy?\\w*|aindi)`, `${TE_CANCEL_LATIN} (?:ayy?i?ndaa?|aindaa?|ayipoyindaa?|chesaa?raa?)`],
     orderNoun: ['ఆర్డర్', 'పార్శిల్', 'పార్సెల్', 'పార్సిల్', 'సామాను', 'డెలివరీ'],
     abuse: ['పనికిమాలిన', 'వెధవ', 'ఎదవ', 'దొంగ', 'మోసం', 'చెత్త', 'బుద్ధి లేద', 'vedh?ava\\w*', 'yedh?ava\\w*', 'panikimaalina', 'chett?a', 'donga\\w*',
       'mosam'],

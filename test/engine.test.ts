@@ -641,3 +641,69 @@ describe('a customer who asks for a person', () => {
     expect(m.human).toBe(true)
   })
 })
+
+describe('a cancel or return they say no to, deny or ask about', () => {
+  // The order is wanted: never a step towards a return, however often it is said.
+  const keep = ['dont cancel', "don't cancel", 'do not cancel my order', 'no, dont cancel', 'dont cancell it', 'it was damaged but dont cancel', 'never cancel my order', 'please do not cancel or return it', 'no need to cancel', "i don't want to cancel",
+    "i don't want to return it", 'i do not want it cancelled', "i don't want a refund, i want the parcel", 'not cancelling', "i won't return it", 'why would i cancel, i want it', "don't reject it",
+    'cancel mat karo', 'cancel mat karna', 'cancle mat karo', 'cancel na karo', 'cancel krne ki jarurat nahi', 'cancel nahi karna hai', 'mujhe cancel nahi karna', 'mujhe nahi cancel karna', 'order cancel mat kijiye', 'mat cancel karo',
+    'cancel karne ki zarurat nahi', 'reject mat karo', 'return nahi karna hai', 'wapas nahi bhejna', 'refund nahi chahiye, parcel chahiye', 'return nahi chahiye, order chahiye',
+    'कैंसल मत करो', 'कैंसिल मत करो', 'ऑर्डर कैंसिल मत करना', 'cancel मत करो', 'रद्द मत कीजिए', 'रद्द नहीं करना है', 'लौटाना नहीं है', 'मत लौटाओ', 'रिफंड नहीं चाहिए, पार्सल चाहिए',
+    'கேன்சல் பண்ணாதீங்க', 'கேன்சல் பண்ண வேண்டாம்', 'ரத்து செய்யாதீங்க', 'ரத்து செய்ய வேண்டாம்', 'cancel pannadheenga', 'cancel panna vendam', 'order cancel pannathinga',
+    'క్యాన్సిల్ చేయకండి', 'క్యాన్సిల్ చేయొద్దు', 'క్యాన్సిల్ వద్దు', 'రద్దు చేయకండి', 'cancel cheyakandi', 'cancel cheyyoddu', 'cancel vaddu']
+  const deny = ['i did not cancel', "i didn't cancel it", 'i never refused it', "i haven't cancelled anything", 'my wife never refused it', 'nobody rejected it', 'i never said no', "i didn't ask you to cancel",
+    'maine order cancel nahi kiya', 'maine mana nahi kiya', 'maine return nahi kiya', 'maine nahi cancel kiya', 'मैंने कैंसिल नहीं किया', 'मैंने मना नहीं किया', 'मैंने वापस नहीं किया',
+    'நான் கேன்சல் பண்ணல', 'நான் ரத்து செய்யவில்லை', 'naan cancel pannala', 'నేను క్యాన్సిల్ చేయలేదు', 'నేను వద్దు అనలేదు', 'nenu cancel cheyaledu', 'nenu vaddu analedu']
+  const ask = ['why was it cancelled', 'why was my order cancelled?', 'who cancelled my order', 'is it cancelled?', 'has it been cancelled', 'did you cancel it', 'why did you cancel my order', 'order cancelled?',
+    'cancel kyun kiya', 'cancel kyu hua', 'mera order kyu cancel hua', 'kisne cancel kiya', 'cancel ho gaya kya', 'kya mera order cancel ho gaya', 'कैंसिल क्यों किया', 'किसने कैंसल किया', 'क्या ऑर्डर कैंसिल हो गया',
+    'ஏன் கேன்சல் பண்ணீங்க', 'கேன்சல் ஆயிடுச்சா', 'yen cancel panninga', 'ఎందుకు క్యాన్సిల్ చేశారు', 'క్యాన్సిల్ అయిందా', 'enduku cancel chesaru']
+  const refuse = ['cancel', 'cancel it', 'cancel kar do', 'cancle kar do', 'nahi chahiye cancel karo', 'dont want it', "don't send it, cancel", 'no, cancel it', 'no cancel it', 'nahi cancel karo', 'mat bhejo, cancel karo',
+    'mat bhejo cancel karo', 'cancel mat bhejo', 'cancel karo nahi chahiye', 'maine order nahi kiya cancel karo', "i don't want it, cancel", 'i dont want it cancel it', 'i do not want this order return it', 'can you cancel it?', 'can this be cancelled?',
+    'how do i get it cancelled', 'why did you send this, cancel it', 'why did you send this cancel it', "why haven't you cancelled it", 'why is it not cancelled yet', "why don't you cancel it", 'when will it be cancelled',
+    'cancel kaise kare', 'cancel kyu nahi kiya', 'aapne abhi tak cancel nahi kiya', 'cancel nahi ho raha', "don't come, cancel it", "don't call me, just cancel the order", 'kal mat aana, cancel kar do',
+    'कैंसिल कर दो', 'कैंसल कर दीजिए', 'नहीं, कैंसिल कर दो', 'नहीं चाहिए, कैंसिल करो', 'लौटा दो', 'लौटाओ नहीं चाहिए', 'கேன்சல் பண்ணுங்க', 'கேன்சல் பண்ணலாம்', 'வேண்டாம், கேன்சல் பண்ணுங்க', 'vendam cancel pannunga', 'ஏன் கேன்சல் பண்ணல',
+    'క్యాన్సిల్ చేయండి', 'వద్దు, క్యాన్సిల్ చేయండి', 'vaddu cancel cheyyandi', 'enduku pamparu, cancel cheseyandi']
+
+  it.each([...keep, ...deny])('still wants it: %s', (t) => {
+    expect(parse(t)).toMatchObject({ refuse: false, no: false, wantIt: true, optOut: false, maybeOptOut: false, discount: false })
+    for (const reason of ['CUSTOMER_REFUSED', 'CUSTOMER_NOT_REACHABLE']) {
+      const ds = run([t, t, t, t], { reason })
+      expect(keys(ds[0])).toEqual(['ask_day_slot'])
+      expect(ds.every((d) => !d.commit && !d.state.pending)).toBe(true)
+      const [, d2, d3, d4] = run(['send it back', t, t, 'ok'], { reason })
+      expect(keys(d2)).toEqual(['ask_day_slot'])
+      expect([d2, d3, d4].every((d) => !d.commit && !d.state.pending)).toBe(true)
+    }
+  })
+  it.each(ask)('a question, not a refusal: %s', (t) => {
+    expect(parse(t)).toMatchObject({ refuse: false, no: false, wantIt: false, optOut: false, maybeOptOut: false })
+    for (const reason of ['CUSTOMER_REFUSED', 'CUSTOMER_NOT_REACHABLE']) {
+      expect(run([t, t, t, t], { reason }).every((d) => !d.commit && !d.state.pending)).toBe(true)
+      expect(run(['send it back', t, t], { reason }).every((d) => !d.commit)).toBe(true)
+    }
+  })
+  it.each(refuse)('still a refusal: %s', (t) => {
+    expect(parse(t)).toMatchObject({ refuse: true, wantIt: false })
+    expect(run([t])[0].state.pending).toEqual([{ type: 'rto' }])
+  })
+  it.each([["please don't cancel it, come tomorrow evening"], ['cancel mat karna, kal shaam bhejo'], ['कैंसिल मत करना, कल शाम भेजो'], ['கேன்சல் பண்ணாதீங்க, நாளை மாலை அனுப்புங்க'], ['క్యాన్సిల్ చేయకండి, రేపు సాయంత్రం పంపండి'],
+    ['why was it cancelled? come tomorrow evening']])('the day in it is used: %s', (t) => {
+    const [, d2, d3] = run(['send it back', t, 'yes'], { reason: 'CUSTOMER_REFUSED' })
+    expect(keys(d2)).toEqual(['confirm'])
+    expect(d3.commit).toEqual([{ type: 'reattempt', date: '2026-12-23', slot: 'evening' }])
+  })
+  it('a day without a slot drops the waiting return too', () => {
+    const [, d2, d3] = run(['send it back', 'cancel mat karna, kal bhejo', 'ok'], { reason: 'CUSTOMER_REFUSED' })
+    expect(keys(d2)).toEqual(['ask_slot'])
+    expect(d3.commit).toBeUndefined()
+  })
+  it('asked for an address, it is not the answer', () => {
+    for (const asked of ['line1', 'landmark']) for (const t of ['dont cancel my order', 'ఆర్డర్ క్యాన్సిల్ చేయకండి', 'ஆர்டர் கேன்சல் பண்ணாதீங்க', 'why was it cancelled']) expect(parse(t, asked).address, t).toEqual({})
+    expect(parse("flat 12, MG Road, don't cancel it", 'line1').address.line1).toContain('MG Road')
+  })
+  it('once the return is made, "don\'t cancel" says so', () => {
+    const ds = run(['cancel it', 'yes', "don't cancel it"])
+    expect(ds[1].commit).toEqual([{ type: 'rto' }])
+    expect(keys(run(["don't cancel it"], { state: { ...newState(), done: ['rto'] } })[0])).toEqual(['rto_already'])
+  })
+})

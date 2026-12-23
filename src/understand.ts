@@ -45,7 +45,7 @@ const R = {
   yes: union((w) => w.yes), no: union((w) => w.no),
   optOutStrong: union((w) => w.optOutStrong), optOutWeak: union((w) => w.optOutWeak),
   msgNoun: union((w) => w.msgNoun), stopVerb: union((w) => w.stopVerb), notStop: union((w) => w.notStop),
-  sendNeg: union((w) => w.sendNeg), dontDeliver: union((w) => [...w.sendNeg, ...w.comeNeg]), dayRef: union((w) => w.dayRef), dontReturn: union((w) => w.dontReturn), orderNoun: union((w) => w.orderNoun),
+  sendNeg: union((w) => w.sendNeg), dontDeliver: union((w) => [...w.sendNeg, ...w.comeNeg]), dayRef: union((w) => w.dayRef), dontReturn: union((w) => w.dontReturn), returnAsked: union((w) => w.returnAsked), orderNoun: union((w) => w.orderNoun),
   abuse: union((w) => w.abuse), discount: union((w) => w.discount), refuse: union((w) => w.refuse),
   payOnline: union((w) => w.payOnline), wantIt: union((w) => w.wantIt),
   nearBefore: union((w) => w.nearBefore), nearAfter: union((w) => w.nearAfter), selfPlace: union((w) => w.selfPlace),
@@ -556,9 +556,12 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   for (const w of ctx.name.split(/\s+/).filter((x) => x.length >= 3)) text = blank(text, w)
   text = fixTypos(text)
   const asksFor = humanLevel(text)
-  const { parts: address, span } = parseAddress(asksFor ? withoutRequest(text) : text, ctx.city, ctx.asked)
+  // "Don't cancel", "I never refused it" and "why was it cancelled?" are no refusal, no "no" and no "don't send".
+  const keeps = has(R.dontReturn, text), about = keeps || has(R.returnAsked, text)
+  // Nor are they the house line or landmark we asked for.
+  const { parts: address, span } = parseAddress(asksFor ? withoutRequest(text) : text, ctx.city, about ? undefined : ctx.asked)
   // Dates and slots are read outside the address, so "Sector 21" or "12/4 MG Road" is not a date.
-  const acts = blankAll(R.dontReturn, text) // "don't send it back" is no "send back" and no "don't send"
+  const acts = blankAll(R.returnAsked, blankAll(R.dontReturn, text))
   const outside = span ? acts.slice(0, span[0]) + ' '.repeat(span[1] - span[0]) + acts.slice(span[1]) : acts
   const time = scanTime(spellHours(outside), ctx.now)
   // "நாளை வேண்டாம்" (not tomorrow) and "kal nahi" rule out a day; they are not a refusal or a "no".
@@ -567,7 +570,7 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   // "I don't want a bot, I want a human" refuses the bot, not the order.
   if (asksFor) intents = intents.split(/(?<=[,.;!?।\n])/).map((c) => (has(R.botWord, c) ? ' '.repeat(c.length) : c)).join('')
   const reason = has(R.busyWord, text)
-  const asks = has(R.dontReturn, text) || has(R.wantIt, blankAll(R.dontDeliver, acts))
+  const asks = keeps || has(R.wantIt, blankAll(R.dontDeliver, acts))
   // "Order mat bhejo" with no day, reason or anything else refuses the order. "Not now" ("abhi") is no refusal.
   const dontSend = !time.mentioned && !reason && !asks && time.donts.some((x) => {
     const clause = clauseAt(acts, x.start)
@@ -575,22 +578,23 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   })
   const refuse = dontSend || has(R.refuse, intents)
   const payOnline = has(R.payOnline, text)
-  const wantIt = !refuse && !has(R.unsure, text) && asks // "kya chahiye?" is a question, not "I want it"
+  const wantIt = !refuse && asks && (keeps || !has(R.unsure, text)) // "kya chahiye?" is a question, not "I want it"
+  const refuseReason = !keeps && has(R.refuseReason, text) // "it was late but I never refused it" gives no reason for a return
   const service = Boolean(time.day || time.slot || address.line1 || address.landmark || address.pincode || payOnline || wantIt || has(R.dropOff, text))
-  const level = optOutLevel(acts, time.mentioned || reason || refuse || has(R.refuseReason, text), service, service || refuse || Boolean(asksFor))
-  const no = has(R.no, intents)
+  const level = optOutLevel(acts, time.mentioned || reason || refuse || refuseReason, service, service || refuse || Boolean(asksFor))
+  const no = !(keeps && !refuse) && has(R.no, intents) // "no, don't cancel" is no "no" to the order
   const digit = /^\W*(?:option\s*)?([1-9])\W*$/iu.exec(text)
   return {
     strongOptOut: level === 'strong',
     optOut: level === 'strong' || level === 'weak',
     maybeOptOut: level === 'maybe' || level === 'dontSend',
     abuse: has(R.abuse, text),
-    discount: has(R.discount, text),
+    discount: has(R.discount, acts),
     refuse,
     dontSend: dontSend || level === 'dontSend',
     payOnline,
     wantIt,
-    refuseReason: has(R.refuseReason, text),
+    refuseReason,
     human: asksFor === 'strong' || (asksFor === 'weak' && !service),
     yes: !no && has(R.yes, intents),
     no,
