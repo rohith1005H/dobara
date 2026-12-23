@@ -100,6 +100,9 @@ their pending writes. Generate each once, e.g. `openssl rand -hex 32`.
 - `/api/health` touches no database (for the host's restart check); `/api/health/db` runs
   `select 1` and returns 503 if the database does not answer in 3 s (for uptime monitoring).
 - On SIGTERM the app stops taking work, lets in-flight messages and writes finish (up to 25 s) and exits.
+  The host has to allow that time: Railway kills the old version at once unless
+  `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` is set (30 fits). A killed booking is not lost: the next start
+  finishes it with the same key, up to a minute later.
 
 **How this runs on ₹0, and what that costs in reliability.** Host, database and model are free
 tiers with no card, so nothing can be billed; the price is that nothing is promised. There is no

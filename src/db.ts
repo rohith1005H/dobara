@@ -23,6 +23,7 @@ export async function migrate() {
       break
     } catch (e) {
       if (attempt >= 10) throw e
+      console.error('database not ready, trying again:', e instanceof Error ? e.message : e)
       await new Promise((r) => setTimeout(r, 1_000))
     }
   }

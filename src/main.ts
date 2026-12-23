@@ -12,6 +12,10 @@ if (missing.length) {
   console.error(`Refusing to start: set ${missing.join(', ')}.`)
   process.exit(1)
 }
+// In the container this is process 1, which ignores a signal it has no handler for. Until the app runs there is nothing to finish.
+let stop: () => unknown = () => process.exit(0)
+for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => stop())
+
 await migrate() // retries while a suspended database wakes
 startBackground() // finishes pending writes and due reminders, then sleeps until something is due
 
@@ -27,12 +31,13 @@ const port = Number(process.env.PORT ?? 3000)
 const server = serve({ fetch: app.fetch, port }, () => console.log(`listening on :${port}`))
 
 // On a deploy or a sleep: stop taking work, let in-flight messages and writes finish (up to 25 s), exit.
-async function shutdown() {
+stop = async () => {
+  stop = () => {} // a second signal must not cut short what is still finishing
   clearInterval(feedTimer)
   server.close()
-  await Promise.race([stopBackground(25_000), polling])
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  // Both, not whichever ends first; then a moment for the last replies to leave.
+  await Promise.race([Promise.all([stopBackground(25_000), polling]).then(() => pause(300)), pause(25_000)])
   console.log('stopped')
   process.exit(0)
 }
-process.once('SIGTERM', shutdown)
-process.once('SIGINT', shutdown)

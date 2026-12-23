@@ -11,6 +11,7 @@ import { parseRules } from '../src/understand.ts'
 import { LANGS } from '../src/lang.ts'
 import { sql, dbStats } from '../src/db.ts'
 import { spawn } from 'node:child_process'
+import { serve } from '@hono/node-server'
 
 const NOW = new Date('2026-12-22T03:30:00Z') // Tue 09:00 IST
 clock.now = () => NOW
@@ -112,6 +113,43 @@ describe('conversation flow', () => {
     const posts = fake.calls.filter((x) => x.method === 'POST')
     expect(new Set(posts.map((p) => p.key)).size).toBe(1)
     expect(posts[0].key).toMatch(new RegExp(`^${c.id}:reattempt:1:`))
+    expect(fake.writes).toHaveLength(1)
+    expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
+  })
+
+  // The write_attempt line is written while the courier's call runs. Only the timeline reads it.
+  it('an attempt line that cannot be saved changes neither the write nor the reply', async () => {
+    const [up, down] = [await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' }), await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })]
+    for (const c of [up, down]) await c.say('tomorrow morning')
+    await sql.unsafe(`create function refuse() returns trigger language plpgsql as $$ begin raise exception 'no room'; end $$;
+      create trigger refuse before insert on events for each row when (new.type = 'write_attempt') execute function refuse()`)
+    try {
+      expect(await up.say('yes')).toEqual([expect.stringContaining('Done')])
+      fake.faults.push(...Array(6).fill('500'))
+      expect(await down.say('yes')).toEqual([expect.stringContaining("We're finalising this")])
+      await sql`update outbox set locked_until = null`
+      await runOutbox()
+    } finally {
+      await sql`drop function refuse cascade`
+    }
+    expect(fake.writes.map((w) => w.awb)).toEqual([up.awb, down.awb])
+    for (const c of [up, down]) expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
+  }) // a rejection nobody handled would fail the run
+
+  it('a process that dies while the courier works leaves one write, finished later with the same key', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('tomorrow morning')
+    const [before] = await sql`select state, status, outcome from conversations where id = ${c.id}`
+    await c.say('yes')
+    // As the crash leaves it: the claimed row is committed, the chat is rolled back, no line about the attempt or its result.
+    await sql`update conversations set state = ${sql.json(before.state)}, status = ${before.status}, outcome = ${before.outcome} where id = ${c.id}`
+    await sql`update outbox set status = 'pending', result = null, locked_until = now() + interval '40 seconds'`
+    await sql`delete from events where conversation_id = ${c.id} and type in ('write_attempt', 'write_ok')`
+    await runOutbox()
+    expect(await status(c.id)).toMatchObject({ outcome: null }) // still claimed: nobody else sends it
+    await sql`update outbox set locked_until = now() - interval '1 second'`
+    await runOutbox()
+    expect(new Set(fake.calls.filter((x) => x.method === 'POST').map((x) => x.key)).size).toBe(1)
     expect(fake.writes).toHaveLength(1)
     expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
   })
@@ -630,7 +668,8 @@ describe('an idle app (free database that sleeps)', () => {
 describe('the process', () => {
   const run = (env: Record<string, string>, onOut?: (s: string, kill: () => void) => void) =>
     new Promise<{ code: number | null; out: string }>((done) => {
-      const p = spawn('node_modules/.bin/tsx', ['src/main.ts'], { env: { PATH: process.env.PATH!, ADMIN_PASSWORD: 'x', DATABASE_URL: process.env.DATABASE_URL!, ...env } })
+      const p = spawn('node', ['--import', 'tsx', 'src/main.ts'], { // the Dockerfile's command
+        env: { PATH: process.env.PATH!, ADMIN_PASSWORD: 'x', DATABASE_URL: process.env.DATABASE_URL!, ...env } })
       let out = ''
       const read = (b: Buffer) => { out += b; onOut?.(out, () => p.kill('SIGTERM')) }
       p.stdout.on('data', read)
@@ -650,6 +689,36 @@ describe('the process', () => {
     expect(r.code).toBe(0)
     expect(r.out).toContain('stopped')
   }, 30_000)
+
+  it('a booking in progress when SIGTERM arrives is finished, and the customer gets the answer', async () => {
+    // A courier that takes a second. The signal arrives while it works, and once more, as an impatient host would.
+    let kill = () => {}
+    const slow = serve({ port: 0, fetch: async (r) => {
+      if (r.method === 'POST') { kill(); setTimeout(kill, 300); await new Promise((d) => setTimeout(d, 1_000)) }
+      return fake.fetch(r.url, { method: r.method, headers: r.headers, body: r.method === 'POST' ? await r.text() : undefined })
+    } })
+    const { awb } = fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    const chat = async () => {
+      const api = async (path: string, body: object) => (await fetch('http://localhost:3917/api/eval/conversations' + path,
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() as Promise<any>
+      const { conversation_id: id } = await api('', { awb, tms_api_key: 'grader-key' })
+      await api(`/${id}/messages`, { text: 'tomorrow morning' })
+      return (await api(`/${id}/messages`, { text: 'yes' })).messages[0].text
+    }
+    let answer: Promise<string> | undefined
+    const r = await run({ PORT: '3917', EVAL_HOOKS: '1', TMS_BASE_URL: `http://localhost:${(slow.address() as { port: number }).port}` },
+      (out, k) => { kill = k; if (out.includes('listening')) answer ??= chat().catch((e) => `no answer: ${e}`) })
+    slow.close()
+    expect(await answer).toContain('Done')
+    expect(r).toMatchObject({ code: 0 })
+    expect(fake.writes).toHaveLength(1)
+  }, 30_000)
+
+  // As process 1 in a container it would otherwise ignore the signal until the host kills it.
+  it('stops at once on SIGTERM while it still waits for the database', async () => {
+    const r = await run({ PORT: '0', DATABASE_URL: 'postgres://x:x@127.0.0.1:1/x' }, (out, kill) => { if (out.includes('database not ready')) kill() })
+    expect(r.code).toBe(0)
+  }, 20_000)
 })
 
 describe('the output guard', () => {

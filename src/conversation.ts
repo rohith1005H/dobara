@@ -393,9 +393,10 @@ async function attemptWrite(key: string, tenant: string, awb: string, deadline: 
     return { kind: 'pending' }
   }
   const cid = row.conversation_id as string
-  // Written down while the courier works: the claim above is already committed, so nothing depends on it.
+  // Written down while the courier works. Only the timeline reads this line: a crash or a failed insert cannot lose or repeat the
+  // write, because the row above (still pending) and its key are committed, and the retry sends the same key.
   const logged = logEvent(cid, 'write_attempt', 'system', null, { action: row.action, key, attempt: row.attempts })
-  logged.catch(() => {}) // looked at below
+    .catch((e) => console.error('write_attempt not logged:', e instanceof Error ? e.message : e))
   try {
     const shipment = await tms(apiKey).write(awb, row.action as WriteAction, row.payload, key, {
       deadline,
@@ -406,6 +407,7 @@ async function attemptWrite(key: string, tenant: string, awb: string, deadline: 
       insert into events (conversation_id, type, actor, data) values (${cid}, 'write_ok', 'tms', ${sql.json({ action: row.action, httpStatus: 200, tmsStatus: shipment.status })})`
     return { kind: 'ok', shipment }
   } catch (e) {
+    await logged // the timeline shows the attempt before its result
     const err = e instanceof TmsError ? e : new TmsError(0, 'ERROR', String(e), true)
     if (err.retryable) {
       await sql`update outbox set locked_until = null, error = ${err.code}, updated_at = now() where id = ${row.id}`

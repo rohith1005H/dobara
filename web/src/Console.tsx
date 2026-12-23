@@ -108,38 +108,50 @@ function People({ version, hrefFor, onMore }: { version: number; hrefFor: (id: s
 // Live updates. The server pushes `event: conversation` on /api/stream whenever one changes;
 // we then bump `version`, which makes the list, metrics and open conversation reload.
 // If the stream fails we poll every 10 s, and stop polling once it reconnects.
+// A burst of changes is one reload: the first change waits 0.4 s for company, and reloads are at least 2 s apart.
+// A tab nobody looks at reloads nothing and catches up once when it is shown again.
 export function useLive() {
   const [version, setVersion] = useState(0)
   const [mode, setMode] = useState<LiveMode>('connecting')
+  const refresh = () => setVersion((v) => v + 1)
   useEffect(() => {
-    let debounce: ReturnType<typeof setTimeout> | undefined
+    let soon: ReturnType<typeof setTimeout> | undefined
     let poll: ReturnType<typeof setInterval> | undefined
-    const bump = () => {
-      clearTimeout(debounce)
-      debounce = setTimeout(() => setVersion((v) => v + 1), 400)
+    let last = 0, missed = false
+    const load = () => {
+      clearTimeout(soon)
+      soon = undefined
+      missed = document.hidden
+      if (missed) return
+      last = Date.now()
+      refresh()
     }
+    const changed = () => { soon ??= setTimeout(load, Math.max(400, last + 2_000 - Date.now())) }
+    const shown = () => { if (missed && !document.hidden) load() }
     const startPolling = () => {
       setMode('polling')
-      poll ??= setInterval(() => setVersion((v) => v + 1), 10_000)
+      poll ??= setInterval(changed, 10_000)
     }
     const es = new EventSource('/api/stream')
-    es.addEventListener('conversation', bump)
+    es.addEventListener('conversation', changed)
+    document.addEventListener('visibilitychange', shown)
     es.onopen = () => {
       setMode('live')
       if (poll) {
         clearInterval(poll)
         poll = undefined
-        bump() // catch up on anything missed while the stream was down
+        changed() // catch up on anything missed while the stream was down
       }
     }
     es.onerror = startPolling
     return () => {
       es.close()
-      clearTimeout(debounce)
+      document.removeEventListener('visibilitychange', shown)
+      clearTimeout(soon)
       clearInterval(poll)
     }
   }, [])
-  return { version, mode, refresh: () => setVersion((v) => v + 1) }
+  return { version, mode, refresh }
 }
 
 // The three views the desk switches between all day; every other status is under "More filters".
