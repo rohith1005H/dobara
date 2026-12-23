@@ -5,6 +5,7 @@ import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { createServer, defineConfig, type Plugin } from 'vite'
 import { mockApi } from './mock/server.ts'
+import { chip } from './src/swarm/chip.ts'
 
 // The physics package carries its WebAssembly as text inside the script. swarm/begin.ts loads the same file from the same package on
 // its own instead: half the download, compiled while it arrives.
@@ -32,12 +33,22 @@ const door = (): Plugin => ({
       const { Login } = await vite.ssrLoadModule('/src/Login.tsx')
       await vite.close()
       const [, title, form] = renderToString(createElement(Login, { next: '/' })).match(/^(<title>.*?<\/title>)(<main.*)$/)!
+      const boxes = Object.keys(files).filter((f) => /\/(theatre-.*\.js|landslide-.*\.bin|rapier.*\.wasm)$/.test(f)).map((f) => '/' + f)
+      if (boxes.length !== 3) throw new Error('the boxes are other files now: look at door in vite.config.ts')
       // Until React is there: the picture for a tab that has seen the opening (host.ts), the cursor in the field, and a form sent early waits (Login.tsx).
+      // Then, where the boxes will fly, their big files set out already now (begin.ts asks for the same ones).
       const early = `<script>{
         const main = document.querySelector('.login'), form = main.querySelector('form')
         try { if (sessionStorage.getItem('dobara.opening-seen') !== null && !new URLSearchParams(location.search).has('why')) main.classList.add('standing') } catch {}
         if (!matchMedia('(max-aspect-ratio: 4/5)').matches) form.password.focus()
         form.onsubmit = () => { form.dataset.sent = 1; return false }
+        requestAnimationFrame(() => setTimeout(() => {
+          try { (${chip})() } catch { return }
+          for (const href of ${JSON.stringify(boxes)}) {
+            const js = href.endsWith('.js')
+            document.head.append(Object.assign(document.createElement('link'), { rel: js ? 'modulepreload' : 'preload', as: js ? 'script' : 'fetch', crossOrigin: '', fetchPriority: 'low', href }))
+          }
+        }))
       }</script>`
       let page = text('index.html')
       const swap = (what: RegExp, by: (found: string) => string) => {

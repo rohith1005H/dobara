@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { Show } from './theatre.ts'
 import { asked, facts, note, parts } from './begin.ts'
+import { chip } from './chip.ts'
 
 export type Person = { id: string; name: string; why: string }
 type Room = 'door' | 'desk' | null
@@ -78,16 +79,8 @@ if (import.meta.env.DEV) Object.assign(window, { swarm: () => theatre?.show })  
 async function start() {
   if (asked) { const skipped = saw(); await import('./why.ts').then((w) => w.watch(() => ({ ...view, room, skipped, canvas })), () => {}) }
   try {
-    if (new URLSearchParams(location.search).has('flat')) throw new Error('asked for')
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r)))      // the page shows first: the first use of WebGL can hold it up for half a second
-    const gl = document.createElement('canvas').getContext('webgl2')
-    if (!gl) throw new Error('no WebGL 2')
-    // Without a graphics chip it is far too slow anyway. Android's emulator has the 3D but cannot live with it: drawing in software it can
-    // crash as a whole, and with the computer's chip (-gpu host) Chrome in it may never show what WebGL drew. So nothing below may start before this.
-    const chip = String(gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER))
-    gl.getExtension('WEBGL_lose_context')?.loseContext()
-    facts.chip = chip; note('chip known')
-    if (/android emulator|swiftshader|llvmpipe|softpipe|basic render/i.test(chip)) throw new Error('not on this chip: ' + chip)
+    chip((name) => { facts.chip = name; note('chip known') })
     worker = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' })
     const loading = parts()
     // A still picture is not a show: when the 3D takes too long, the recording plays instead. The recording is the bigger download, so on a slow line
