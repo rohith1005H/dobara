@@ -31,7 +31,7 @@ Openers depend on reason_code: NOT_REACHABLE and FUTURE_DELIVERY ask for a slot,
 | Address | Validate the pincode format, then the endpoint; ask again if bad; restate; on yes `address`. Do not also book a slot unless they give one |
 | Pay online | Restate, on yes `payment-mode`, share only the link the TMS returned |
 | Not ordered / don't want it | Restate, on yes `rto`. Don't argue. Saying it again is not a yes: ask for YES or NO, then hand to ops |
-| Don't cancel / I never refused / nobody came / I wasn't home / anytime / where is my order | They want it: ask which day. A waiting return is dropped |
+| Don't cancel / I never refused / I haven't received it / nobody came / I wasn't home / anytime / where is my order | They want it: ask which day. A waiting return is dropped |
 | Already received it | Hand to ops (our record says the delivery failed). No write |
 | Wants an exchange | Say it can't be done here, hand to ops. No write |
 | Wants discount / refund | Say we can't offer it; offer re-attempt or return. No write |

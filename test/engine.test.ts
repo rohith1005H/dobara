@@ -743,6 +743,9 @@ describe('a return needs a yes', () => {
 
 describe('common messages that got the generic reply', () => {
   const missed = ['not at home', 'i was not at home', 'nobody came', 'no one came today', 'delivery boy did not come', 'not at home tomorrow', 'koi nahi aaya', 'aaj koi nahi aaya', 'kal koi nahi aaya tha', 'ghar pe nahi hu', 'kal ghar pe nahi hu',
+    'I have not received my order', "haven't received it yet", "didn't get my parcel", 'not delivered yet', 'never got my order', 'my order has not come', 'it was not delivered', 'no i have not received it yet',
+    'order nahi mila abhi tak', 'order nahi mila', 'abhi tak nahi mila', 'parcel nahi aaya', 'delivery nahi hui', 'ऑर्डर नहीं मिला', 'डिलीवरी नहीं हुई', 'ஆர்டர் இன்னும் வரவில்லை', 'பார்சல் கிடைக்கல', 'order innum varala',
+    'ఆర్డర్ ఇంకా రాలేదు', 'నాకు అందలేదు', 'డెలివరీ కాలేదు', 'order inka raledu', 'delivery avvaledu',
     'कोई नहीं आया', 'घर पर नहीं हूँ', 'யாரும் வரல', 'வீட்டில இல்ல', 'yaarum varala', 'ఎవరూ రాలేదు', 'ఇంట్లో లేను', 'evaru raledu']
   const anyDay = ['anytime', 'jaldi bhejo', 'please send it fast', 'where is my order', 'order kab aayega', 'mera order kaha hai', 'when will it come', 'ऑर्डर कब आएगा', 'जल्दी भेजो', 'ஆர்டர் எப்போ வரும்', 'order eppo varum', 'ఆర్డర్ ఎప్పుడు వస్తుంది', 'ఎప్పుడైనా']
   it.each([...missed, ...anyDay])('they want it, we ask for a day: %s', (t) => {
@@ -766,14 +769,21 @@ describe('common messages that got the generic reply', () => {
     expect(keys(run(['tomorrow', 'anytime'])[1])).toEqual(['ask_slot'])
     expect(keys(run(['when will it come'], { state: { ...newState(), done: ['reattempt'], booked: { date: '2026-12-23', slot: 'evening' } } })[0])).toEqual(['already_booked'])
   })
-  it.each(['mil gaya', 'order mil gaya', 'already delivered', 'it was delivered', 'i already received it', 'मिल गया', 'ஆர்டர் வந்துடுச்சு', 'ఆర్డర్ వచ్చేసింది'])('already has it: the desk looks, told once: %s', (t) => {
+  it.each(['mil gaya', 'order mil gaya', 'already delivered', 'it was delivered', 'i already received it', 'received', 'i have received my order', 'order received', 'मिल गया', 'ஆர்டர் வந்துடுச்சு', 'ఆర్డర్ వచ్చేసింది'])('already has it: the desk looks, told once: %s', (t) => {
     for (const before of [[], ['tomorrow evening'], ['send it back']]) {
       const ds = run([...before, t, t], { reason: 'CUSTOMER_REFUSED' }).slice(before.length)
       expect(ds.map(keys)).toEqual([['human'], []])
       expect(ds.every((d) => !d.commit && !d.state.pending && d.status === 'needs_human')).toBe(true)
     }
   })
-  it.each(['link mil gaya', 'abhi tak nahi mila', 'i have not received it', 'i want it delivered tomorrow', 'not received my order', 'exchange nahi chahiye'])('not that: %s', (t) => expect(parse(t).desk).toBeUndefined())
+  it('the reply is in their language', () => {
+    for (const [t, l] of [['order inka raledu', 'te'], ['delivery avvaledu', 'te'], ['order eppudu vastundi', 'te'], ['order innum varala', 'ta'], ['order nahi mila', 'hinglish']]) expect(parse(t).language, t).toBe(l)
+  })
+  it('something else not received is not the parcel; a cancel next to it is a refusal', () => {
+    for (const t of ['i never got any message', 'i did not get the link', 'payment not received', 'link abhi tak nahi mila', 'message nahi mila', 'మెసేజ్ ఇంకా రాలేదు']) expect(parse(t), t).toMatchObject({ missed: false, wantIt: false, desk: undefined })
+    for (const t of ["i didn't get it, cancel", 'order nahi mila, cancel karo']) expect(run([t])[0].state.pending, t).toEqual([{ type: 'rto' }])
+  })
+  it.each(['link mil gaya', 'abhi tak nahi mila', 'not received', 'order not received', 'payment received', 'i have not received it', 'i want it delivered tomorrow', 'not received my order', 'exchange nahi chahiye'])('not that: %s', (t) => expect(parse(t).desk).toBeUndefined())
   it.each(['exchange karna hai', 'i want to exchange', 'एक्सचेंज करना है'])('an exchange goes to the desk: %s', (t) => {
     const [d] = run([t], { reason: 'CUSTOMER_REFUSED' })
     expect(keys(d)).toEqual(['not_allowed'])

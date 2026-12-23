@@ -600,7 +600,7 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   const refuseReason = !keeps && has(R.refuseReason, text) // "it was late but I never refused it" gives no reason for a return
   const service = Boolean(time.day || time.slot || address.line1 || address.landmark || address.pincode || payOnline || wantIt || has(R.dropOff, text))
   const level = optOutLevel(acts, time.mentioned || reason || refuse || refuseReason, service, service || refuse || Boolean(asksFor))
-  const no = !(keeps && !refuse) && has(R.no, intents) // "no, don't cancel" is no "no" to the order
+  const no = !((keeps || missed) && !refuse) && has(R.no, intents) // "no, don't cancel" is no "no" to the order
   const digit = /^\W*(?:option\s*)?([1-9])\W*$/iu.exec(text)
   return {
     strongOptOut: level === 'strong',
