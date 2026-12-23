@@ -54,7 +54,7 @@ const FRONT = everyone.filter((i) => sizeOf[i] === sizeList.length - 1).slice(0,
 const crowd = everyone.filter((i) => !FRONT.includes(i));
 /** Seven equal shares of the crowd, one for each digit a number can have. */
 const SHARES = [...Array(7).keys()].map((k) => crowd.filter((_, j) => j % 7 === k));
-const FONT = `800 SIZE ${FAMILY}`, HIT = [-3.9, 2.5, 0.1];      // where the word is struck when it comes down
+const FONT = `800 SIZE "Anek Again", ${FAMILY}`, HIT = [-3.9, 2.5, 0.1];      // where the word is struck when it comes down
 const yawed = (deg: number, tip = 0) => {      // a rotation: first tip the lid forward, then turn around the vertical
   const a = (tip * Math.PI) / 360, b = (-deg * Math.PI) / 360, sx = Math.sin(a), cx = Math.cos(a), sy = Math.sin(b), cy = Math.cos(b);
   return [sx * cy, cx * sy, -sx * sy, cx * cy];
@@ -62,7 +62,6 @@ const yawed = (deg: number, tip = 0) => {      // a rotation: first tip the lid 
 
 export class Show {
   readonly stage: Stage;
-  readonly sim = new Sim();
   time = 0;
   word = 0;
   /** For people who asked for less motion: everything is in its place at once. */
@@ -88,7 +87,7 @@ export class Show {
   private size = { w: 1, h: 1 };
   private hand = { on: false, x: 0, y: 0, at: 0 };
 
-  constructor(canvas: HTMLCanvasElement, slide: Landslide) { this.stage = new Stage(canvas, this.tall); this.slide = slide; }
+  constructor(canvas: HTMLCanvasElement, slide: Landslide, readonly sim: Sim) { this.stage = new Stage(canvas, this.tall); this.slide = slide; this.stage.onMoved = sim.onBusy = () => this.wake(); }
 
   // ---------------------------------------------------------------- speed
   /** Draws the heaviest moment of the opening a few times and returns how many milliseconds one frame costs this graphics chip. */
@@ -104,8 +103,12 @@ export class Show {
   changes = 0;
   get restless() { return this.cues.length > 0 || this.move !== null || this.sliding || this.sim.busy; }
 
+  /** Nothing changes any more and the picture is finished: the clock may sleep. Whoever changes something calls `wake`. */
+  get still() { return !this.restless && !this.shake.size && this.sim.still && this.stage.settled; }
+  wake = () => {};
+
   // ---------------------------------------------------------------- time
-  at(seconds: number, run: () => void) { this.cues.push({ at: this.time + seconds, run }); }
+  at(seconds: number, run: () => void) { this.cues.push({ at: this.time + seconds, run }); this.wake(); }
 
   /** Moves everything on by `dt` seconds and draws if anything changed. */
   frame(dt: number) { this.advanceClock(dt); this.draw(this.sliding ? this.playSlide() : this.sim.update(dt)); }
@@ -136,7 +139,7 @@ export class Show {
     v[4] = 2 * 0.536 * a - 1; v[5] = (Math.atan(1 / (3.75 * Math.max(a, this.layout.aspect))) * 360) / Math.PI;
   }
   /** Travels to a view. Starts from the current speed, so changing your mind halfway never jerks. */
-  private go(to: Scene, seconds: number) { if (this.calm) return this.cut(to); this.scene = to; this.move = { from: [...this.view], speed: [...this.speed], to: this.views[to], start: this.time, seconds }; }
+  private go(to: Scene, seconds: number) { if (this.calm) return this.cut(to); this.scene = to; this.move = { from: [...this.view], speed: [...this.speed], to: this.views[to], start: this.time, seconds }; this.wake(); }
   private cut(to: Scene) { this.scene = to; this.view = [...this.views[to]]; this.speed = [0, 0, 0, 0, 0, 0, 0]; this.move = null; this.placeCamera(); this.stage.refresh(); this.changes++; }
   private jolt(size: number) { this.shake = { size, start: this.time }; }
 
@@ -230,11 +233,11 @@ export class Show {
   /** The pointer, in CSS pixels. Letters open around it. */
   touch(px: number, py: number, on: boolean) {
     if (this.sim.calm) return;
-    const { o, d } = this.ray(px, py), t = -o[2] / d[2], x = o[0] + d[0] * t, y = o[1] + d[1] * t, dt = Math.max(0.008, this.time - this.hand.at);
+    const { o, d } = this.ray(px, py), t = -o[2] / d[2], x = o[0] + d[0] * t, y = o[1] + d[1] * t, at = performance.now() / 1000, dt = Math.max(0.008, at - this.hand.at);      // by the clock on the wall: the show's own may be asleep
     const near = on && t > 0 && Math.abs(x) < 11 && y > -0.6 && y < 7;
     const v = this.hand.on && near ? [(x - this.hand.x) / dt, (y - this.hand.y) / dt, 0] : [0, 0, 0];
     if (near || this.hand.on) this.sim.pointer({ on: near, o, d, v, power: 1 });
-    this.hand = { on: near, x, y, at: this.time };
+    this.hand = { on: near, x, y, at };
   }
 
   // ---------------------------------------------------------------- the desk

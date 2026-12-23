@@ -1,5 +1,6 @@
 // Types and fetch helper for the App API in docs/SPEC.md.
 import { useEffect, useState } from 'react'
+import { navigate } from './router.tsx'
 
 export type Status = 'awaiting_customer' | 'active' | 'needs_human' | 'human' | 'resolved' | 'closed' | 'opted_out'
 export type Outcome = 'reattempt' | 'address_update' | 'prepaid' | 'rto' | 'refused_abuse' | 'no_reply' | 'opted_out'
@@ -183,7 +184,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   }
   if (res.status === 401 && !path.startsWith('/chat/') && path !== '/login') {
     const next = location.pathname + location.search
-    if (location.pathname !== '/login') location.assign('/login?next=' + encodeURIComponent(next))
+    if (location.pathname !== '/login') navigate('/login?next=' + encodeURIComponent(next), true) // no reload: the boxes are already on their way
   }
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => null)

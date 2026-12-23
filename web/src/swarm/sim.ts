@@ -6,13 +6,16 @@ const DT = 1 / 60;
 
 export class Sim {
   readonly pose = new Float32Array(N * STRIDE);   // what to draw now
-  busy = false;                                   // is anything moving?
+  /** Is anything moving? */
+  get busy() { return this.moving; }
+  set busy(yes) { this.moving = yes; if (yes) this.onBusy(); }
+  onBusy = () => {};
+  private moving = false;
   calm = false;                                   // for people who asked for less motion: boxes do not flinch when pointed at
   landed = 0;
   cost = 0;                                       // milliseconds per physics step, for the speed read-out
   time = 0;
   onFailed: (why: string) => void = () => {};     // the worker is gone: nothing will move any more
-  private worker = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' });
   private older = { time: 0, pose: new Float32Array(N * STRIDE) };
   private newer = { time: 0, pose: new Float32Array(N * STRIDE) };
   private spare = new Float32Array(N * STRIDE);
@@ -22,7 +25,7 @@ export class Sim {
   private answered: (() => void) | null = null;
   readonly ready: Promise<void>;
 
-  constructor() {
+  constructor(private worker: Worker, physics: WebAssembly.Module) {
     this.ready = new Promise((done, fail) => {
       const failed = (why: string) => { fail(new Error(why)); this.onFailed(why); }, late = setTimeout(() => failed('physics worker: no answer'), 15000);
       this.worker.onmessage = ({ data: m }) => {
@@ -35,7 +38,7 @@ export class Sim {
       };
       this.worker.onerror = (e) => failed(`physics worker: ${e.message}`);
     });
-    this.worker.postMessage({ type: 'start' });
+    this.worker.postMessage({ type: 'start', physics });
   }
 
   setPoses(pose: Float32Array) {
@@ -49,7 +52,10 @@ export class Sim {
   nudge(box: number) { if (this.calm) return; this.busy = true; this.worker.postMessage({ type: 'nudge', box }); }
   drop(boxes: number[], within = 0.3) { this.busy = true; this.worker.postMessage({ type: 'drop', boxes, within }); }
   topple(at: number[], power: number, left: number[] = []) { this.busy = true; this.worker.postMessage({ type: 'topple', at, power, left }); }
-  pointer(pointer: { on: boolean; o: number[]; d: number[]; v: number[]; power: number }) { this.busy ||= pointer.on; this.worker.postMessage({ type: 'pointer', pointer }); }
+  pointer(pointer: { on: boolean; o: number[]; d: number[]; v: number[]; power: number }) { this.busy = true; this.worker.postMessage({ type: 'pointer', pointer }); }
+
+  /** Nothing moves and the last answer has been shown. */
+  get still() { return !this.busy && !this.waiting && this.time === this.newer.time; }
 
   private ask(steps: number) { this.waiting = true; this.worker.postMessage({ type: 'step', steps, buffer: this.spare }, [this.spare.buffer]); }
 

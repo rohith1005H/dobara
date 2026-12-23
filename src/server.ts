@@ -30,6 +30,7 @@ app.onError((e, c) => {
   return c.json({ error: { code: 'INTERNAL', message: 'Something went wrong' } }, 500)
 })
 
+app.use('/api/*', compress()) // leaves the live stream alone
 app.use('/api/*', bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: { code: 'TOO_LARGE', message: 'Body over 64 KB' } }, 413) }))
 
 async function body(c: Context) {
@@ -65,8 +66,7 @@ function clientIp(c: Context) {
 function limit(c: Context, what: string, max: number, windowMs = 60_000) {
   if (hit(`${what}:${clientIp(c)}`, windowMs) > max) throw fail(429, 'RATE_LIMITED', 'Too many requests; slow down')
 }
-async function perConversationLimit(id: string) {
-  const [{ n }] = await sql`select count(*)::int as n from events where conversation_id = ${id} and type = 'message_in'`
+function perConversationLimit(n: number) {
   if (n >= 200) throw fail(429, 'TOO_MANY_MESSAGES', 'This conversation has reached its message limit')
 }
 
@@ -148,9 +148,12 @@ app.get('/api/conversations', async (c) => {
 })
 
 app.get('/api/conversations/:id', async (c) => {
-  const [r] = (await sql`select * from conversations where id = ${c.req.param('id')}`) as unknown as Row[]
+  const id = c.req.param('id')
+  const [[r], events] = await Promise.all([
+    sql<Row[]>`select * from conversations where id = ${id}`,
+    sql`select id, type, at, actor, text, data from events where conversation_id = ${id} order by id`,
+  ])
   if (!r) throw fail(404, 'NOT_FOUND', 'No such conversation')
-  const events = await sql`select id, type, at, actor, text, data from events where conversation_id = ${r.id} order by id`
   return c.json({
     ...summary(r),
     customerPhoneMasked: 'XXXXXX' + r.phone.slice(-4),
@@ -179,6 +182,7 @@ app.get('/api/metrics', async (c) => {
   const now = clock.now()
   const istMidnight = new Date(Date.parse(new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10)) - 330 * 60_000)
   const since = range === 'today' ? istMidnight : range === '7d' ? new Date(now.getTime() - 7 * 86_400_000) : new Date(0)
+  // Six questions, asked together: the answers do not depend on each other.
   // Eval (grader) chats are left out; pilot and demo chats count. See ARCHITECTURE.md for each definition.
   const chats = () => sql`
     select c.*,
@@ -190,7 +194,7 @@ app.get('/api/metrics', async (c) => {
     from conversations c left join ndrs n on n.tenant = c.tenant and n.ndr_id = c.ndr_id
     where c.tenant not like 'eval:%' and c.created_at >= ${since}`
   const rescued = sql`(rescued_at is not null and coalesce(outcome, '') <> 'rto')`
-  const [m] = await sql`
+  const totals = sql`
     with c as (${chats()})
     select count(*) filter (where was_contacted)::int as contacted,
       count(*) filter (where has_replied)::int as replied,
@@ -200,23 +204,24 @@ app.get('/api/metrics', async (c) => {
       count(*) filter (where status = 'needs_human')::int as needs_human,
       count(*) filter (where status = 'opted_out')::int as opted_out
     from c`
-  const [{ ndrs }] = await sql`select count(*)::int as ndrs from ndrs where tenant not like 'eval:%' and received_at >= ${since}`
+  const received = sql`select count(*)::int as ndrs from ndrs where tenant not like 'eval:%' and received_at >= ${since}`
   // Who read each customer message: the rules alone, the model (by provider and model), or the rules after a
   // failed model call. Cost is the logged model cost: 0 on the free providers.
-  const [{ cost, rules, failed }] = await sql`select coalesce(sum((e.data->>'costInr')::numeric), 0)::float8 as cost,
+  const reads = sql`select coalesce(sum((e.data->>'costInr')::numeric), 0)::float8 as cost,
       count(*) filter (where e.data->>'source' = 'rules' and not e.data ? 'fallback')::int as rules,
       count(*) filter (where e.data ? 'fallback')::int as failed
     from events e join conversations c on c.id = e.conversation_id
     where e.type = 'model_parse' and c.tenant not like 'eval:%' and e.at >= ${since}`
-  const models = await sql`select e.data->>'reader' as reader, count(*)::int as messages
+  const byModel = sql`select e.data->>'reader' as reader, count(*)::int as messages
     from events e join conversations c on c.id = e.conversation_id
     where e.type = 'model_parse' and e.data->>'source' = 'llm' and c.tenant not like 'eval:%' and e.at >= ${since}
     group by 1 order by 2 desc`
-  const byReason = await sql`with c as (${chats()}) select reason_code as reason,
+  const reasons = sql`with c as (${chats()}) select reason_code as reason,
     count(*) filter (where was_contacted)::int as contacted, count(*) filter (where ${rescued})::int as rescued
     from c group by 1 order by 2 desc, 1`
-  const byOutcome = await sql`with c as (${chats()}) select coalesce(outcome, 'open') as outcome, count(*)::int as count
+  const outcomes = sql`with c as (${chats()}) select coalesce(outcome, 'open') as outcome, count(*)::int as count
     from c group by 1 order by 2 desc, 1`
+  const [[m], [{ ndrs }], [{ cost, rules, failed }], models, byReason, byOutcome] = await Promise.all([totals, received, reads, byModel, reasons, outcomes])
   const round = (x: number) => Math.round(x * 100) / 100
   return c.json({
     ndrs, contacted: m.contacted, replied: m.replied, resolved: m.resolved, rescued: m.rescued,
@@ -269,26 +274,27 @@ app.get('/api/stream', (c) => streamSSE(c, async (stream) => {
 
 // --- the customer's chat (the random token is the only key) -------------------------------------
 async function chatView(token: string) {
-  const [r] = (await sql`select * from conversations where chat_token = ${token}`) as unknown as Row[]
+  const [[r], msgs] = await Promise.all([
+    sql<Row[]>`select * from conversations where chat_token = ${token}`,
+    sql`select id, actor, text, at from events where conversation_id = (select id from conversations where chat_token = ${token})
+      and text is not null and actor in ('agent', 'customer', 'human') order by id`,
+  ])
   if (!r) throw fail(404, 'NOT_FOUND', 'No such chat')
-  const msgs = await sql`select id, actor, text, at from events
-    where conversation_id = ${r.id} and text is not null and actor in ('agent', 'customer', 'human') order by id`
   return {
-    row: r,
-    view: {
-      brand: r.brand, customerFirstName: r.customer_name.split(' ')[0], status: r.status,
-      messages: msgs.map((m) => ({ id: String(m.id), from: m.actor, text: m.text, at: iso(m.at) })),
-    },
+    brand: r.brand, customerFirstName: r.customer_name.split(' ')[0], status: r.status,
+    messages: msgs.map((m) => ({ id: String(m.id), from: m.actor, text: m.text, at: iso(m.at) })),
   }
 }
-app.get('/api/chat/:token', async (c) => c.json((await chatView(c.req.param('token'))).view))
+app.get('/api/chat/:token', async (c) => c.json(await chatView(c.req.param('token'))))
 app.post('/api/chat/:token/messages', async (c) => {
   limit(c, 'message', 180)
   const text = customerText((await body(c)).text)
-  const { row } = await chatView(c.req.param('token'))
-  await perConversationLimit(row.id)
-  await handleCustomerMessage(row.id, text)
-  return c.json((await chatView(c.req.param('token'))).view)
+  const [r] = await sql`select id, (select count(*)::int from events where conversation_id = c.id and type = 'message_in') as n
+    from conversations c where chat_token = ${c.req.param('token')}`
+  if (!r) throw fail(404, 'NOT_FOUND', 'No such chat')
+  perConversationLimit(r.n)
+  await handleCustomerMessage(r.id, text)
+  return c.json(await chatView(c.req.param('token')))
 })
 
 // --- eval hooks (exact shapes from the spec; only with EVAL_HOOKS=1) -----------------------------
@@ -303,9 +309,10 @@ app.post('/api/eval/conversations/:id/messages', async (c) => {
   if (process.env.EVAL_HOOKS !== '1') throw fail(404, 'NOT_FOUND', 'Not found')
   limit(c, 'message', 180)
   const text = customerText((await body(c)).text)
-  const [r] = await sql`select tenant from conversations where id = ${c.req.param('id')}`
+  const [r] = await sql`select tenant, (select count(*)::int from events where conversation_id = c.id and type = 'message_in') as n
+    from conversations c where id = ${c.req.param('id')}`
   if (!r?.tenant.startsWith('eval:')) throw fail(404, 'NOT_FOUND', 'No such eval conversation')
-  await perConversationLimit(c.req.param('id'))
+  perConversationLimit(r.n)
   const texts = await handleCustomerMessage(c.req.param('id'), text)
   return c.json({ messages: texts.map((text) => ({ text })) })
 })
@@ -313,12 +320,15 @@ app.post('/api/eval/conversations/:id/messages', async (c) => {
 app.all('/api/*', () => { throw fail(404, 'NOT_FOUND', 'Not found') })
 
 // --- the built web app (web/dist), with client-side routes falling back to index.html ---------------
-// Built files carry a hash in their name, so a browser can keep them for good.
+// Built files carry a hash in their name, so a browser can keep them for good. The build packs them (.br, see web/vite.config.ts);
+// compress() only works for the rare client without Brotli. A file that is gone is a 404, never the page. The page itself is always asked for again.
 app.use('/assets/*', compress(), serveStatic({
   root: './web/dist',
+  precompressed: true,
   onFound: (_path, c) => c.header('Cache-Control', 'public, max-age=31536000, immutable'),
 }))
-app.use('/*', serveStatic({ root: './web/dist' }))
+app.get('/assets/*', (c) => c.text('Not found', 404))
+app.use('/*', async (c, next) => { c.header('Cache-Control', 'no-cache'); await next() }, serveStatic({ root: './web/dist' }))
 app.get('*', async (c) => {
   try {
     return c.html(await readFile('./web/dist/index.html', 'utf8'))

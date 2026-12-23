@@ -2,12 +2,13 @@ import postgres from 'postgres'
 import { readdir, readFile } from 'node:fs/promises'
 
 const url = process.env.DATABASE_URL ?? 'postgres://ndr:ndr@localhost:5433/ndr'
-// Both pools together stay within DB_MAX_CONNECTIONS (the free host allows 20). Idle connections
-// close after 60 s so the free database can suspend.
+// Both pools together stay within DB_MAX_CONNECTIONS (the free host allows 20). Idle connections stay open for ten
+// minutes: a new one costs a handshake and prepares every statement again, which made the first message after a minute
+// of silence about 0.3 s slower (measured with an 18 ms round trip). They send nothing while idle.
 const total = Number(process.env.DB_MAX_CONNECTIONS ?? 12)
 const lockMax = Math.max(2, Math.floor(total / 3))
 export const dbStats = { queries: 0 } // the idle test checks that an idle app sends none
-const opts = { onnotice: () => {}, idle_timeout: 60, connect_timeout: 10, debug: () => { dbStats.queries++ } }
+const opts = { onnotice: () => {}, idle_timeout: 600, connect_timeout: 10, debug: () => { dbStats.queries++ } }
 export const sql = postgres(url, { ...opts, max: total - lockMax })
 // Only for the transactions that hold a conversation's row lock. Their inner queries use `sql`,
 // so a full lock pool can never starve the queries the lock holders are waiting on.

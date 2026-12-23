@@ -1,4 +1,4 @@
-# One image: the API (run by tsx) plus the built web app in web/dist.
+# One image: the API (run by tsx, inside the one Node process) plus the built web app in web/dist.
 FROM node:24.21.0-bookworm-slim AS web
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
@@ -16,4 +16,4 @@ COPY migrations ./migrations
 COPY --from=web /app/web/dist ./web/dist
 USER node
 EXPOSE 3000
-CMD ["node_modules/.bin/tsx", "src/main.ts"]
+CMD ["node", "--import", "tsx", "src/main.ts"]

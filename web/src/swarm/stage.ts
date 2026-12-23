@@ -102,7 +102,11 @@ export class Stage {
   private focused = new THREE.Vector4();
   private M: Record<'bounce' | 'mirror' | 'beam' | 'blur' | 'light' | 'temporal' | 'print', THREE.RawShaderMaterial>;
   private viewProjClean = new THREE.Matrix4();
-  private moved = true;
+  /** Called when there is something new to draw. */
+  onMoved = () => {};
+  private get moved() { return this.fresh; }
+  private set moved(yes) { this.fresh = yes; if (yes) this.onMoved(); }
+  private fresh = true;
 
   constructor(canvas: HTMLCanvasElement, private tall: boolean) {
     this.space = tall ? SPACE.tall : SPACE.wide;

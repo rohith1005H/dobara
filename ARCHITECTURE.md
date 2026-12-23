@@ -186,7 +186,8 @@ move the numbers.
 - **The TMS accepts a re-attempt after RTO** (checked live). The engine refuses it instead.
 - **Per-process state.** The TMS limiter, the abuse limits and the per-chat message queue live in the
   process. Fine for one instance; several replicas would each allow the full amounts.
-- **tsx at runtime.** The local Node build cannot strip TypeScript types, so `tsx` runs the source.
+- **tsx at runtime.** The local Node build cannot strip TypeScript types, so `tsx` runs the source
+  (as `node --import tsx`: one process, not a wrapper and a child).
 
 ## What broke and how we fixed it
 

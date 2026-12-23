@@ -7,7 +7,7 @@
     "dev:mock": "MOCK=1 vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "check": "../node_modules/.bin/tsx mock/events.check.ts"
+    "check": "../node_modules/.bin/tsx mock/events.check.ts && ../node_modules/.bin/tsx mock/assets.check.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-simd-compat": "0.19.3",

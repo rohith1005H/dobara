@@ -1,19 +1,15 @@
 // The heavy half: three.js, the physics worker, and the clock that drives them. Only host.ts loads this file, and only when it is needed.
 import { readLandslide } from './landslide.ts';
-import { FAMILY } from './pack.ts';
 import { Show } from './show.ts';
-import recording from './landslide.bin?url';
+import { Sim } from './sim.ts';
 
 export type { Show };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Sets everything up without showing it. Throws when this machine cannot do it; `fail` is for trouble later on. */
-export async function build(canvas: HTMLCanvasElement, calm: boolean, fail: (why: string) => void) {
-  const [file] = await Promise.all([
-    fetch(recording).then((r) => { if (!r.ok) throw new Error(`landslide.bin: ${r.status}`); return r.arrayBuffer(); }),
-    document.fonts.load(`800 40px ${FAMILY}`, 'DOBARA 0123456789'), document.fonts.load(`600 40px ${FAMILY}`, 'Aa ₹1'),
-  ]);
-  const show = new Show(canvas, readLandslide(file));
+export async function build(canvas: HTMLCanvasElement, calm: boolean, fail: (why: string) => void, worker: Worker, physics: WebAssembly.Module, file: ArrayBuffer) {
+  await document.fonts.load('800 40px "Anek Latin Variable"', 'DOBARA 0123456789 ₹');      // only this family: a list would load all four, 1.6 MB
+  const show = new Show(canvas, readLandslide(file), new Sim(worker, physics));
   let scale = 1;                                                            // drawn pixels per CSS pixel
   const fit = () => show.resize(innerWidth, innerHeight, scale);
   await show.sim.ready; show.sim.onFailed = fail; fit();
@@ -42,18 +38,20 @@ export async function build(canvas: HTMLCanvasElement, calm: boolean, fail: (why
   let last = Promise.resolve(), playing = 0;      // counts up with every start and stop, so an old loop knows that it is over
   return {
     show,
-    stop() { playing++; },
-    /** Runs the clock and calls `after` once per picture. */
+    stop() { playing++; show.wake(); },
+    /** Runs the clock and calls `after` once per picture. The clock sleeps while nothing changes; the show wakes it. */
     play(after: () => void) {
-      const mine = ++playing;
+      const mine = ++playing; show.wake();
       if (calm) return void (last = last.then(() => pictures(show, after, () => mine === playing)));      // one after the other: they share the physics
-      let before = performance.now();
+      let before = 0, awake = false;
       const loop = (now: number) => {
         if (mine !== playing) return;
         const gap = Math.max(0, now - before); before = now;      // the first frame can carry a time from before we started
-        show.frame(Math.min(0.05, gap / 1000)); after(); if (watching) watch(gap); requestAnimationFrame(loop);
+        show.frame(Math.min(0.05, gap / 1000)); after(); if (watching) watch(gap);
+        awake = !show.still; if (awake) requestAnimationFrame(loop);
       };
-      requestAnimationFrame(loop);
+      show.wake = () => { if (awake || mine !== playing) return; awake = true; before = performance.now(); requestAnimationFrame(loop); };
+      show.wake();
     },
   };
 }
@@ -63,9 +61,10 @@ export async function build(canvas: HTMLCanvasElement, calm: boolean, fail: (why
  * fades out, time runs on unseen, and the finished picture fades in.
  */
 async function pictures(show: Show, after: () => void, on: () => boolean) {
-  const page = document.documentElement.classList; let shown = -1;
+  const page = document.documentElement.classList; let shown = -1, woken = () => {};
+  show.wake = () => woken();
   while (on()) {
-    if (show.changes === shown) { show.frame(0); after(); await new Promise(requestAnimationFrame); continue; }
+    if (show.changes === shown) { show.frame(0); after(); await (show.stage.settled ? new Promise<void>((r) => (woken = r)) : new Promise(requestAnimationFrame)); continue; }
     page.add('turning'); await wait(200);
     for (let k = 0; on() && show.restless && k < 80; k++) await show.exactFrame(0.1, true);
     for (let k = 0; on() && k < 20; k++) await show.exactFrame(1 / 60);

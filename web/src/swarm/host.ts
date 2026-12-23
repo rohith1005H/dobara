@@ -2,6 +2,7 @@
 // half (theatre.ts) the first time one of them is opened, and says when to fall back to the flat version. Without it both still work.
 import { useEffect, useSyncExternalStore } from 'react'
 import type { Show } from './theatre.ts'
+import { parts } from './begin.ts'
 
 export type Person = { id: string; name: string; why: string }
 type Room = 'door' | 'desk' | null
@@ -26,7 +27,7 @@ export const standing = seen()
 const remember = () => { try { localStorage.setItem(SEEN, '1') } catch { /* private window: the opening plays again next time */ } }
 
 let theatre: Awaited<ReturnType<typeof import('./theatre.ts')['build']>> | null = null
-let canvas: HTMLCanvasElement | null = null, started = false
+let canvas: HTMLCanvasElement | null = null, worker: Worker | null = null, started = false
 let wanted: Room = null, room: Room = null      // where the page is, and where the boxes are
 let count: { n: number; joins: boolean } | null = null, people: Person[] = []
 const frames = new Set<() => void>()
@@ -85,7 +86,9 @@ async function start() {
     canvas = document.createElement('canvas')
     canvas.className = 'swarm dark'; canvas.setAttribute('aria-hidden', 'true')
     document.body.prepend(canvas)
-    theatre = await (await import('./theatre.ts')).build(canvas, calm, flat)
+    worker = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' })
+    const [{ build }, ...rest] = await parts(worker)
+    theatre = await build(canvas, calm, flat, ...rest)
     if (view.mode === 'flat') return
     tell({ mode: 'boxes' }); arrive()
     matchMedia('(max-aspect-ratio: 4/5)').addEventListener('change', () => location.reload())      // turning a phone changes the whole staging
@@ -93,7 +96,7 @@ async function start() {
 }
 function flat(why: unknown) {
   console.warn('Dobara without 3D:', why)
-  theatre?.stop(); theatre = null; canvas?.remove(); stopIdle()
+  theatre?.stop(); theatre = null; canvas?.remove(); worker?.terminate(); stopIdle()
   document.documentElement.classList.remove('turning')
   tell({ mode: 'flat', playing: false, word: 0 })
 }
@@ -101,14 +104,16 @@ function flat(why: unknown) {
 // ---- the word takes turns in four languages while nobody touches anything
 let quiet = 0
 const stopIdle = () => clearTimeout(quiet)
-function idle() {
-  stopIdle(); if (calm) return
+/** Once through all four and back to the first. Then it rests until somebody moves: a page left open must not drain a battery. */
+function idle(turns = 0) {
+  stopIdle(); if (calm || (turns >= 4 && theatre?.show.word === 0)) return
   quiet = window.setTimeout(async () => {
     if (!theatre || room !== 'door') return
+    if (document.hidden) return document.addEventListener('visibilitychange', () => idle(turns), { once: true })
     const { show } = theatre, next = show.words[(show.word + 1) % 4]
-    await document.fonts.load('800 40px "Anek Devanagari Variable", "Anek Tamil Variable", "Anek Telugu Variable"', next)
+    await document.fonts.load('800 40px "Anek Again"', next)
     if (!theatre || wanted !== 'door' || view.playing) return
-    show.nextWord(); show.at(0.4, () => tell({ word: show.word })); idle()
+    show.nextWord(); show.at(0.4, () => tell({ word: show.word })); idle(turns + 1)
   }, 6500)
 }
 addEventListener('pointermove', (e) => {

@@ -62,11 +62,11 @@ function Desk({ path, url }: { path: string; url: URL }) {
         <button className="sign-out" onClick={() => api('/logout', { method: 'POST' }).finally(() => navigate('/login'))}>Sign out</button>
       </header>
       {!online && <p className="offline" role="status">You’re offline. What you see may be old.</p>}
-      <main id="main" tabIndex={-1}>
+      {!ready && !error && !playing && <p className="empty" role="status">Loading</p>}
+      {/* The page behind it already asks for its data while we wait to hear who this is; it only shows afterwards. */}
+      <main id="main" tabIndex={-1} hidden={!ready && !error}>
         {error ? (
           <PageMessage mood="stuck" title="Didn’t load" text={error}><button className="btn primary" onClick={() => location.reload()}>Try again</button></PageMessage>
-        ) : !ready ? (
-          !playing && <p className="empty" role="status">Loading</p>
         ) : path === '/' ? (
           <Console url={url} />
         ) : path === '/demo' ? (

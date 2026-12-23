@@ -75,8 +75,12 @@ async function isOptedOut(tenant: string, x: { phone: string; awb: string }) {
 }
 
 export async function brandSettings(name: string) {
-  await sql`insert into brands (name) values (${name}) on conflict do nothing`
-  const [b] = await sql`select * from brands where name = ${name}`
+  const find = () => sql`select * from brands where name = ${name}`
+  let [b] = await find()
+  if (!b) { // the first chat of a new brand
+    await sql`insert into brands (name) values (${name}) on conflict do nothing`
+    ;[b] = await find()
+  }
   return b as { name: string; tone: 'formal' | 'friendly'; languages: Lang[]; allowed_actions: string[] }
 }
 
@@ -113,8 +117,8 @@ function withoutAddress(s: Say): Say {
 }
 
 // Renders, runs the output guard and stores each message. Returns the texts and whether the guard fired.
-async function sendAgent(c: Row, lang: Lang, says: Say[], now: Date, type = 'message_out') {
-  const brand = await brandSettings(c.brand)
+async function sendAgent(c: Row, lang: Lang, says: Say[], now: Date, type = 'message_out', known?: Awaited<ReturnType<typeof brandSettings>>) {
+  const brand = known ?? (await brandSettings(c.brand))
   const texts: string[] = []
   let blocked = false
   for (const s of says) {
@@ -134,12 +138,14 @@ async function sendAgent(c: Row, lang: Lang, says: Say[], now: Date, type = 'mes
 // --- starting a conversation -----------------------------------------------------------
 export async function startConversation(tenant: string, ndr: Ndr) {
   const now = clock.now()
-  await sql`insert into ndrs (tenant, ndr_id, awb, data, received_at) values (${tenant}, ${ndr.ndr_id}, ${ndr.awb}, ${sql.json(ndr as any)}, ${now}) on conflict do nothing`
-  const brand = await brandSettings(ndr.brand)
+  const [brand, optedOut] = await Promise.all([
+    brandSettings(ndr.brand),
+    isOptedOut(tenant, { phone: ndr.customer.phone, awb: ndr.awb }),
+    sql`insert into ndrs (tenant, ndr_id, awb, data, received_at) values (${tenant}, ${ndr.ndr_id}, ${ndr.awb}, ${sql.json(ndr as any)}, ${now}) on conflict do nothing`,
+  ])
   const pref = ndr.customer.preferred_language as Lang | null
   let lang: Lang = pref && pref in LANGS ? pref : CITY_LANG[ndr.address.city.toLowerCase()] ?? 'en'
   if (!brand.languages.includes(lang)) lang = brand.languages[0] ?? 'en'
-  const optedOut = await isOptedOut(tenant, { phone: ndr.customer.phone, awb: ndr.awb })
   const reason = `open_${ndr.reason_code}` in LANGS.en.t ? ndr.reason_code : 'CUSTOMER_NOT_REACHABLE'
   const [c] = (await sql`
     insert into conversations (id, tenant, ndr_id, awb, brand, customer_name, phone, city, address, cod_amount, payment_mode, items,
@@ -153,7 +159,7 @@ export async function startConversation(tenant: string, ndr: Ndr) {
   if (!c) return null // the feed watch already opened this pilot NDR
   await logEvent(c.id, 'ndr_received', 'tms', null, { ndrId: ndr.ndr_id, reason: ndr.reason_code, attemptNo: ndr.attempt_no, remark: ndr.courier_remark })
   if (optedOut) return { conversation: c, messages: [] as string[] }
-  const { texts } = await sendAgent(c, lang, [{ key: `open_${reason}` as TemplateKey }], now)
+  const { texts } = await sendAgent(c, lang, [{ key: `open_${reason}` as TemplateKey }], now, 'message_out', brand)
   await sql`update conversations set last_message = ${texts.at(-1)!}, last_message_at = ${now}, waiting_since = ${now} where id = ${c.id}`
   remindLater(c.tenant, now)
   bus.emit('conversation', c.id)
@@ -231,9 +237,12 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
     const [c] = (await tx`select * from conversations where id = ${id} for no key update`) as unknown as Row[]
     if (!c) throw new HttpError(404, 'NOT_FOUND', 'No such conversation')
     const now = clock.now()
-    await logEvent(id, 'message_in', 'customer', text || null, text ? null : { empty: true })
-    await tx`update conversations set last_customer_at = ${now}, waiting_since = null, last_message = ${text || c.last_message}, last_message_at = ${now} where id = ${id}`
-    if (c.status === 'opted_out' || (await isOptedOut(c.tenant, c))) return [] // never message an opted-out customer again
+    const [, , optedOut] = await Promise.all([ // three round trips in the time of one
+      logEvent(id, 'message_in', 'customer', text || null, text ? null : { empty: true }),
+      tx`update conversations set last_customer_at = ${now}, waiting_since = null, last_message = ${text || c.last_message}, last_message_at = ${now} where id = ${id}`,
+      isOptedOut(c.tenant, c),
+    ])
+    if (c.status === 'opted_out' || optedOut) return [] // never message an opted-out customer again
     if (!text && c.status !== 'human') {
       // An empty message: ask the open question again (or the pending confirmation).
       const say: Say = c.state.pending ? { key: 'confirm', vars: { summary: c.state.pending } } : { key: `q_${c.reason_code}` as TemplateKey }
@@ -243,13 +252,14 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
       return texts
     }
     let parsed: Parsed & { pincodeStatus?: PincodeStatus }
+    let brand: Awaited<ReturnType<typeof brandSettings>>
     if (c.status === 'human') {
       // The desk is answering; only an opt-out still needs us: record it, tell the TMS, and block the desk.
       parsed = parseRules(text, { city: c.city, brand: c.brand, name: c.customer_name, now })
       if (!(parsed.optOut && (parsed.strongOptOut || !parsed.abuse))) return []
-    } else parsed = await understand(c, text, now)
+      brand = await brandSettings(c.brand)
+    } else [parsed, brand] = await Promise.all([understand(c, text, now), brandSettings(c.brand)])
 
-    const brand = await brandSettings(c.brand)
     const lang = parsed.language && brand.languages.includes(parsed.language) ? parsed.language : c.language
     if (parsed.address.pincode) parsed.pincodeStatus = await pincodeStatus(c, parsed.address.pincode, deadline)
 
@@ -292,7 +302,7 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
 
     status = keepForDesk(st, status)
 
-    const { texts, blocked } = await sendAgent(c, lang, says, now)
+    const { texts, blocked } = await sendAgent(c, lang, says, now, 'message_out', brand)
     // Why the desk takes over: the engine says (unclear answers, an action this brand does not allow, asked for), else a
     // blocked reply or a failed write.
     let handoff: string = writeFailed ? 'write_failed' : d.handoff ?? 'write_failed'
@@ -389,8 +399,8 @@ async function attemptWrite(key: string, tenant: string, awb: string, deadline: 
       deadline,
       onRetry: (r) => void logEvent(cid, 'write_retry', 'tms', null, { action: row.action, ...r }).catch(() => {}),
     })
-    await sql`update outbox set status = 'done', result = ${sql.json(shipment as any)}, locked_until = null, error = null, updated_at = now() where id = ${row.id}`
-    await logEvent(cid, 'write_ok', 'tms', null, { action: row.action, httpStatus: 200, tmsStatus: shipment.status })
+    await sql`with done as (update outbox set status = 'done', result = ${sql.json(shipment as any)}, locked_until = null, error = null, updated_at = now() where id = ${row.id})
+      insert into events (conversation_id, type, actor, data) values (${cid}, 'write_ok', 'tms', ${sql.json({ action: row.action, httpStatus: 200, tmsStatus: shipment.status })})`
     return { kind: 'ok', shipment }
   } catch (e) {
     const err = e instanceof TmsError ? e : new TmsError(0, 'ERROR', String(e), true)

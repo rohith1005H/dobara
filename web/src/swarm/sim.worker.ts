@@ -39,6 +39,7 @@ const woke = new Float32Array(N * 3);
 const drops: { at: number; i: number; v: V3 }[] = [];
 let now = 0, world: R.World, bodies: R.RigidBody[] = [], colliders: R.Collider[] = [], hand: R.RigidBody;
 let pointer = { on: false, o: [0, 0, 0] as V3, d: [0, 0, -1] as V3, v: [0, 0, 0] as V3, power: 1 };
+let touched = 0;                             // when the hand last moved
 let restless = 0;                            // counts down while springs are still moving
 
 // ------------------------------------------------------------------ small vector helpers
@@ -348,6 +349,7 @@ function step() {
   for (let k = drops.length - 1; k >= 0; k--) if (drops[k].at <= now) { const d = drops[k]; drops[k] = drops[drops.length - 1]; drops.pop(); if (state[d.i] !== LOOSE) fall(d.i, d.v); }
 
   // --- the hand: held boxes near it tip open like petals; the ones it touches are knocked off
+  if (now > touched + 0.1) pointer.v = [0, 0, 0];      // a hand that rests only holds the letters open
   const { o, d, v } = pointer, speed = Math.hypot(...v);
   let loose = 0; for (let i = 0; i < N; i++) if (state[i] === LOOSE) loose++;
   if (pointer.on) { const t = -o[2] / d[2]; hand.setNextKinematicTranslation({ x: o[0] + d[0] * t, y: o[1] + d[1] * t, z: 0.5 }); } else hand.setNextKinematicTranslation({ x: 0, y: -5, z: 0 });
@@ -371,17 +373,17 @@ function step() {
         }
       }
     }
-    const k = 210, c = 17;
+    const k = 210, c = 17; let going = Math.abs(lx - lean[i * 2]) + Math.abs(ly - lean[i * 2 + 1]);
     for (let a = 0; a < 3; a++) {
       const target = a === 0 ? tx : a === 1 ? ty : tz;
       flinch[s + 3 + a] += ((target - flinch[s + a]) * k - flinch[s + 3 + a] * c) * DT;
-      flinch[s + a] += flinch[s + 3 + a] * DT;
+      flinch[s + a] += flinch[s + 3 + a] * DT; going += Math.abs(target - flinch[s + a]);
     }
     lean[i * 2] += (lx - lean[i * 2]) * 0.16; lean[i * 2 + 1] += (ly - lean[i * 2 + 1]) * 0.16;
     const moving = Math.abs(flinch[s]) + Math.abs(flinch[s + 1]) + Math.abs(flinch[s + 2]) + Math.abs(lean[i * 2]) + Math.abs(lean[i * 2 + 1]) > 4e-4 || Math.abs(flinch[s + 5]) + Math.abs(flinch[s + 4]) > 4e-3;
     const p = i * STRIDE;
     if (moving) {
-      busy = true;
+      if (going > 4e-4 || Math.abs(flinch[s + 5]) + Math.abs(flinch[s + 4]) > 4e-3) busy = true;      // held open by a resting hand is not on its way
       pose[p] = held[h] + flinch[s]; pose[p + 1] = held[h + 1] + flinch[s + 1]; pose[p + 2] = held[h + 2] + flinch[s + 2];
       const a = Math.hypot(lean[i * 2], lean[i * 2 + 1]), q0: Q4 = [held[h + 3], held[h + 4], held[h + 5], held[h + 6]];
       pose.set(a > 1e-4 ? mulQ(spinQ(-lean[i * 2] / a, -lean[i * 2 + 1] / a, 0, a), q0) : q0, p + 4);
@@ -415,7 +417,7 @@ function step() {
     }
   }
   if (restless > 0) { restless--; busy = true; }
-  return busy || pointer.on;
+  return busy;
 }
 
 // ------------------------------------------------------------------ talking to the page
@@ -424,7 +426,7 @@ function post(m: unknown, t: Transferable[] = []) { (self as unknown as Worker).
 self.onmessage = async ({ data: m }: MessageEvent) => {
   switch (m.type) {
     case 'start': {
-      try { await R.init(); } catch (e) { return post({ type: 'failed', why: String(e) }); }
+      try { (self as unknown as { rapier: WebAssembly.Module }).rapier = m.physics; await R.init(); } catch (e) { return post({ type: 'failed', why: String(e) }); }
       world = new R.World({ x: 0, y: -G, z: 0 });
       world.timestep = DT; world.integrationParameters.numSolverIterations = 3;
       const wall = (hx: number, hy: number, hz: number, x: number, y: number, z: number) =>
@@ -447,7 +449,7 @@ self.onmessage = async ({ data: m }: MessageEvent) => {
       forget(i); hasHome[i] = 0; const y = pose[i * STRIDE + 1];
       if (state[i] === HELD) drops.push({ at: now + rnd() * (m.within ?? 0.3), i, v: [y * (rnd() * 1.4 - 0.1), 0, y * (rnd() - 0.5) * 2.1] });
     } break;
-    case 'pointer': pointer = m.pointer; break;
+    case 'pointer': pointer = m.pointer; touched = now; break;
     case 'heap': heap = m.heap; for (let i = 0; i < N; i++) if (state[i] === REST) stray(i); break;
     case 'nudge': {      // a small start, as if someone tapped it
       const i = m.box as number;
