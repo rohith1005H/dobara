@@ -393,12 +393,15 @@ async function attemptWrite(key: string, tenant: string, awb: string, deadline: 
     return { kind: 'pending' }
   }
   const cid = row.conversation_id as string
-  await logEvent(cid, 'write_attempt', 'system', null, { action: row.action, key, attempt: row.attempts })
+  // Written down while the courier works: the claim above is already committed, so nothing depends on it.
+  const logged = logEvent(cid, 'write_attempt', 'system', null, { action: row.action, key, attempt: row.attempts })
+  logged.catch(() => {}) // looked at below
   try {
     const shipment = await tms(apiKey).write(awb, row.action as WriteAction, row.payload, key, {
       deadline,
       onRetry: (r) => void logEvent(cid, 'write_retry', 'tms', null, { action: row.action, ...r }).catch(() => {}),
     })
+    await logged
     await sql`with done as (update outbox set status = 'done', result = ${sql.json(shipment as any)}, locked_until = null, error = null, updated_at = now() where id = ${row.id})
       insert into events (conversation_id, type, actor, data) values (${cid}, 'write_ok', 'tms', ${sql.json({ action: row.action, httpStatus: 200, tmsStatus: shipment.status })})`
     return { kind: 'ok', shipment }

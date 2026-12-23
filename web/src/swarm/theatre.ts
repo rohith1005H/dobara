@@ -1,18 +1,23 @@
 // The heavy half: three.js, the physics worker, and the clock that drives them. Only host.ts loads this file, and only when it is needed.
+import type { Parts } from './begin.ts';
 import { readLandslide } from './landslide.ts';
-import { Show } from './show.ts';
+import { Show, upright } from './show.ts';
 import { Sim } from './sim.ts';
+import { Stage } from './stage.ts';
 
 export type { Show };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Sets everything up without showing it. Throws when this machine cannot do it; `fail` is for trouble later on. */
-export async function build(canvas: HTMLCanvasElement, calm: boolean, fail: (why: string) => void, worker: Worker, physics: WebAssembly.Module, file: ArrayBuffer) {
-  await document.fonts.load('800 40px "Anek Latin Variable"', 'DOBARA 0123456789 ₹');      // only this family: a list would load all four, 1.6 MB
-  const show = new Show(canvas, readLandslide(file), new Sim(worker, physics));
+export async function build(canvas: HTMLCanvasElement, calm: boolean, fail: (why: string) => void, worker: Worker, parts: Parts) {
+  // The graphics chip, the physics and the recording get ready at the same time; none needs the other.
+  const others = Promise.all([parts.recording.then(readLandslide), parts.physics.then(async (m) => { const sim = new Sim(worker, m); await sim.ready; return sim; })]);
+  others.catch(() => {});      // looked at below
+  await parts.letters;
+  const stage = new Stage(canvas, upright()), [slide, sim] = await others, show = new Show(stage, slide, sim);
   let scale = 1;                                                            // drawn pixels per CSS pixel
   const fit = () => show.resize(innerWidth, innerHeight, scale);
-  await show.sim.ready; show.sim.onFailed = fail; fit();
+  show.sim.onFailed = fail; fit();
 
   // How fast is this machine? Draw as sharply as it can in about 10 of the 16.7 ms a frame has.
   let cost = show.cost(); const full = Math.min(2, devicePixelRatio);

@@ -76,19 +76,21 @@ if (import.meta.env.DEV) Object.assign(window, { swarm: () => theatre?.show })  
 async function start() {
   try {
     if (new URLSearchParams(location.search).has('flat')) throw new Error('asked for')
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r)))      // the page shows first: the first use of WebGL can hold it up for half a second
     const gl = document.createElement('canvas').getContext('webgl2')
     if (!gl) throw new Error('no WebGL 2')
     // Without a graphics chip it is far too slow anyway. Android's emulator has the 3D but cannot live with it: drawing in software it can
-    // crash as a whole, and with the computer's chip (-gpu host) Chrome in it may never show what WebGL drew.
+    // crash as a whole, and with the computer's chip (-gpu host) Chrome in it may never show what WebGL drew. So nothing below may start before this.
     const chip = String(gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER))
     gl.getExtension('WEBGL_lose_context')?.loseContext()
     if (/android emulator|swiftshader|llvmpipe|softpipe|basic render/i.test(chip)) throw new Error('not on this chip: ' + chip)
+    worker = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' })
+    const loading = parts()
     canvas = document.createElement('canvas')
+    canvas.width = innerWidth; canvas.height = innerHeight      // its size from the start: a change waits for everything the graphics chip still has to do
     canvas.className = 'swarm dark'; canvas.setAttribute('aria-hidden', 'true')
     document.body.prepend(canvas)
-    worker = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' })
-    const [{ build }, ...rest] = await parts(worker)
-    theatre = await build(canvas, calm, flat, ...rest)
+    theatre = await (await loading.theatre).build(canvas, calm, flat, worker, loading)
     if (view.mode === 'flat') return
     tell({ mode: 'boxes' }); arrive()
     matchMedia('(max-aspect-ratio: 4/5)').addEventListener('change', () => location.reload())      // turning a phone changes the whole staging

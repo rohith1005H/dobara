@@ -60,19 +60,20 @@ const yawed = (deg: number, tip = 0) => {      // a rotation: first tip the lid 
   return [sx * cy, cx * sy, -sx * sy, cx * cy];
 };
 
+/** A phone held upright has its own staging. */
+export const upright = () => innerWidth / innerHeight < 0.8;
+
 export class Show {
-  readonly stage: Stage;
   time = 0;
   word = 0;
   /** For people who asked for less motion: everything is in its place at once. */
   calm = false;
 
-  private slide: Landslide;
   private sliding = false;
   private slideStart = 0;
   private haste = 1;                        // how many times faster than recorded the landslide plays
   private pose = new Float32Array(N * STRIDE);
-  readonly tall = innerWidth / innerHeight < 0.8;
+  readonly tall = upright();
   private layout = this.tall ? TALL : WIDE;
   private views = this.layout.views;
   private view: View = [...this.views.count];
@@ -87,7 +88,7 @@ export class Show {
   private size = { w: 1, h: 1 };
   private hand = { on: false, x: 0, y: 0, at: 0 };
 
-  constructor(canvas: HTMLCanvasElement, slide: Landslide, readonly sim: Sim) { this.stage = new Stage(canvas, this.tall); this.slide = slide; this.stage.onMoved = sim.onBusy = () => this.wake(); }
+  constructor(readonly stage: Stage, private slide: Landslide, readonly sim: Sim) { stage.onMoved = sim.onBusy = () => this.wake(); }
 
   // ---------------------------------------------------------------- speed
   /** Draws the heaviest moment of the opening a few times and returns how many milliseconds one frame costs this graphics chip. */

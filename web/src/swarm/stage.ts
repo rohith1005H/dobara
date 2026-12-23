@@ -173,6 +173,9 @@ export class Stage {
     this.U.uKraft.value = makeKraft(r, (m, t) => this.draw(m, t));
     this.U.uPrint.value = makePrint(r);
     this.U.uWallText.value = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+    // Ask for all shaders now: the graphics driver builds them side by side while the physics starts, instead of one by one in the first picture.
+    for (const s of [this.scene, this.shadowScene]) r.compile(s, this.camera);
+    for (const m of Object.values(this.M)) { this.screen.material = m; r.compile(this.screenScene, this.screenCamera); }
   }
 
   private draw(material: THREE.Material, target: THREE.WebGLRenderTarget | null) {
