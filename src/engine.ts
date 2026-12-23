@@ -48,8 +48,8 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     say, state: st, ...(st.person !== undefined && { status: 'needs_human' as const, handoff: 'asked' as const }), ...extra })
 
   // Opt-out beats everything except abuse that never asked us to stop messaging ("stop wasting my time").
-  // It is written at once, so one that only the model read is asked about first (ask_opt_out, below).
-  const stopYes = st.asked === 'opt_out' && m.yes && !m.guessed && !m.day && !m.slot && !m.wantIt && !m.abuse
+  // It is written at once, so an unclear one ("mat bhejo") or one only the model read is asked about first (ask_opt_out).
+  const stopYes = st.asked === 'opt_out' && (m.yes || m.maybeOptOut) && !m.guessed && !m.day && !m.slot && !m.wantIt && !m.abuse
   if (stopYes || (m.optOut && (m.strongOptOut || !m.abuse))) {
     Object.assign(st, { pending: undefined, asked: undefined, draft: {} })
     return reply([{ key: 'done_optout' }], { commit: [{ type: 'opt-out' }], status: 'opted_out', outcome: 'opted_out' })
@@ -61,9 +61,11 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
 
   let moved = false // they named a day or slot we cannot do, so what we propose is not what they said
   const say: Say[] = m.discount ? [{ key: 'no_promise' }] : []
-  if (!m.human && (m.maybeOptOut || (st.asked === 'opt_out' && m.guessed && m.yes))) return ask('opt_out', { key: 'ask_opt_out' })
+  // "Don't send" to a proposal is a no to it.
+  const dont = Boolean(m.maybeOptOut && !m.guessed && st.pending)
+  if (!m.human && ((m.maybeOptOut && !dont) || (st.asked === 'opt_out' && m.guessed && m.yes))) return ask('opt_out', { key: 'ask_opt_out' })
   // "kal nahi" while a proposal waits is a no.
-  const no = m.no || Boolean(m.negatedTime && st.pending)
+  const no = m.no || dont || Boolean(m.negatedTime && st.pending)
   let wantIt = m.wantIt, refuse = m.refuse
 
   // An answer to numbered options ("2") becomes what that option stands for.

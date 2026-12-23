@@ -177,6 +177,48 @@ describe('message classes', () => {
     'I never got any message, come tomorrow evening', "don't send it back, I want it", 'பஸ் ஸ்டாப் பக்கத்துல வீடு'])('not opt-out: %s', (t) => {
     expect(run([t])[0].commit).toBeUndefined()
   })
+  // "Don't send / don't come" with a day, or a reason about the parcel, is about the parcel. It never opts out.
+  it.each(['agle din station pe rahunga, mat bhejna', 'kal station pe rahunga, mat bhejna', 'kal mat bhejna', 'us din mat aana', 'main bahar hoon, abhi mat bhejna',
+    "don't send tomorrow", "I'm away tomorrow, don't send", "I'll be travelling that day, please don't send", "don't send in the morning", "don't come tomorrow",
+    'अगले दिन स्टेशन पर रहूँगा, मत भेजना', 'कल घर पर नहीं हूँ, मत भेजिए', 'कल मत आना', 'நாளைக்கு அனுப்பாதீங்க', 'அடுத்த நாள் ஊர்ல இல்ல, அனுப்ப வேண்டாம்', 'நாளைக்கு வராதீங்க',
+    'naalaikku veetla illa, anuppadheenga', 'రేపు పంపకండి', 'మరుసటి రోజు ఊళ్లో ఉండను, పంపొద్దు', 'రేపు రాకండి', 'repu intlo undanu, pampakandi'])('a ruled-out day, not an opt-out and not a booking: %s', (t) => {
+    expect(parse(t)).toMatchObject({ optOut: false, maybeOptOut: false, negatedTime: true, day: undefined, slot: undefined })
+    const [, d] = run(['tomorrow evening', t])
+    expect(d.commit).toBeUndefined()
+    expect(d.state.pending).toBeUndefined()
+  })
+  it('the day or slot they do want is kept', () => {
+    for (const [t, date, slot] of [['subah mat bhejna, kal shaam ko bhejo', '2026-12-23', 'evening'], ['kal bahar hoon mat bhejna, parso shaam bhejo', '2026-12-24', 'evening'],
+      ["don't send tomorrow, send it on thursday evening", '2026-12-24', 'evening'], ["come tomorrow evening, don't send the same boy", '2026-12-23', 'evening'],
+      ['kal shaam bhejna, late mat aana', '2026-12-23', 'evening'], ['రేపు రాకండి, గురువారం సాయంత్రం రండి', '2026-12-24', 'evening']])
+      expect(run([t])[0].state.pending, t).toEqual([{ type: 'reattempt', date, slot }])
+  })
+  it.each(["don't send, I already bought it elsewhere", "please don't send, I don't want it", 'ab nahi chahiye, mat bhejna', 'नहीं चाहिए, मत भेजो', 'saman kharab tha, mat bhejo'])('a reason about the parcel is a return, not an opt-out: %s', (t) => {
+    const [d] = run([t], { reason: 'CUSTOMER_REFUSED' })
+    expect(d.commit).toBeUndefined()
+    expect(d.state.pending).toEqual([{ type: 'rto' }])
+  })
+  it.each(['mat bhejo message', 'kal se message mat bhejna', "don't message me", "don't send me messages", "don't send me any more texts tomorrow", 'stop sending', 'stop sending me stuff',
+    'कल से मैसेज मत भेजना', 'நாளையிலிருந்து மெசேஜ் அனுப்பாதீங்க', 'repu nundi messages pampakandi', 'మెసేజ్‌లు పంపకండి'])('still an opt-out at once: %s', (t) => {
+    expect(run([t])[0].commit).toEqual([{ type: 'opt-out' }])
+  })
+  it.each(['mat bhejo', "don't send", "don't send me anything", 'मत भेजो', 'அனுப்பாதீங்க', 'పంపకండి', 'pampakandi'])('"%s" alone is asked about; said again it is a stop; to a proposal it is a no', (t) => {
+    const [d1, d2] = run([t, t])
+    expect(keys(d1)).toEqual(['ask_opt_out'])
+    expect(d1.commit).toBeUndefined()
+    expect(d2.commit).toEqual([{ type: 'opt-out' }])
+    const [, p] = run(['tomorrow evening', t])
+    expect(keys(p)).toEqual(['ask_change'])
+    expect(p.commit).toBeUndefined()
+  })
+  it('"done" is a yes, "done with you" and "not done" are not', () => {
+    for (const t of ['done', 'Done!', 'ok done', 'done bhai', 'yes done', 'done deal']) expect(parse(t).yes, t).toBe(true)
+    for (const t of ['lose my number, i am done with these pings', "i'm done with this", 'so done with you', 'not done yet', 'is it done?', 'we are done here']) expect(parse(t).yes, t).toBe(false)
+  })
+  it('"manga" (ordered) is not Tuesday; "mangal" is', () => {
+    for (const t of ['manga diya', 'kisi ne mere naam se manga diya', 'maine nahi manga', 'mangao', 'mangai thi', 'manga lo', 'mangwaya tha']) expect(parse(t).day, t).toBeUndefined()
+    for (const t of ['mangalvaar', 'mangalwar ko', 'mangal ko aana', 'mangal shaam', 'मंगलवार को', 'tuseday evening', 'mangalavaaram randi']) expect(parse(t).day, t).toEqual({ kind: 'weekday', day: 2 })
+  })
   it.each(['gpay ok?', 'can I pay through phonepe instead', 'paytm se kar dunga', 'गूगल पे चलेगा?', 'ஜிபே பண்ணலாமா?', 'gpay pannalama',
     'UPI-ல கட்டுறேன்'])('pays online: %s', (t) => {
     expect(run([t], { reason: 'COD_NOT_READY' })[0].state.pending).toEqual([{ type: 'payment-mode' }])

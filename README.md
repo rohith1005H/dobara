@@ -67,8 +67,8 @@ their pending writes. Generate each once, e.g. `openssl rand -hex 32`.
 | `TMS_API_KEY` | | Sandbox key for the feed watch and the demo endpoint |
 | `TMS_BASE_URL` | sandbox URL | |
 | `TMS_RATE_PER_MIN` | 30 | Client-side limit per key |
-| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | | Optional model, any OpenAI-compatible `/chat/completions` endpoint. Unset: rules only. The demo: NVIDIA's hosted trial, `https://integrate.api.nvidia.com/v1`, `nvidia/nemotron-3-ultra-550b-a55b` (**trial use only**, see below) |
-| `LLM_FALLBACK_BASE_URL` / `LLM_FALLBACK_API_KEY` / `LLM_FALLBACK_MODEL` | | Optional second provider, tried when the first fails, inside the same deadline. Not set in the demo. For example Groq, `https://api.groq.com/openai/v1`, `openai/gpt-oss-120b` |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | | Optional model, any OpenAI-compatible `/chat/completions` endpoint. Unset: rules only. Tested live with NVIDIA's hosted trial, `https://integrate.api.nvidia.com/v1`, `nvidia/nemotron-3-ultra-550b-a55b` (**trial use only**, see below) |
+| `LLM_FALLBACK_BASE_URL` / `LLM_FALLBACK_API_KEY` / `LLM_FALLBACK_MODEL` | | Optional second provider, tried when the first fails, inside the same deadline. For example Groq, `https://api.groq.com/openai/v1`, `openai/gpt-oss-120b` |
 | `LLM_USD_PER_MTOK` / `LLM_FALLBACK_USD_PER_MTOK` | `0,0` | Price per million input,output tokens, for the cost on the desk. 0 on free tiers |
 | `LLM_TIMEOUT_MS` | 4000 | One deadline for both providers; after it the rules result is used |
 | `LLM_DAILY_CALLS` | 300 | Model calls per IST day; after it, rules only |
@@ -104,8 +104,8 @@ their pending writes. Generate each once, e.g. `openssl rand -hex 32`.
   `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` is set (30 fits). A killed booking is not lost: the next start
   finishes it with the same key, up to a minute later.
 
-**How this runs on ₹0, and what that costs in reliability.** Host, database and model are free
-tiers with no card, so nothing can be billed; the price is that nothing is promised. There is no
+**How this runs on ₹0, and what that costs in reliability.** Host, database and, if one is set, the model are
+free tiers with no card, so nothing can be billed; the price is that nothing is promised. There is no
 SLA: a free service can be restarted, throttled or changed at any time. Free plans stop hard at
 their limits (the host's monthly usage credit, the database's compute hours) instead of charging,
 so a busy month can end with the app down until the next period. If the host does sleep (no
@@ -114,10 +114,11 @@ once. The model quota is small, so the model is asked only when the rules are un
 `LLM_DAILY_CALLS` times a day, and a provider that fails or says 429 is rested; past any of those the
 bot is rules-only, which reads nearly every eval message anyway (the model is asked about 27 of 1,055).
 
-**The demo's model is a trial, not a production service.** It is NVIDIA's free hosted API under the
+**The model is optional and set by env; the adapter was tested live with a trial, not a production service:**
+NVIDIA's free hosted API, under the
 [NVIDIA API Trial Terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf):
 internal testing and evaluation only, no production use, no personal data, and NVIDIA may log what is sent
-and use it to improve its products and models. So it is for made-up demo chats only. Messages are masked
+and use it to improve its products and models. So it is for made-up chats only. Messages are masked
 first, but masking is not perfect (Privacy, below), so **real customers must never be connected to it.**
 A real rollout changes only the `LLM_*` settings, to a paid service whose contract allows production use
 and customer data and rules out training on it (or the same open model on our own servers), or leaves them
@@ -163,8 +164,8 @@ memory, per process.
   words, or an address the parser did not recognise, sent outside an address step, could reach the
   model. Logs never hold message text, but the database does (the desk needs it).
 - The model sees a message only when the rules are unsure of it, so most messages never leave the server.
-  In the demo those few go, masked, to NVIDIA, which may keep them and learn from them (trial terms, above).
-  What else is sent: the delivery problem's code and what we last asked. No order, name or phone number.
+  With a model set, those few go, masked, to its provider. NVIDIA's trial may keep them and learn from them
+  (terms above). What else is sent: the delivery problem's code and what we last asked. No order, name or phone number.
 - Without `LLM_*` settings nothing leaves the server except TMS calls.
 
 ## Metrics

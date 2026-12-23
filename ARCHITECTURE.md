@@ -38,8 +38,9 @@
 ## Why it is shaped like this
 
 **The model understands, code decides.** The rules parser always runs and the app is complete on rules
-alone; the model is optional. The demo uses NVIDIA's hosted trial API (`nemotron-3-ultra-550b-a55b`), which its
-terms allow for testing only; a real rollout needs another provider (README, "How this runs on ₹0").
+alone; the model is optional and set by env. The adapter was tested live with NVIDIA's hosted trial API
+(`nemotron-3-ultra-550b-a55b`), whose terms allow testing only; a real rollout needs another provider
+(README, "How this runs on ₹0").
 When a model is configured and the rules are unsure of a message, it sees
 the message with names, phones, emails, numbers and the address replaced by placeholders, and returns
 intents, a day expression, a slot and a language. `merge()` in `src/llm.ts` combines the two:
@@ -48,7 +49,8 @@ intents, a day expression, a slot and a language. `merge()` in `src/llm.ts` comb
 - flags are OR-ed, so the model can add what the rules missed, with these limits:
   - an opt-out only the model saw is never written, because an opt-out has no confirmation step. The bot asks
     ("reply STOP and we will"), sends no reminder, and opts out on STOP or a plain yes. It is dropped if the
-    message also asks for a delivery, online payment or an address change;
+    message also asks for a delivery, online payment or an address change. A bare "don't send", which can mean
+    the parcel, is asked about in the same way;
   - abuse only the model saw is ignored, because it closes the chat;
   - a "yes" only the model saw counts only if the message has no day, slot, question mark or objection
     (no, refuse, discount, abuse, opt-out). Customers agree in many ways, but "fine, but evening?" must

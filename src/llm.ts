@@ -2,7 +2,7 @@
 // the rules parser's result is then widened with it (merge, below). The model is a second reader, used only
 // when the rules found nothing (rulesUnsure). Without a provider, on 429, bad output, timeout or any error, the
 // caller uses the rules result. Providers are OpenAI-compatible chat endpoints set by env: a primary and an
-// optional fallback, tried in order within one shared deadline. The demo's NVIDIA endpoint is trial-only (README).
+// optional fallback, tried in order within one shared deadline. NVIDIA's hosted endpoint is trial-only (README).
 import type { Parsed, DayExpr } from './understand.ts'
 import type { Lang, Slot } from './lang.ts'
 
@@ -70,7 +70,7 @@ type FromModel = { intents: string[]; day?: DayExpr; slot?: Slot; language: Lang
 // no numbered choice. Such a message would get the "I can only help with your delivery" reply, so a second reader
 // is worth one of the few free calls. Whatever the rules did find is used as it is, without the model.
 export function rulesUnsure(p: Parsed) {
-  return !(p.optOut || p.abuse || p.human || p.discount || p.refuse || p.refuseReason || p.payOnline || p.wantIt || p.yes || p.no
+  return !(p.optOut || p.maybeOptOut || p.abuse || p.human || p.discount || p.refuse || p.refuseReason || p.payOnline || p.wantIt || p.yes || p.no
     || p.day || p.slot || p.negatedTime || p.choice || Object.keys(p.address).length)
 }
 
@@ -137,7 +137,7 @@ export function merge(rules: Parsed, m: LlmOut): Parsed {
   return {
     ...rules,
     guessed: rulesUnsure(rules),
-    maybeOptOut: !rules.optOut && has('opt_out') && !wantsService,
+    maybeOptOut: rules.maybeOptOut || (!rules.optOut && has('opt_out') && !wantsService),
     abuse: rules.abuse,
     human: rules.human || has('human'),
     discount: rules.discount || has('discount'),
