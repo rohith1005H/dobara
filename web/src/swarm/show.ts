@@ -63,6 +63,15 @@ const yawed = (deg: number, tip = 0) => {      // a rotation: first tip the lid 
 /** A phone held upright has its own staging. */
 export const upright = () => innerWidth / innerHeight < 0.8;
 
+const shapes = new Map<string, Mask>();
+function shapeOf(text: string, size: number, block = false) {
+  const key = `${text}|${size}`;
+  if (!shapes.has(key)) shapes.set(key, block ? justified(text.split('\n'), FONT, size) : textMask(text, FONT, 'condensed', size));
+  return shapes.get(key)!;
+}
+/** Works out the shape of the first word ahead of time. In the middle of the opening it would stop the pictures. */
+export function prepare() { const [text, size] = (upright() ? TALL : WIDE).words[0]; shapeOf(text, size, upright()); }
+
 export class Show {
   time = 0;
   word = 0;
@@ -84,7 +93,6 @@ export class Show {
   private move: { from: View; speed: View; to: View; start: number; seconds: number } | null = null;
   private shake = { size: 0, start: 0 };
   private cues: { at: number; run: () => void }[] = [];
-  private masks = new Map<string, Mask>();
   private size = { w: 1, h: 1 };
   private hand = { on: false, x: 0, y: 0, at: 0 };
 
@@ -194,13 +202,8 @@ export class Show {
   }
 
   // ---------------------------------------------------------------- the word
-  private mask(text: string, size: number, block = false) {
-    const key = `${text}|${size}`;
-    if (!this.masks.has(key)) this.masks.set(key, block ? justified(text.split('\n'), FONT, size) : textMask(text, FONT, 'condensed', size));
-    return this.masks.get(key)!;
-  }
   private spell(which: number, extra: Partial<Shape> = {}) {
-    const [text, size, x, y, z = 0] = this.layout.words[which], mask = this.mask(text, size, this.tall);
+    const [text, size, x, y, z = 0] = this.layout.words[which], mask = shapeOf(text, size, this.tall);
     this.word = which; this.changes++;
     this.sim.build({ masks: [{ mask, x: (-mask.width * CELL) / 2 + x, y, z, depth: 18 }], boxes: everyone, style: 'rise', spare: 'stay', left: [...SHARES[0], ...SHARES[1]], ...extra, ...(this.calm ? { style: 'now' } : {}) });
   }
@@ -298,7 +301,7 @@ export class Show {
     while (this.digits.length < text.length) this.digits.push(SHARES[this.digits.length].filter((i) => !taken.has(i)));
     const size = Math.min(112, Math.floor(336 / text.length)), masks: Shape['masks'] = []; let x = -8.75, middle = x;
     for (let k = 0; k < text.length; k++) {
-      const mask = this.mask(text[k], size); middle = x + (mask.width * CELL) / 2;
+      const mask = shapeOf(text[k], size); middle = x + (mask.width * CELL) / 2;
       if (k >= from) masks.push({ mask, x, y: 0, z: 0, depth: 64, solid: true, boxes: this.digits[k] });
       x += (mask.width + 5) * CELL;
     }

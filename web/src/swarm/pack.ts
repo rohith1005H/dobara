@@ -103,12 +103,13 @@ export function textMask(text: string, font: string, stretch: string, pixels: nu
   const canvas = document.createElement('canvas');
   const g = canvas.getContext('2d', { willReadFrequently: true })!;
   const S = 4; // draw at 4x, then a cell is solid if more than half of it is covered
-  canvas.width = Math.ceil(pixels * 8 * S);
+  const style = () => { g.font = font.replace('SIZE', `${pixels * S}px`); g.fontStretch = stretch as CanvasFontStretch; g.textBaseline = 'alphabetic'; };
+  style();
+  const side = Math.ceil(pixels / 2);      // cells left free on both sides: every pixel is read back, so no more than the text needs
+  canvas.width = (Math.ceil(Math.max(...lines.map((line) => g.measureText(line).width)) / S) + 2 * side) * S;
   canvas.height = Math.ceil(pixels * (lines.length * lineHeight + 1.2) * S);
-  g.font = font.replace('SIZE', `${pixels * S}px`);
-  g.fontStretch = stretch as CanvasFontStretch;
-  g.textBaseline = 'alphabetic';
-  lines.forEach((line, i) => g.fillText(line, pixels * S, pixels * S * (1.1 + i * lineHeight)));
+  style();      // a new size makes the canvas forget it
+  lines.forEach((line, i) => g.fillText(line, side * S, pixels * S * (1.1 + i * lineHeight)));
   const image = g.getImageData(0, 0, canvas.width, canvas.height).data;
   const cw = Math.floor(canvas.width / S), ch = Math.floor(canvas.height / S);
   const covered = new Uint8Array(cw * ch);
@@ -132,9 +133,13 @@ export function textMask(text: string, font: string, stretch: string, pixels: nu
 /** Lines of text set as one block: every line is enlarged or reduced until it is exactly as wide as the others. Used on phones. */
 export function justified(lines: string[], font: string, width: number, gap = 2): Mask {
   const rows = lines.map((line) => {
-    let size = 60;
-    for (let k = 0; k < 4; k++) size = Math.max(20, Math.round((size * width) / textMask(line, font, 'normal', size).width));
-    return textMask(line, font, 'normal', size);
+    let size = 60, row = textMask(line, font, 'normal', size);
+    for (let k = 0; k < 4; k++) {
+      const next = Math.max(20, Math.round((size * width) / row.width));
+      if (next === size) break;
+      size = next; row = textMask(line, font, 'normal', size);
+    }
+    return row;
   });
   const height = rows.reduce((h, r) => h + r.height, gap * (rows.length - 1)), cells = new Uint8Array(width * height);
   let y0 = height;

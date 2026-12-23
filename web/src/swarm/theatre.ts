@@ -1,7 +1,7 @@
 // The heavy half: three.js, the physics worker, and the clock that drives them. Only host.ts loads this file, and only when it is needed.
 import { facts, note, type Parts } from './begin.ts';
 import { readLandslide } from './landslide.ts';
-import { Show, upright } from './show.ts';
+import { prepare, Show, upright } from './show.ts';
 import { Sim } from './sim.ts';
 import { Stage } from './stage.ts';
 
@@ -15,6 +15,7 @@ export async function build(canvas: HTMLCanvasElement, calm: boolean, fail: (why
   others.catch(() => {});      // looked at below
   await parts.letters;
   const stage = new Stage(canvas, upright()); canvas.addEventListener('webglcontextlost', () => fail('the graphics chip was taken away'));
+  if (location.pathname === '/login') prepare();                            // while the shaders are being built. The desk does not need the word
   await stage.ready; note('shaders ready');
   const [slide, sim] = await others, show = new Show(stage, slide, sim);
   if (!canvas.isConnected) throw new Error('no longer wanted');      // it took too long, the recording is playing
