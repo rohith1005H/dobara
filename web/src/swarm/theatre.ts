@@ -14,30 +14,35 @@ export async function build(canvas: HTMLCanvasElement, calm: boolean, fail: (why
   const others = Promise.all([parts.recording.then(readLandslide), parts.physics.then(async (m) => { const sim = new Sim(worker, m); await sim.ready; note('physics ready'); return sim; })]);
   others.catch(() => {});      // looked at below
   await parts.letters;
-  const stage = new Stage(canvas, upright()); facts.renderer = stage.renderer; facts.targets = () => stage.targets; note('graphics ready');
+  const stage = new Stage(canvas, upright()); canvas.addEventListener('webglcontextlost', () => fail('the graphics chip was taken away'));
+  await stage.ready; note('shaders ready');
   const [slide, sim] = await others, show = new Show(stage, slide, sim);
+  if (!canvas.isConnected) throw new Error('no longer wanted');      // it took too long, the recording is playing
   let scale = 1;                                                            // drawn pixels per CSS pixel
   const fit = () => { facts.scale = scale; show.resize(innerWidth, innerHeight, scale); };
   show.sim.onFailed = fail; fit();
 
   // How fast is this machine? Draw as sharply as it can in about 10 of the 16.7 ms a frame has.
-  let cost = show.cost(); const full = Math.min(2, devicePixelRatio);
-  for (let k = 0; cost > 120 && k < 2; k++) { await wait(400); cost = Math.min(cost, show.cost()); }      // perhaps it was only busy with something else
-  facts.costs.push(cost); note('measured');
-  if (cost > 120) throw new Error(`too slow: ${Math.round(cost)} ms a frame`);
+  const full = Math.min(2, devicePixelRatio), measure = () => { const c = show.cost(), why = stage.trouble(); facts.costs.push(c); facts.buffers = why || 'fine'; if (why) throw new Error(why); return c; };
+  let cost = measure();
+  // Too slow for that? Coarser shadows first, then fewer pixels. Below 20 pictures a second the recording looks better.
+  if (cost > 25) { stage.lighten(); facts.light = true; await wait(0); cost = measure(); }
   scale = Math.min(Math.max(full, 1.5), Math.max(0.6, Math.sqrt(10.5 / cost)));
+  if (cost > 30) { scale = 0.5; fit(); await wait(0); cost = measure(); if (cost > 50) throw new Error(`too slow: ${Math.round(cost)} ms a frame`); scale = Math.min(0.6, 0.5 * Math.sqrt(Math.max(1, 25 / cost))); }
   if (Math.abs(scale / full - 1) < 0.25) scale = full;                      // close enough: use the screen's own pixels, which look sharpest
+  note('measured');
   fit(); addEventListener('resize', fit);
-  canvas.addEventListener('webglcontextlost', () => fail('the graphics chip was taken away'));
   show.calm = show.sim.calm = calm;
 
   // If the machine cannot keep up after all, draw fewer pixels.
-  let frames = 0, sum = 0, tried: { scale: number; gap: number } | null = null, watching = true;
+  let frames = 0, sum = 0, stuck = 0, tried: { scale: number; gap: number } | null = null, watching = true;
   const watch = (gap: number) => {
-    if (gap > 250) { frames = sum = 0; return; }                            // the tab was in the background
-    sum += gap; if (++frames < 60) return;
+    if (gap > 250) { frames = sum = 0; if (++stuck > 3) fail('stuck'); return; }      // once: the tab was in the background. Again and again: this will never be a film
+    stuck = 0; sum += gap; if (++frames < 60 && sum < 1500) return;
     const average = sum / frames; frames = sum = 0;
-    if (tried && average > tried.gap * 0.9) { scale = tried.scale; watching = false; fit(); }      // it did not help, so something else is slow. Put it back and stop
+    if (average > 80) fail(`too slow after all: ${Math.round(average)} ms a frame`);
+    else if (tried && average > tried.gap * 0.9) { scale = tried.scale; watching = false; fit(); }      // it did not help, so something else is slow. Put it back and stop
+    else if (average > 21 && !stage.light) { stage.lighten(); facts.light = true; }
     else if (average > 21 && scale > 0.55) { tried = { scale, gap: average }; scale *= 0.8; fit(); }
     else tried = null;
   };

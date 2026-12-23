@@ -24,7 +24,7 @@ export function Login({ next }: { next: string }) {
     <main className={'login ' + mode + (standing ? ' standing' : '')} onKeyDown={(e) => e.key === 'Escape' && skip()}>
       <title>Sign in to Dobara</title>
       <h1>Dobara</h1>
-      {mode === 'flat' && <Film />}
+      {mode === 'flat' ? <Film /> : <div className="reach" />}
       <form
         className="paper door"
         noValidate

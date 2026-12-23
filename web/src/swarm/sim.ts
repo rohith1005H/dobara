@@ -52,7 +52,9 @@ export class Sim {
   nudge(box: number) { if (this.calm) return; this.busy = true; this.worker.postMessage({ type: 'nudge', box }); }
   drop(boxes: number[], within = 0.3) { this.busy = true; this.worker.postMessage({ type: 'drop', boxes, within }); }
   topple(at: number[], power: number, left: number[] = []) { this.busy = true; this.worker.postMessage({ type: 'topple', at, power, left }); }
-  pointer(pointer: { on: boolean; o: number[]; d: number[]; v: number[]; power: number }) { this.busy = true; this.worker.postMessage({ type: 'pointer', pointer }); }
+  pointer(pointer: { on: boolean; o: number[]; d: number[]; v: number[]; power: number; radius: number; force: number }) { this.busy = true; this.worker.postMessage({ type: 'pointer', pointer }); }
+
+  tap(ray: { o: number[]; d: number[] }, force: number) { this.busy = true; this.worker.postMessage({ type: 'tap', ray, force }); }
 
   /** Nothing moves and the last answer has been shown. */
   get still() { return !this.busy && !this.waiting && this.time === this.newer.time; }

@@ -4,7 +4,7 @@ import physics from '../../node_modules/@dimforge/rapier3d-simd-compat/rapier_wa
 
 /** /login?why shows on the page what happened on the way (why.ts). Kept for everybody, it is only a few numbers. */
 export const asked = new URLSearchParams(location.search).has('why')
-export const facts = { times: {} as Record<string, number>, reason: '', chip: '', costs: [] as number[], scale: 0, frames: 0, spent: 0, renderer: null as unknown, targets: null as unknown }
+export const facts = { times: {} as Record<string, number>, reason: '', chip: '', costs: [] as number[], scale: 0, light: false, buffers: '', frames: 0, spent: 0 }
 /** When something happened for the first time, in milliseconds after the page was opened. */
 export const note = (what: string) => { facts.times[what] ??= Math.round(performance.now()) }
 

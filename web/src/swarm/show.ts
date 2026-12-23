@@ -97,7 +97,11 @@ export class Show {
     const run = (n: number) => { const t = performance.now(); for (let k = 0; k < n; k++) { this.stage.refresh(); this.stage.render(); } finish(); return (performance.now() - t) / n; };
     this.cut('flood'); this.slide.sample(3.2, this.pose); this.stage.setPoses(this.pose, true);
     run(1);                                   // the first one also builds the shaders
-    const once = run(1); return once > 150 ? once : run(5);
+    const until = performance.now() + 350; let best = run(1);
+    if (best < 25) return run(5);
+    // A phone's chip has to wake up first, and the page may still be busy: what counts is the best it can do.
+    for (let k = 0; k < 6 && performance.now() < until; k++) best = Math.min(best, run(1));
+    return best;
   }
   /** Is anything on its way? */
   /** Counts every change of plan, so that somebody showing still pictures knows when to make a new one. */
@@ -231,15 +235,20 @@ export class Show {
   skipOpening(done: () => void) { this.cues.length = 0; this.land(); this.spell(0, { pace: 0.4 }); this.go('hero', 1.2); this.at(1.2, done); }
 
   // ---------------------------------------------------------------- the hand
-  /** The pointer, in CSS pixels. Letters open around it. */
-  touch(px: number, py: number, on: boolean) {
+  /** The pointer, in CSS pixels. Letters open around it. A finger ploughs through them; a cursor does so only when it is quick, and just rests otherwise. */
+  touch(px: number, py: number, on: boolean, finger = false) {
     if (this.sim.calm) return;
     const { o, d } = this.ray(px, py), t = -o[2] / d[2], x = o[0] + d[0] * t, y = o[1] + d[1] * t, at = performance.now() / 1000, dt = Math.max(0.008, at - this.hand.at);      // by the clock on the wall: the show's own may be asleep
-    const near = on && t > 0 && Math.abs(x) < 11 && y > -0.6 && y < 7;
+    const near = on && t > 0 && Math.abs(x) < 11 && y > -0.6 && y < 12;
     const v = this.hand.on && near ? [(x - this.hand.x) / dt, (y - this.hand.y) / dt, 0] : [0, 0, 0];
-    if (near || this.hand.on) this.sim.pointer({ on: near, o, d, v, power: 1 });
+    const speed = Math.hypot(v[0], v[1]), cap = Math.min(1, 25 / (speed || 1)), radius = finger ? (speed > 0.3 ? 0.65 : 0) : speed > 2.5 ? Math.min(0.6, 0.2 + speed * 0.03) : 0;
+    if (near || this.hand.on) this.sim.pointer({ on: near, o, d, v: v.map((k) => k * cap), power: finger ? 1.4 : 1, radius, force: this.force });
     this.hand = { on: near, x, y, at };
   }
+  /** A tap or click: knocks a hole into what stands there. The boxes find their way back. */
+  tap(px: number, py: number) { if (!this.sim.calm) this.sim.tap(this.ray(px, py), this.force); }
+  /** The further away we stand, the harder the boxes fly, so it looks the same. */
+  private get force() { return Math.min(1, this.stage.camera.position.z / 15); }
 
   // ---------------------------------------------------------------- the desk
   private cleared = false;                  // the word is down: the floor is free for a number

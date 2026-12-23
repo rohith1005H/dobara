@@ -107,11 +107,15 @@ export class Stage {
   private get moved() { return this.fresh; }
   private set moved(yes) { this.fresh = yes; if (yes) this.onMoved(); }
   private fresh = true;
+  /** All shaders are built. Until then a first picture would hold up the whole page. */
+  readonly ready: Promise<unknown>;
+  private broken = '';
 
   constructor(canvas: HTMLCanvasElement, private tall: boolean) {
     this.space = tall ? SPACE.tall : SPACE.wide;
     this.cells = [0, 1, 2].map((k) => (this.space.max[k] - this.space.min[k]) * 4);
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' }));
+    r.debug.onShaderError = (gl, program) => { this.broken ||= 'shader: ' + (gl.getProgramInfoLog(program) || 'does not link').trim().slice(0, 200); };
     r.autoClear = false; r.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.screen.frustumCulled = false; this.screenScene.add(this.screen);
 
@@ -174,8 +178,9 @@ export class Stage {
     this.U.uPrint.value = makePrint(r);
     this.U.uWallText.value = new THREE.DataTexture(new Uint8Array(4), 1, 1);
     // Ask for all shaders now: the graphics driver builds them side by side while the physics starts, instead of one by one in the first picture.
-    for (const s of [this.scene, this.shadowScene]) r.compile(s, this.camera);
-    for (const m of Object.values(this.M)) { this.screen.material = m; r.compile(this.screenScene, this.screenCamera); }
+    const built = [this.scene, this.shadowScene].map((s) => r.compileAsync(s, this.camera));
+    for (const m of Object.values(this.M)) { this.screen.material = m; built.push(r.compileAsync(this.screenScene, this.screenCamera)); }
+    this.ready = Promise.all(built);
   }
 
   private draw(material: THREE.Material, target: THREE.WebGLRenderTarget | null) {
@@ -321,7 +326,26 @@ export class Stage {
   }
   /** Nothing has changed for a while and the picture is as clean as it gets: no need to draw. */
   get settled() { return !this.moved && this.still > 90; }
-  /** For /login?why. */
-  get targets() { return { shadow: this.shadow, near: this.shadowNear, ...this.T }; }
+  /** For slow graphics chips: the same picture with coarser shadows. */
+  lighten() {
+    if (this.light) return; this.light = true;
+    this.shadow.setSize(1024, 1024); this.U.uTaps.value = 5; this.U.uSlices.value = 1; this.moved = true;
+  }
+  light = false;
+  /** What keeps this chip from drawing the picture, or nothing. Ask right after `render`. */
+  trouble() {
+    const r = this.renderer, gl = r.getContext(), bad: string[] = [];
+    if (gl.isContextLost()) return 'the graphics chip was taken away';
+    if (this.broken) return this.broken;
+    // Is there a picture at all? The room is never black.
+    const pixel = new Uint8Array(4); let red = 0;
+    r.setRenderTarget(null);
+    for (const [x, y] of [[0.5, 0.1], [0.5, 0.5], [0.2, 0.8], [0.8, 0.7]]) { gl.readPixels(Math.floor(this.size.x * x), Math.floor(this.size.y * y), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); red = Math.max(red, pixel[0]); }
+    for (const [name, t] of Object.entries({ shadow: this.shadow, near: this.shadowNear, ...this.T })) for (const one of [t].flat()) {
+      r.setRenderTarget(one); const s = gl.checkFramebufferStatus(gl.FRAMEBUFFER); if (s !== gl.FRAMEBUFFER_COMPLETE) bad.push(`${name} 0x${s.toString(16)}`);
+    }
+    r.setRenderTarget(null);
+    return bad.length ? 'buffers: ' + bad.join(', ') : red < 16 ? 'the picture stays black' : '';
+  }
   get resolution() { return `${this.size.x}x${this.size.y} (${this.scale.toFixed(2)}x)`; }
 }

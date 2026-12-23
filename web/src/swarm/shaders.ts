@@ -440,6 +440,7 @@ void main() {
   }
   vec3 P = (uView * vec4(p, 1.0)).xyz, N = mat3(uView) * n;
   outColor = vec4(sum / total * uFill, contact(vUv, P, N, noise, noise2));
+  if (!(dot(outColor, vec4(1.0)) < 1e4)) outColor = vec4(uAir, 1.0);      // not a number: phone chips keep it where others drop it, and the blur would spread it
 }`;
 
 /** Quarter-size pass: how much sunlit air lies between the eye and each pixel. Shows the beam, and the shadows letters cast through it. */
@@ -607,6 +608,7 @@ void main() {
   // Air. Distance settles into the colour of the room.
   float far = length(uEye - p);
   color = mix(color, fog, 1.0 - exp(-max(far - 7.0, 0.0) * 0.010)) + sunlitAir;
+  if (!(dot(color, vec3(1.0)) < 1e4)) color = fog;      // one bad pixel would stay in the history for good
   outColor = vec4(color, 1.0);
 }`;
 

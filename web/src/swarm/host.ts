@@ -21,11 +21,11 @@ export const useSwarm = () => useSyncExternalStore((l) => (listeners.add(l), () 
 
 export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 const SEEN = 'dobara.opening-seen'
-const saw = () => { try { return localStorage.getItem(SEEN) !== null } catch { return false } }
+const saw = () => { try { return sessionStorage.getItem(SEEN) !== null } catch { return false } }
 const seen = () => !asked && saw()
-/** The word stands there from the start: this browser has seen the opening. */
+/** The word stands there from the start: this tab has seen the opening. A new visit plays it again. */
 export const standing = seen()
-const remember = () => { try { localStorage.setItem(SEEN, '1') } catch { /* private window: the opening plays again next time */ } }
+const remember = () => { try { sessionStorage.setItem(SEEN, '1') } catch { /* no storage: it plays again after a reload */ } }
 
 let theatre: Awaited<ReturnType<typeof import('./theatre.ts')['build']>> | null = null
 let canvas: HTMLCanvasElement | null = null, worker: Worker | null = null, started = false
@@ -90,17 +90,24 @@ async function start() {
     if (/android emulator|swiftshader|llvmpipe|softpipe|basic render/i.test(chip)) throw new Error('not on this chip: ' + chip)
     worker = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' })
     const loading = parts()
+    // A still picture is not a show: when the 3D takes too long, the recording plays instead. The recording is the bigger download, so on a slow line
+    // waiting is still quicker; the first limit is for a line that has died, the second for a phone that cannot cope.
+    const late = (seconds: number, what: string) => setTimeout(() => theatre || flat(`${what} took more than ${seconds} s`), seconds * 1000)
+    late(25, 'loading'); Promise.all(Object.values(loading)).then(() => late(5, 'getting ready'), () => {})
     canvas = document.createElement('canvas')
     canvas.width = innerWidth; canvas.height = innerHeight      // its size from the start: a change waits for everything the graphics chip still has to do
     canvas.className = 'swarm dark'; canvas.setAttribute('aria-hidden', 'true')
     document.body.prepend(canvas)
-    theatre = await (await loading.theatre).build(canvas, calm, flat, worker, loading)
-    if (view.mode === 'flat') return
+    const built = await (await loading.theatre).build(canvas, calm, flat, worker, loading)
+    if (gaveUp()) return
+    theatre = built
     tell({ mode: 'boxes' }); arrive()
     matchMedia('(max-aspect-ratio: 4/5)').addEventListener('change', () => location.reload())      // turning a phone changes the whole staging
   } catch (e) { flat(e) }
 }
+const gaveUp = () => view.mode === 'flat'
 function flat(why: unknown) {
+  if (gaveUp()) return
   console.warn('Dobara without 3D:', why); facts.reason ||= String(why); note('gave up on 3D')
   theatre?.stop(); theatre = null; canvas?.remove(); worker?.terminate(); stopIdle()
   document.documentElement.classList.remove('turning')
@@ -122,10 +129,19 @@ function idle(turns = 0) {
     show.nextWord(); show.at(0.4, () => tell({ word: show.word })); idle(turns + 1)
   }, 6500)
 }
+const free = (e: Event) => !(e.target as HTMLElement).closest?.('form, a, button, input, select, summary, label, [popover], .reader, .list-pane')
 addEventListener('pointermove', (e) => {
   if (!theatre || wanted !== 'door' || view.playing) return
-  theatre.show.touch(e.clientX, e.clientY, !(e.target as HTMLElement).closest?.('form')); idle()
+  theatre.show.touch(e.clientX, e.clientY, free(e), e.pointerType !== 'mouse'); idle()
 })
+addEventListener('pointerdown', (e) => {
+  if (!theatre || wanted !== 'door' || view.playing || !e.isPrimary || !free(e)) return
+  theatre.show.tap(e.clientX, e.clientY); theatre.show.touch(e.clientX, e.clientY, true, e.pointerType !== 'mouse'); idle()
+})
+// A finger that lifts is gone; a cursor stays where it is.
+for (const end of ['pointerup', 'pointercancel'] as const) addEventListener(end, (e) => { if (e.pointerType !== 'mouse' && wanted === 'door') theatre?.show.touch(0, 0, false) })
+// At the desk only a finished tap counts, never the start of a scroll.
+addEventListener('click', (e) => { if (theatre && wanted === 'desk' && !view.playing && free(e)) theatre.show.tap(e.clientX, e.clientY) })
 document.addEventListener('pointerleave', () => { if (wanted === 'door') theatre?.show.touch(0, 0, false) })
 
 // ---- what the console tells the boxes

@@ -35,6 +35,7 @@ body:has(.login:not(.flat))::before { content: ''; position: fixed; inset: 0; ba
 .login.flat h1 { left: 3vw; top: 14vh; width: auto; height: auto; padding: 0.06em 0; overflow: visible; clip-path: none; font-size: 31.5vw; line-height: 0.8; text-transform: uppercase; }
 
 .login.flat:has(.film) h1 { background: none; }      /* covered by the film: do not repaint it with every frame */
+.reach { position: absolute; inset: 0; touch-action: pinch-zoom; }      /* a finger here moves boxes, not the page */
 .film { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
 source + .film { background: var(--still) 50% 0 / cover; }      /* until the recording has loaded: its first picture */
 

@@ -38,8 +38,9 @@ const quiet = new Uint8Array(N);
 const woke = new Float32Array(N * 3);
 const drops: { at: number; i: number; v: V3 }[] = [];
 let now = 0, world: R.World, bodies: R.RigidBody[] = [], colliders: R.Collider[] = [], hand: R.RigidBody;
-let pointer = { on: false, o: [0, 0, 0] as V3, d: [0, 0, -1] as V3, v: [0, 0, 0] as V3, power: 1 };
-let touched = 0;                             // when the hand last moved
+interface Ray { o: V3; d: V3 }
+let pointer = { on: false, o: [0, 0, 0] as V3, d: [0, 0, -1] as V3, v: [0, 0, 0] as V3, power: 1, radius: 0, force: 1 };
+const blown = new Float32Array(N).fill(-9);  // when the hand last sent the box flying
 let restless = 0;                            // counts down while springs are still moving
 
 // ------------------------------------------------------------------ small vector helpers
@@ -337,6 +338,28 @@ function build(shape: Shape) {
   }
 }
 
+// ------------------------------------------------------------------ the hand hits
+/** Sends the boxes under the hand flying towards whoever is watching. `from` and `to`: where it was and where it is, so a fast swipe leaves nothing out. */
+function blow(from: Ray, to: Ray, radius: number, v: V3, force: number, ripple: boolean) {
+  let loose = 0; for (let i = 0; i < N; i++) if (state[i] === LOOSE) loose++;
+  for (let i = 0; i < N; i++) {
+    if (!hasHome[i] || calm[i] || route[i]?.length || (state[i] !== HELD && state[i] !== FLY)) continue;
+    const p = i * STRIDE, s = i * 6, z = pose[p + 2], f = (z - from.o[2]) / from.d[2], t = (z - to.o[2]) / to.d[2];      // at the depth of this box
+    const ax = from.o[0] + from.d[0] * f, ay = from.o[1] + from.d[1] * f, bx = to.o[0] + to.d[0] * t - ax, by = to.o[1] + to.d[1] * t - ay;
+    const u = Math.max(0, Math.min(1, ((pose[p] - ax) * bx + (pose[p + 1] - ay) * by) / (bx * bx + by * by || 1)));
+    const rx = pose[p] - ax - bx * u, ry = pose[p + 1] - ay - by * u, dist = Math.hypot(rx, ry) + 0.01, w = 1 - dist / radius;
+    if (w > 0 && loose < 700) {
+      const out = force * (3.5 + 5 * w + rnd() ** 2 * 5), side = force * (1.5 + rnd() * 2);
+      fall(i, [(rx / dist) * side + v[0] * 0.35 - to.d[0] * out, (ry / dist) * side + v[1] * 0.3 - to.d[1] * out + force * (1.5 + rnd() * 2.5), -to.d[2] * out], 8);
+      colliders[i].setCollisionGroups(groups(FALLEN, FLOOR));      // out of the letter without catching on its neighbours
+      blown[i] = now; loose++;
+    } else if (ripple && state[i] === HELD && dist < radius * 2.2) {
+      const near = 1 - dist / (radius * 2.2);
+      flinch[s + 3] += (rx / dist) * 4 * near; flinch[s + 4] += (ry / dist) * 4 * near; flinch[s + 5] += 9 * near;
+    }
+  }
+}
+
 // ------------------------------------------------------------------ one step of time
 function step() {
   now += DT;
@@ -348,10 +371,8 @@ function step() {
   }
   for (let k = drops.length - 1; k >= 0; k--) if (drops[k].at <= now) { const d = drops[k]; drops[k] = drops[drops.length - 1]; drops.pop(); if (state[d.i] !== LOOSE) fall(d.i, d.v); }
 
-  // --- the hand: held boxes near it tip open like petals; the ones it touches are knocked off
-  if (now > touched + 0.1) pointer.v = [0, 0, 0];      // a hand that rests only holds the letters open
-  const { o, d, v } = pointer, speed = Math.hypot(...v);
-  let loose = 0; for (let i = 0; i < N; i++) if (state[i] === LOOSE) loose++;
+  // --- the hand: held boxes near it tip open like petals. The ones it hits are sent flying by blow()
+  const { o, d } = pointer;
   if (pointer.on) { const t = -o[2] / d[2]; hand.setNextKinematicTranslation({ x: o[0] + d[0] * t, y: o[1] + d[1] * t, z: 0.5 }); } else hand.setNextKinematicTranslation({ x: 0, y: -5, z: 0 });
 
   let busy = queue.length + drops.length > 0;
@@ -366,11 +387,6 @@ function step() {
         const w = (1 - dist / reach) ** 2, front = held[h + 2] > -0.5 ? 1 : -1;
         tz = 0.62 * w * front; tx = (rx / dist) * w * 0.22; ty = (ry / dist) * w * 0.22;
         lx = (ry / dist) * w * 0.9 * front; ly = -(rx / dist) * w * 0.9 * front;
-        if (dist < 0.40 * pointer.power && speed > 0.6 && loose < 240 && Math.abs(flinch[s + 2]) > 0.05) {
-          const kick = Math.min(speed, 9) * 0.3; loose++;
-          fall(i, [(rx / dist) * 1.4 + v[0] * 0.28, (ry / dist) * 1.2 + 1.0 + v[1] * 0.2, front * (1.6 + kick * 0.8 + rnd() * 1.4)], 5);
-          continue;
-        }
       }
     }
     const k = 210, c = 17; let going = Math.abs(lx - lean[i * 2]) + Math.abs(ly - lean[i * 2 + 1]);
@@ -399,15 +415,17 @@ function step() {
     const b = bodies[i], p = b.translation(), q = b.rotation(), o = i * STRIDE;
     pose[o] = p.x; pose[o + 1] = p.y; pose[o + 2] = p.z; pose[o + 4] = q.x; pose[o + 5] = q.y; pose[o + 6] = q.z; pose[o + 7] = q.w;
     if (s === FLY) continue;
+    const flown = now - blown[i];
+    if (flown > 0.3 && flown <= 0.3 + DT * 1.5) colliders[i].setCollisionGroups(groups(FALLEN, STATIC | FLYING | FALLEN | FLOOR | HAND));
     const lv = b.linvel(), av = b.angvel(), rush = Math.max(1, Math.hypot(lv.x, lv.z) / 6);
-    if (rush > 1 || lv.y > 3) b.setLinvel({ x: lv.x / rush, y: Math.min(3, lv.y), z: lv.z / rush }, true);      // cardboard squeezed out of a crowd does not shoot off like a pip
+    if (flown > 1 && (rush > 1 || lv.y > 3)) b.setLinvel({ x: lv.x / rush, y: Math.min(3, lv.y), z: lv.z / rush }, true);      // cardboard squeezed out of a crowd does not shoot off like a pip
     const slow = lv.x * lv.x + lv.y * lv.y + lv.z * lv.z < 0.05 && av.x * av.x + av.y * av.y + av.z * av.z < 0.35;
     quiet[i] = slow ? Math.min(250, quiet[i] + 1) : 0;
     const age = now - since[i];
     if (hasHome[i]) {
       if (queue.some((q) => q.i === i)) continue;      // it already has plans
       // It lies there for a moment. Then it goes back. That is the product.
-      if ((quiet[i] > 8 && age > 0.75 + (i % 7) * 0.09) || age > 2.8) { route[i] = null; takeOff(i, homeLeap(i, { out: 0, in: home[i * 7 + 2] > -0.5 ? -2 : 1.6 })); }
+      if ((quiet[i] > 8 && age > 0.75 + (i % 7) * 0.09) || age > (flown < 3 ? 1.2 + (i % 7) * 0.1 : 2.8)) { route[i] = null; takeOff(i, homeLeap(i, { out: 0, in: home[i * 7 + 2] > -0.5 ? -2 : 1.6 })); }
     } else {
       const lost = astray(i);
       if (!lost && quiet[i] > 14 && p.y > 1.4) fall(i, [(rnd() - 0.5) * 5, 0.5, rnd() * 3], 3);      // nothing stays balanced up there
@@ -449,7 +467,8 @@ self.onmessage = async ({ data: m }: MessageEvent) => {
       forget(i); hasHome[i] = 0; const y = pose[i * STRIDE + 1];
       if (state[i] === HELD) drops.push({ at: now + rnd() * (m.within ?? 0.3), i, v: [y * (rnd() * 1.4 - 0.1), 0, y * (rnd() - 0.5) * 2.1] });
     } break;
-    case 'pointer': pointer = m.pointer; touched = now; break;
+    case 'pointer': { const was = pointer; pointer = m.pointer; if (pointer.radius) blow(was.on ? was : pointer, pointer, pointer.radius, pointer.v, pointer.force, false); break; }
+    case 'tap': blow(m.ray, m.ray, 1.15, [0, 0, 0], m.force, true); break;
     case 'heap': heap = m.heap; for (let i = 0; i < N; i++) if (state[i] === REST) stray(i); break;
     case 'nudge': {      // a small start, as if someone tapped it
       const i = m.box as number;

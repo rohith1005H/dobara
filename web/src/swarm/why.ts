@@ -1,5 +1,4 @@
 // /login?why: what happened on this device, as plain text on the page, for a screenshot. Nothing is sent anywhere, and nobody else downloads this.
-import type { WebGLRenderer, WebGLRenderTarget } from 'three'
 import { facts } from './begin.ts'
 import { onFrame } from './host.ts'
 
@@ -37,34 +36,22 @@ export async function watch(now: () => Now) {
     picture = `rgb ${mean.join(' ')}, varies ${Math.round(spread / 64)}`
   })
 
-  let buffers = '-'
-  const check = () => {
-    const r = facts.renderer as WebGLRenderer | null; if (!r || !facts.scale || buffers !== '-') return
-    const gl = r.getContext(), bad: string[] = [], before = r.getRenderTarget()
-    for (const [name, t] of Object.entries((facts.targets as () => Record<string, WebGLRenderTarget | WebGLRenderTarget[]>)())) for (const one of [t].flat()) {
-      r.setRenderTarget(one); const s = gl.checkFramebufferStatus(gl.FRAMEBUFFER); if (s !== gl.FRAMEBUFFER_COMPLETE) bad.push(`${name} 0x${s.toString(16)}`)
-    }
-    r.setRenderTarget(before); const e = gl.getError()
-    buffers = (bad.length ? 'BROKEN: ' + bad.join(', ') : 'all complete') + (e ? `, GL error 0x${e.toString(16)}` : '')
-  }
-
   const page = document.body.appendChild(document.createElement('pre'))
   page.style.cssText = 'position:fixed;z-index:99;inset:0 0 auto;margin:0;padding:8px;max-height:100%;overflow:hidden;background:#000a;color:#fff;font:600 12.5px/1.3 system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none'
   let last = { frames: 0, spent: 0 }, recent = '-'
   const show = () => {
     const v = now(), n = navigator as Navigator & { deviceMemory?: number }, film = document.querySelector<HTMLImageElement>('.film')
-    try { check() } catch (e) { buffers = String(e) }
     if (facts.frames > last.frames + 5) { recent = ((facts.spent - last.spent) / (facts.frames - last.frames)).toFixed(1); last = { ...facts } }
     const lines: [string, unknown][] = [
       ['mode', `${v.mode}${v.playing ? ', playing' : ''}, word ${v.word}, room ${v.room ?? '-'}`],
       ['no 3D because', facts.reason || '-'],
-      ['opening', `${v.skipped ? 'SEEN BEFORE, so skipped without ?why' : 'not seen before'}; plays now`],
+      ['opening', `${v.skipped ? 'SEEN in this tab, so skipped without ?why' : 'not seen before'}; plays now`],
       ['less motion', matchMedia('(prefers-reduced-motion: reduce)').matches ? 'YES' : 'no'],
       ['chip', facts.chip || '-'],
       ['WebGL 2', probe ? `yes, ${extensions}, highp ${highp}` : 'NO'],
-      ['buffers', buffers],
+      ['drawing', facts.buffers || '-'],
       ['speed test', facts.costs.length ? `${facts.costs.map((c) => c.toFixed(1)).join(', ')} ms a frame` : '-'],
-      ['sharpness', facts.scale ? `${facts.scale.toFixed(2)}, canvas ${v.canvas?.width}x${v.canvas?.height}${v.canvas?.classList.contains('dark') ? ' HIDDEN' : ''}` : '-'],
+      ['sharpness', facts.scale ? `${facts.scale.toFixed(2)}${facts.light ? ', light' : ''}, canvas ${v.canvas?.width}x${v.canvas?.height}${v.canvas?.classList.contains('dark') ? ' HIDDEN' : ''}` : '-'],
       ['frames', facts.frames ? `${facts.frames}, average ${(facts.spent / facts.frames).toFixed(1)} ms, lately ${recent} ms` : '-'],
       ['picture', picture],
       ['recording', film ? `${film.currentSrc.split('/').pop()} ${film.complete ? film.naturalWidth + 'px' : 'loading'}` : '-'],
