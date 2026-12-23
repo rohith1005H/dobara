@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from './api.ts'
 import { navigate } from './router.tsx'
 import { skip, standing, useSwarm } from './swarm/host.ts'
@@ -14,11 +14,13 @@ const LINES = [
 
 export function Login({ next }: { next: string }) {
   const { mode, playing, word } = useSwarm()
-  const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   // Only follow local paths after login, never another site.
   const target = next.startsWith('/') && !next.startsWith('//') ? next : '/'
+  // This form can be there before React is (see door in vite.config.ts): what was typed stays in the field, and what was sent goes out now.
+  const form = useRef<HTMLFormElement>(null)
+  useEffect(() => { if (form.current?.dataset.sent) form.current.requestSubmit() }, [])
 
   return (
     <main className={'login ' + mode + (standing ? ' standing' : '')} onKeyDown={(e) => e.key === 'Escape' && skip()}>
@@ -26,11 +28,14 @@ export function Login({ next }: { next: string }) {
       <h1>Dobara</h1>
       {mode === 'flat' ? <Film /> : <div className="reach" />}
       <form
+        ref={form}
         className="paper door"
+        method="post" // never in the address, should the browser ever send it by itself
         noValidate
         onSubmit={async (e) => {
           e.preventDefault()
           if (busy) return
+          const password = new FormData(e.currentTarget).get('password')
           if (!password) return setError('Type the desk password first.')
           setBusy(true)
           setError(null)
@@ -55,11 +60,7 @@ export function Login({ next }: { next: string }) {
             autoComplete="current-password"
             autoFocus={!matchMedia('(max-aspect-ratio: 4/5)').matches}
             required
-            value={password}
-            onChange={(e) => {
-              setPassword(e.target.value)
-              setError(null)
-            }}
+            onChange={() => setError(null)}
             aria-invalid={!!error}
             aria-describedby={error ? 'login-error' : undefined}
           />

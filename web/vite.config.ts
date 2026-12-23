@@ -1,7 +1,9 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { brotliCompress } from 'node:zlib'
-import { defineConfig, type Plugin } from 'vite'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { createServer, defineConfig, type Plugin } from 'vite'
 import { mockApi } from './mock/server.ts'
 
 // The physics package carries its WebAssembly as text inside the script. swarm/begin.ts loads the same file from the same package on
@@ -16,12 +18,46 @@ const bareRapier = (): Plugin => ({
   },
 })
 
+// door.html: the page with the sign-in form already in it, just as React draws it first, and its styles. The server sends it to whoever is
+// signed out, so the form is there before any script is; then main.tsx takes it over.
+const door = (): Plugin => ({
+  name: 'door',
+  apply: 'build',
+  generateBundle: {
+    order: 'post',
+    async handler(_, files) {
+      const text = (name: string) => { const f = files[name]; if (f?.type !== 'asset') throw new Error('not built: ' + name); return String(f.source) }
+      const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom', server: { middlewareMode: true, ws: false, watch: null } })
+      Object.assign(globalThis, { matchMedia: () => ({ matches: true }), addEventListener() {}, document: { addEventListener() {} }, location: { search: '' } })      // what our code asks of a browser as it loads
+      const { Login } = await vite.ssrLoadModule('/src/Login.tsx')
+      await vite.close()
+      const [, title, form] = renderToString(createElement(Login, { next: '/' })).match(/^(<title>.*?<\/title>)(<main.*)$/)!
+      // Until React is there: the picture for a tab that has seen the opening (host.ts), the cursor in the field, and a form sent early waits (Login.tsx).
+      const early = `<script>{
+        const main = document.querySelector('.login'), form = main.querySelector('form')
+        try { if (sessionStorage.getItem('dobara.opening-seen') !== null && !new URLSearchParams(location.search).has('why')) main.classList.add('standing') } catch {}
+        if (!matchMedia('(max-aspect-ratio: 4/5)').matches) form.password.focus()
+        form.onsubmit = () => { form.dataset.sent = 1; return false }
+      }</script>`
+      let page = text('index.html')
+      const swap = (what: RegExp, by: (found: string) => string) => {
+        if (!what.test(page)) throw new Error('index.html has changed: look at door in vite.config.ts')
+        page = page.replace(what, (_all, found) => by(found))
+      }
+      swap(/<title>.*?<\/title>/, () => title)
+      swap(/<link rel="stylesheet"[^>]* href="\/(.*?)">/, (css) => `<style>${text(css)}</style>`)
+      swap(/<div id="root"><\/div>/, () => `<div id="root">${form}</div>${early}`)
+      this.emitFile({ type: 'asset', fileName: 'door.html', source: page })
+    },
+  },
+})
+
 // Packed once here, as small as it gets, instead of by the server for every visitor.
 const brotli = (): Plugin => ({
   name: 'brotli',
   apply: 'build',
   async writeBundle({ dir }) {
-    const files = (await readdir(dir + '/assets')).filter((f) => /\.(js|css|wasm|bin)$/.test(f)).map((f) => `${dir}/assets/${f}`)
+    const files = (await readdir(dir!, { recursive: true })).filter((f) => /\.(html|js|css|wasm|bin)$/.test(f)).map((f) => `${dir}/${f}`)
     await Promise.all(files.map(async (f) => writeFile(f + '.br', await promisify(brotliCompress)(await readFile(f)))))      // quality 11 is the default
   },
 })
@@ -30,7 +66,7 @@ const brotli = (): Plugin => ({
 // `npm run dev:mock` answers /api from mock/server.ts instead. The mock only runs
 // inside the dev server (Node), so it can never end up in the production bundle.
 export default defineConfig({
-  plugins: [bareRapier(), brotli(), ...(process.env.MOCK ? [mockApi()] : [])],
+  plugins: [bareRapier(), door(), brotli(), ...(process.env.MOCK ? [mockApi()] : [])],
   worker: { plugins: () => [bareRapier()] },
   optimizeDeps: { exclude: ['@dimforge/rapier3d-simd-compat'] },
   server: {

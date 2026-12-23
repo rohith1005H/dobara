@@ -9,7 +9,7 @@ const subscribe = (cb: () => void) => {
   addEventListener('popstate', cb)
   return () => removeEventListener('popstate', cb)
 }
-export const useUrl = () => new URL(useSyncExternalStore(subscribe, () => location.href))
+export const useUrl = () => new URL(useSyncExternalStore(subscribe, () => location.href, () => location.href))
 
 // An <a> that navigates without a page reload, but still opens in a new tab on ctrl/cmd-click.
 export function Link(props: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; replace?: boolean }) {

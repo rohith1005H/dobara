@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState, useSyncExternalStore } from 'react'
-import { createRoot } from 'react-dom/client'
-import { api } from './api.ts'
+import { createRoot, hydrateRoot } from 'react-dom/client'
+import { api, signIn } from './api.ts'
 import { Link, navigate, useUrl } from './router.tsx'
 import { Console } from './Console.tsx'
 import { Chat } from './Chat.tsx'
@@ -81,10 +81,16 @@ function Desk({ path, url }: { path: string; url: URL }) {
   )
 }
 
-createRoot(document.getElementById('root')!).render(
+const root = document.getElementById('root')!
+const app = (
   <StrictMode>
     <CrashGuard>
       <App />
     </CrashGuard>
-  </StrictMode>,
+  </StrictMode>
 )
+// Whoever is signed out gets the page with the sign-in form already in it (see door in vite.config.ts), whatever the address was. React takes it over as it stands.
+if (root.firstElementChild) {
+  if (location.pathname !== '/login') signIn()
+  hydrateRoot(root, app)
+} else createRoot(root).render(app)

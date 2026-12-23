@@ -736,11 +736,19 @@ describe('an idle app (free database that sleeps)', () => {
 
 describe('the pages', () => {
   it('the answer that carries a page names what the page asks first, and those addresses work', async () => {
-    const cookie = await login(), first = async (path: string) => [...((await app.request(path)).headers.get('link') ?? '').matchAll(/<(.+?)>; rel=preload; as=fetch; crossorigin/g)].map((m) => m[1])
+    const cookie = await login(), first = async (path: string) => [...((await app.request(path, { headers: { cookie } })).headers.get('link') ?? '').matchAll(/<(.+?)>; rel=preload; as=fetch; crossorigin/g)].map((m) => m[1])
     expect(await first('/chat/some-token')).toEqual(['/api/chat/some-token'])
     expect(await first('/login')).toEqual([])
     expect(await first('/')).toHaveLength(5)
     for (const u of new Set([...(await first('/')), ...(await first('/demo')), ...(await first('/settings'))])) expect((await app.request(u, { headers: { cookie } })).status, u).toBe(200)
+  })
+
+  it('signed out, every address but a chat is the sign-in page, which no browser may keep', async () => {
+    const kept = async (path: string, headers = {}) => (await app.request(path, { headers })).headers.get('cache-control')
+    for (const path of ['/', '/demo', '/login', '/?c=1']) expect(await kept(path), path).toBe('no-store')
+    expect(await kept('/', { cookie: 'sid=ops.9999999999999.forged' })).toBe('no-store')
+    expect(await kept('/chat/some-token')).toBe('no-cache')
+    expect(await kept('/', { cookie: await login() })).toBe('no-cache')
   })
 
   it('no cache on the way may keep what the API says', async () => {

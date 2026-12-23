@@ -17,7 +17,7 @@ type View = {
 let view: View = { mode: 'loading', playing: false, word: 0 }
 const listeners = new Set<() => void>()
 const tell = (change: Partial<View>) => { view = { ...view, ...change }; listeners.forEach((l) => l()) }
-export const useSwarm = () => useSyncExternalStore((l) => (listeners.add(l), () => listeners.delete(l)), () => view)
+export const useSwarm = () => useSyncExternalStore((l) => (listeners.add(l), () => listeners.delete(l)), () => view, () => view)
 
 export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 const SEEN = 'dobara.opening-seen'

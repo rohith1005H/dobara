@@ -168,6 +168,9 @@ export class ApiError extends Error {
   }
 }
 
+/** To the sign-in page, and back here afterwards. No reload: the boxes are already on their way. */
+export const signIn = () => navigate('/login?next=' + encodeURIComponent(location.pathname + location.search), true)
+
 // Every request goes through here. Errors come back as {error:{code,message}}.
 // A 401 on a desk screen sends the user to the login page.
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
@@ -182,10 +185,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   } catch {
     throw new ApiError(0, 'NETWORK', 'Can’t reach the server. Check your connection and try again.')
   }
-  if (res.status === 401 && !path.startsWith('/chat/') && path !== '/login') {
-    const next = location.pathname + location.search
-    if (location.pathname !== '/login') navigate('/login?next=' + encodeURIComponent(next), true) // no reload: the boxes are already on their way
-  }
+  if (res.status === 401 && !path.startsWith('/chat/') && path !== '/login' && location.pathname !== '/login') signIn()
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => null)
   if (!res.ok) {

@@ -7,7 +7,6 @@ import { compress } from 'hono/compress'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { sql } from './db.ts'
 import {
   bus, clock, handleCustomerMessage, humanMessage, requeueWrites, resolveByHuman, setHuman, startDemo, startEval, HttpError, type Row,
@@ -101,12 +100,15 @@ app.post('/api/logout', (c) => {
   deleteCookie(c, 'sid', { path: '/' })
   return c.body(null, 204)
 })
+async function signedIn(c: Context) {
+  const sid = await getSignedCookie(c, SESSION_SECRET, 'sid')
+  const issued = sid ? Number(sid.split('.')[1]) : 0
+  return issued > 0 && Date.now() - issued <= SESSION_HOURS * 3_600_000
+}
 const OPEN = [/^\/api\/login$/, /^\/api\/logout$/, /^\/api\/chat\//, /^\/api\/eval\//, /^\/api\/health(\/db)?$/]
 app.use('/api/*', async (c, next) => {
   if (OPEN.some((r) => r.test(c.req.path))) return next()
-  const sid = await getSignedCookie(c, SESSION_SECRET, 'sid')
-  const issued = sid ? Number(sid.split('.')[1]) : 0
-  if (!issued || Date.now() - issued > SESSION_HOURS * 3_600_000) throw fail(401, 'UNAUTHENTICATED', 'Log in first')
+  if (!(await signedIn(c))) throw fail(401, 'UNAUTHENTICATED', 'Log in first')
   return next()
 })
 app.get('/api/me', (c) => c.json({ user: 'ops' }))
@@ -320,7 +322,7 @@ app.post('/api/eval/conversations/:id/messages', async (c) => {
 
 app.all('/api/*', () => { throw fail(404, 'NOT_FOUND', 'Not found') })
 
-// --- the built web app (web/dist), with client-side routes falling back to index.html ---------------
+// --- the built web app (web/dist): one page for every address, the routes are in the browser ---------
 // Built files carry a hash in their name, so a browser can keep them for good. The build packs them (.br, see web/vite.config.ts);
 // compress() only works for the rare client without Brotli. A file that is gone is a 404, never the page. The page itself is always asked for again.
 app.use('/assets/*', compress(), serveStatic({
@@ -335,16 +337,19 @@ const FIRST: Record<string, string[]> = {
   '/': ['/me', '/metrics?range=all', '/conversations?status=needs_human', '/conversations?status=human', '/conversations?'],
   '/demo': ['/me'], '/settings': ['/me', '/brands'],
 }
-app.use('/*', async (c, next) => {
-  const { path, url } = c.req, first = path.startsWith('/chat/') ? [path] : url.includes('?') ? [] : FIRST[path] ?? []
+// Signed out, every address of the desk is the sign-in page, with its form already in it (door.html, see web/vite.config.ts). A browser may
+// not keep that: once signed in, the same address is another page.
+const page = (name: string) => serveStatic({ path: `./web/dist/${name}.html`, precompressed: true })
+const index = page('index'), door = page('door')
+app.get('*', compress(), async (c, next) => {
+  const { path, url } = c.req, chat = path.startsWith('/chat/')
+  if (!chat && (path === '/login' || !(await signedIn(c)))) {
+    c.header('Cache-Control', 'no-store')
+    return door(c, next)
+  }
+  const first = chat ? [path] : url.includes('?') ? [] : FIRST[path] ?? []
   if (first.length) c.header('Link', first.map((u) => `</api${u}>; rel=preload; as=fetch; crossorigin`).join(', '))
   c.header('Cache-Control', 'no-cache')
-  await next()
-}, serveStatic({ root: './web/dist' }))
-app.get('*', async (c) => {
-  try {
-    return c.html(await readFile('./web/dist/index.html', 'utf8'))
-  } catch {
-    return c.text('The web app is not built. Run: pnpm build:web', 404)
-  }
+  return index(c, next)
 })
+app.get('*', (c) => c.text('The web app is not built. Run: pnpm build:web', 404))
