@@ -565,11 +565,20 @@ describe('merging the model with the rules', () => {
   const rules = (t: string) => parseRules(t, { city: 'Mumbai', brand: 'Plum', name: 'Kavya Sharma', now: NOW })
   const model = (intents: string[], slot?: 'evening') => ({ intents, day: undefined, slot, language: null, usage: { inputTokens: 0, outputTokens: 0, costInr: 0, ms: 0, reader: 'test' } })
 
-  it('a model-only opt-out counts, unless the same message asks for delivery, payment or an address change', () => {
-    expect(merge(rules('enough now, leave it'), model(['opt_out'])).optOut).toBe(true)
-    expect(merge(rules('enough already, just come in the evening'), model(['opt_out', 'reschedule'], 'evening')).optOut).toBe(false)
-    expect(merge(rules('enough now, I will pay online'), model(['opt_out', 'pay_online'])).optOut).toBe(false)
-    expect(merge(rules('enough, new address is Flat 4, MG Road, 400050'), model(['opt_out', 'address'])).optOut).toBe(false)
+  it('a model-only opt-out is only a question, and not even that when the message asks for delivery, payment or an address change', () => {
+    const m = merge(rules('enough now, leave it'), model(['opt_out']))
+    expect(m).toMatchObject({ optOut: false, maybeOptOut: true, guessed: true })
+    for (const [t, i, slot] of [['enough already, just come in the evening', ['opt_out', 'reschedule'], 'evening'], ['enough now, I will pay online', ['opt_out', 'pay_online']],
+      ['enough, new address is Flat 4, MG Road, 400050', ['opt_out', 'address']]] as [string, string[], 'evening'?][])
+      expect(merge(rules(t), model(i, slot)), t).toMatchObject({ optOut: false, maybeOptOut: false })
+    expect(merge(rules('STOP'), model([]))).toMatchObject({ optOut: true, guessed: false })
+  })
+
+  it('model-only abuse never closes the chat, and a day next to a model "no" is dropped', () => {
+    expect(merge(rules('is this alive or just software'), model(['abuse'])).abuse).toBe(false)
+    expect(merge(rules('quit pinging me'), model(['opt_out', 'abuse']))).toMatchObject({ abuse: false, maybeOptOut: true })
+    const m = merge(rules('agle din mat aana'), { ...model(['no', 'reschedule'], 'evening'), day: { kind: 'offset', days: 2 } })
+    expect(m).toMatchObject({ no: true, day: undefined, slot: undefined })
   })
 
   it('a model-only yes counts only when the message has no day, slot, question or objection', () => {
@@ -619,6 +628,66 @@ describe('abuse limits', () => {
       const [e] = await sql`select data from events where type = 'model_parse' order by id desc limit 1`
       expect(e.data).toMatchObject({ source: 'rules', skipped: 'daily_cap' })
     })
+  })
+})
+
+// What the model says is a guess: whatever it answers, it writes nothing without the customer's own plain word.
+describe('a model answer alone writes nothing', () => {
+  const says = (o: object) => JSON.stringify({ intents: [], day: { kind: 'none', offset: 0, weekday: 0, month: 0, date: 0 }, slot: 'none', language: 'unknown', ...o })
+  async function chat(reason_code: string, before: string[], text: string, answer: object, times = 1) {
+    fakeModel({ 'workers.test': says(answer) })
+    const c = await start({ reason_code })
+    for (const t of before) await c.say(t)
+    let last: string[] = []
+    await withModel(async () => { for (let i = 0; i < times; i++) last = await c.say(text) }, { fallback: false })
+    return { ...c, last }
+  }
+  it('a yes only the model read asks for a plain yes; the plain yes books', async () => {
+    const c = await chat('CUSTOMER_NOT_REACHABLE', ['tomorrow evening'], 'perhaps', { intents: ['yes'] })
+    expect(c.last).toEqual([expect.stringContaining('just YES or NO')])
+    expect(fake.writes).toEqual([])
+    await c.say('yes')
+    expect(fake.writes.map((w) => w.action)).toEqual(['reattempt'])
+  })
+  it('a return only the model read, said again and again, is never returned; it ends at the desk', async () => {
+    const c = await chat('CUSTOMER_REFUSED', [], 'hmm that parcel', { intents: ['refuse'] }, 4)
+    expect(fake.writes).toEqual([])
+    expect(await status(c.id)).toMatchObject({ status: 'needs_human' })
+    const y = await chat('CUSTOMER_REFUSED', ["I didn't order this"], 'perhaps', { intents: ['yes'] })
+    expect(fake.writes).toEqual([])
+    await y.say('yes')
+    expect(fake.writes.map((w) => w.action)).toEqual(['rto'])
+  })
+  it('an opt-out only the model read is asked about; STOP or a plain yes opts out, a guess or a "no" does not', async () => {
+    for (const [reply, out] of [['STOP', true], ['yes', true], ['no', false], ['tomorrow evening', false]] as const) {
+      const c = await chat('CUSTOMER_REFUSED', [], 'had it with these pings', { intents: ['opt_out'] })
+      expect(c.last, reply).toEqual([LANGS.en.t.ask_opt_out])
+      expect(fake.writes.filter((w) => w.awb === c.awb)).toEqual([])
+      expect((await sql`select waiting_since from conversations where id = ${c.id}`)[0].waiting_since).toBe(null) // no reminder
+      await c.say(reply)
+      expect(fake.writes.filter((w) => w.awb === c.awb).map((w) => w.action), reply).toEqual(out ? ['opt-out'] : [])
+      expect((await status(c.id)).status === 'opted_out', reply).toBe(out)
+      if (reply === 'no') expect((await sql`select state from conversations where id = ${c.id}`)[0].state.pending).toBeUndefined()
+    }
+    const g = await chat('CUSTOMER_NOT_REACHABLE', [], 'had it with these pings', { intents: ['opt_out', 'yes'] }, 4)
+    expect(fake.writes.filter((w) => w.awb === g.awb)).toEqual([])
+    expect(await status(g.id)).toMatchObject({ status: 'needs_human' })
+  })
+  it('a day only the model read is proposed, not booked', async () => {
+    await chat('CUSTOMER_NOT_REACHABLE', [], 'once the sun is gone', { intents: ['reschedule', 'yes'], day: { kind: 'offset', offset: 1 }, slot: 'evening' }, 3)
+    expect(fake.writes).toEqual([])
+  })
+  it('thinking is turned off for NVIDIA only: other providers may refuse the field', async () => {
+    const bodies = fakeModel({ 'workers.test': 500 })
+    await withModel(async () => {
+      process.env.LLM_BASE_URL = 'https://integrate.api.nvidia.com/v1'
+      const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+      await c.say('hmm?')
+      process.env.LLM_BASE_URL = MODEL_ENV.LLM_BASE_URL
+      await c.say('hmm?')
+    })
+    expect(bodies.map((b) => [b.host, JSON.parse(b.body).chat_template_kwargs])).toEqual([
+      ['integrate.api.nvidia.com', { enable_thinking: false }], ['workers.test', undefined], ['groq.test', undefined]])
   })
 })
 

@@ -173,7 +173,7 @@ async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
     : c.reason_code === 'ADDRESS_ISSUE' && !st.done.includes('address') ? 'address' : undefined
   const rules = parseRules(text, { city: c.city, brand: c.brand, name: c.customer_name, asked, now })
   const flags = (p: Parsed) => ({
-    intents: (['optOut', 'abuse', 'human', 'discount', 'refuse', 'payOnline', 'wantIt', 'yes', 'no'] as const).filter((k) => p[k]),
+    intents: (['optOut', 'maybeOptOut', 'abuse', 'human', 'discount', 'refuse', 'payOnline', 'wantIt', 'yes', 'no'] as const).filter((k) => p[k]),
     day: p.day, slot: p.slot, address: Object.keys(p.address), language: p.language,
   })
   // The model is a second reader, asked only when the rules found nothing (rulesUnsure in llm.ts). Never while an
@@ -313,6 +313,7 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
       status = 'needs_human'
     }
     const waiting = ['awaiting_customer', 'active'].includes(status) && texts.length > 0 && !finalising
+      && st.asked !== 'opt_out' // they may want us gone: no reminder unless they write again
     await tx`update conversations set state = ${sql.json(st as any)}, status = ${status}, outcome = ${outcome}, language = ${lang},
       address = ${sql.json((patch.address ?? c.address) as any)}, payment_mode = ${patch.payment_mode ?? c.payment_mode},
       last_message = ${texts.at(-1) ?? text}, last_message_at = ${now}, waiting_since = ${waiting ? now : null},

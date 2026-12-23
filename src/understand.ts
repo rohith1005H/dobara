@@ -15,6 +15,8 @@ export type Parsed = {
   choice?: number // the whole message is one digit, an answer to numbered options
   refuseReason?: boolean // "it was damaged", "already bought it": a reason for refusing (the engine uses it only in refused chats)
   human: boolean // asks for a person on our side
+  // Set by merge() in llm.ts. guessed: the rules found nothing, so all of this is the model's reading.
+  guessed?: boolean; maybeOptOut?: boolean // maybeOptOut: only the model read it as "stop", so we ask instead of opting out
   address: AddressParts
   masked: string // what the model is allowed to see
   language: Lang | null

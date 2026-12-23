@@ -69,7 +69,7 @@ const HANDOFF: Record<string, string> = {
   unsupported_request: 'Asked for something the bot can’t promise',
 }
 const WANTS: Record<string, string> = {
-  optOut: 'stop messages', opt_out: 'stop messages', abuse: 'abusive message', human: 'wants a person', discount: 'wants a discount', refuse: 'doesn’t want it',
+  optOut: 'stop messages', maybeOptOut: 'may want us to stop', opt_out: 'stop messages', abuse: 'abusive message', human: 'wants a person', discount: 'wants a discount', refuse: 'doesn’t want it',
   payOnline: 'pay online', wantIt: 'still wants it', yes: 'yes', no: 'no', reschedule: 'another time',
 }
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']

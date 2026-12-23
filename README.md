@@ -67,8 +67,8 @@ their pending writes. Generate each once, e.g. `openssl rand -hex 32`.
 | `TMS_API_KEY` | | Sandbox key for the feed watch and the demo endpoint |
 | `TMS_BASE_URL` | sandbox URL | |
 | `TMS_RATE_PER_MIN` | 30 | Client-side limit per key |
-| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | | Optional model, any OpenAI-compatible `/chat/completions` endpoint. Unset: rules only. Free choice: Cloudflare Workers AI, `https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast` |
-| `LLM_FALLBACK_BASE_URL` / `LLM_FALLBACK_API_KEY` / `LLM_FALLBACK_MODEL` | | Optional second provider, tried when the first fails, inside the same deadline. Free choice: Groq, `https://api.groq.com/openai/v1`, `openai/gpt-oss-120b` |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | | Optional model, any OpenAI-compatible `/chat/completions` endpoint. Unset: rules only. The demo: NVIDIA's hosted trial, `https://integrate.api.nvidia.com/v1`, `nvidia/nemotron-3-ultra-550b-a55b` (**trial use only**, see below) |
+| `LLM_FALLBACK_BASE_URL` / `LLM_FALLBACK_API_KEY` / `LLM_FALLBACK_MODEL` | | Optional second provider, tried when the first fails, inside the same deadline. Not set in the demo. For example Groq, `https://api.groq.com/openai/v1`, `openai/gpt-oss-120b` |
 | `LLM_USD_PER_MTOK` / `LLM_FALLBACK_USD_PER_MTOK` | `0,0` | Price per million input,output tokens, for the cost on the desk. 0 on free tiers |
 | `LLM_TIMEOUT_MS` | 4000 | One deadline for both providers; after it the rules result is used |
 | `LLM_DAILY_CALLS` | 300 | Model calls per IST day; after it, rules only |
@@ -110,13 +110,19 @@ SLA: a free service can be restarted, throttled or changed at any time. Free pla
 their limits (the host's monthly usage credit, the database's compute hours) instead of charging,
 so a busy month can end with the app down until the next period. If the host does sleep (no
 `TMS_API_KEY`, so no feed watch), the next request waits for a cold start and may get an error
-once. The model quotas are small (about 230 calls a day on Workers AI, 100 a day and 10 a minute on Groq),
-so the model is asked only when the rules are unsure, at most `LLM_DAILY_CALLS` times a day, and a
-provider that fails or says 429 is rested; past any of those the bot is rules-only, which is what
-the eval scores measure anyway. Workers AI keeps no inputs for standard inference; Groq keeps none
-by default apart from up to 30 days of abuse logs, which its Zero Data Retention setting turns off
-(turn it on). Messages are masked before either sees them (Privacy, below). **Neither provider has been
-called live:** no key exists, so the adapter is tested only against a fake `fetch`.
+once. The model quota is small, so the model is asked only when the rules are unsure, at most
+`LLM_DAILY_CALLS` times a day, and a provider that fails or says 429 is rested; past any of those the
+bot is rules-only, which reads nearly every eval message anyway (the model is asked about 27 of 1,055).
+
+**The demo's model is a trial, not a production service.** It is NVIDIA's free hosted API under the
+[NVIDIA API Trial Terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf):
+internal testing and evaluation only, no production use, no personal data, and NVIDIA may log what is sent
+and use it to improve its products and models. So it is for made-up demo chats only. Messages are masked
+first, but masking is not perfect (Privacy, below), so **real customers must never be connected to it.**
+A real rollout changes only the `LLM_*` settings, to a paid service whose contract allows production use
+and customer data and rules out training on it (or the same open model on our own servers), or leaves them
+empty and runs on the rules alone. The adapter takes any OpenAI-compatible endpoint; Workers AI and Groq
+are covered by tests with a fake `fetch`, not called live.
 
 ## Limits on the public endpoints
 
@@ -141,7 +147,8 @@ memory, per process.
 | Masking: the LLM request has no phone, name, address, pincode or email | Works for what the test covers | `test/flow.test.ts` asserts on the exact request body |
 | No model call while an address is being collected | Works | `test/flow.test.ts` |
 | No model call when the rules are sure (ARCHITECTURE.md, "When the model is asked") | Works | `test/flow.test.ts` |
-| Model adapter: OpenAI-compatible fetch, primary then fallback in one deadline, output validated field by field, provider rested after failures, daily call cap | **Never run against a real API.** No key exists. 429, fallback, rest, malformed output and the cap are tested with a fake `fetch` | `src/llm.ts`, `test/flow.test.ts` |
+| Model adapter: OpenAI-compatible fetch, primary then fallback in one deadline, output validated field by field, provider rested after failures, daily call cap | Works live with NVIDIA's trial API: on 82 made-up messages the rules cannot read, 72 read right, none misread as a yes, a return or an opt-out, 6 with a wrong day (always shown to the customer before booking). The prompt was adjusted on 64 of them; of the 18 written afterwards, 14 read right. 429, no answer, malformed output, fallback, rest and the cap are tested with a fake `fetch` | `src/llm.ts`, `test/flow.test.ts` |
+| A model answer alone writes nothing: a yes or a stop only the model read is asked again in plain words | Works | `test/flow.test.ts` |
 | Feed watch: one TMS call per check, no database query when nothing changed | Works against a fake TMS; the feed's order was checked by hand against the sandbox | `test/flow.test.ts` |
 | Idle app makes no database queries; startup recovery; graceful shutdown | Works | `test/flow.test.ts` |
 | Desk retry for a write the worker gave up on (`POST /api/conversations/:id/retry-write`) | Works | `test/flow.test.ts` |
@@ -156,6 +163,8 @@ memory, per process.
   words, or an address the parser did not recognise, sent outside an address step, could reach the
   model. Logs never hold message text, but the database does (the desk needs it).
 - The model sees a message only when the rules are unsure of it, so most messages never leave the server.
+  In the demo those few go, masked, to NVIDIA, which may keep them and learn from them (trial terms, above).
+  What else is sent: the delivery problem's code and what we last asked. No order, name or phone number.
 - Without `LLM_*` settings nothing leaves the server except TMS calls.
 
 ## Metrics

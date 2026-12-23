@@ -17,7 +17,7 @@ export type Say = {
     address?: Address; link?: string; slots?: Slot[]; summary?: Action[] }
 }
 // choice_*: after two unclear answers we offer numbered options (see simpler()).
-export type Asked = 'day' | 'slot' | 'line1' | 'landmark' | 'pincode' | 'confirm' | 'choice_slot' | 'choice_cod' | 'choice_cr'
+export type Asked = 'day' | 'slot' | 'line1' | 'landmark' | 'pincode' | 'confirm' | 'opt_out' | 'choice_slot' | 'choice_cod' | 'choice_cr'
 export type State = {
   asked?: Asked
   fails?: number // unclear answers in a row to the same question; 2 = offer simple choices, 3 = hand to the desk
@@ -48,7 +48,9 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     say, state: st, ...(st.person !== undefined && { status: 'needs_human' as const, handoff: 'asked' as const }), ...extra })
 
   // Opt-out beats everything except abuse that never asked us to stop messaging ("stop wasting my time").
-  if (m.optOut && (m.strongOptOut || !m.abuse)) {
+  // It is written at once, so one that only the model read is asked about first (ask_opt_out, below).
+  const stopYes = st.asked === 'opt_out' && m.yes && !m.guessed && !m.day && !m.slot && !m.wantIt && !m.abuse
+  if (stopYes || (m.optOut && (m.strongOptOut || !m.abuse))) {
     Object.assign(st, { pending: undefined, asked: undefined, draft: {} })
     return reply([{ key: 'done_optout' }], { commit: [{ type: 'opt-out' }], status: 'opted_out', outcome: 'opted_out' })
   }
@@ -59,6 +61,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
 
   let moved = false // they named a day or slot we cannot do, so what we propose is not what they said
   const say: Say[] = m.discount ? [{ key: 'no_promise' }] : []
+  if (!m.human && (m.maybeOptOut || (st.asked === 'opt_out' && m.guessed && m.yes))) return ask('opt_out', { key: 'ask_opt_out' })
   // "kal nahi" while a proposal waits is a no.
   const no = m.no || Boolean(m.negatedTime && st.pending)
   let wantIt = m.wantIt, refuse = m.refuse
@@ -85,7 +88,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   // The customer does not want the order: confirm once, then return it. No arguing.
   // Judged on this message alone, so "cancel it" also works while another proposal waits.
   // In a refused chat a plain "no", or a reason ("it was damaged", "already bought it"), means a return too.
-  const refuses = (refuse || ((no || m.refuseReason) && !m.human && !st.pending && c.reason === 'CUSTOMER_REFUSED' && !st.done.length))
+  const refuses = (refuse || ((no || m.refuseReason) && !m.human && !st.pending && st.asked !== 'opt_out' && c.reason === 'CUSTOMER_REFUSED' && !st.done.length))
     && !dayCounts && !m.slot && !a.line1 && !a.pincode && !a.badPincode && !m.payOnline
   // They ask for a person: the desk gets the chat and we say so. What else the message carries (a day, an address, a
   // return) is still read and confirmed below. A yes next to it ("haan, aur kisi se baat karao") is asked for once more
@@ -111,6 +114,8 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   }
 
   if (!news) {
+    // A yes only the model read writes nothing (models took "maybe" and "I'll see" for a yes): ask for a plain one.
+    if (st.pending && m.yes && m.guessed) return stuck({ key: 'confirm_simple', vars: { summary: st.pending } })
     if (st.pending && m.yes) {
       const commit = st.pending
       Object.assign(st, { pending: undefined, asked: undefined, draft: {}, seq: st.seq + 1 })
@@ -190,6 +195,8 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     // "what time in the evening?" names the same slot. Next to a request for a person the yes is asked for once more.
     // Not compared as JSON text: the stored proposal comes back from jsonb with its keys in another order. The stored
     // one is what we commit, so the payload hash in the idempotency key is the same as for a plain "yes".
+    // Nor is anything the model alone read: the same guess twice is not an agreement.
+    if (m.guessed && st.asked === 'confirm' && isDeepStrictEqual(st.pending, actions)) return stuck({ key: 'confirm', vars: { summary: actions } })
     const agrees = !no && !moved && !m.human && (m.yes || !actions.some((x) => x.type === 'reattempt' || x.type === 'address'))
     if (st.asked === 'confirm' && agrees && isDeepStrictEqual(st.pending, actions)) {
       const commit = st.pending
@@ -225,6 +232,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     return reply([...say, st.fails === 2 ? simpler(s) : s])
   }
   function simpler(s: Say): Say {
+    if (st.asked === 'opt_out') return s
     if (st.pending) return { key: 'confirm_simple', vars: { summary: st.pending } }
     if (st.asked === 'line1' || st.asked === 'landmark' || st.asked === 'pincode') return { key: `hint_${st.asked}` }
     const open = !st.done.length

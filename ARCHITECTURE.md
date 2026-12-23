@@ -38,18 +38,25 @@
 ## Why it is shaped like this
 
 **The model understands, code decides.** The rules parser always runs and the app is complete on rules
-alone; the model is optional and free (Workers AI, Groq as fallback; never run live, as no key exists).
+alone; the model is optional. The demo uses NVIDIA's hosted trial API (`nemotron-3-ultra-550b-a55b`), which its
+terms allow for testing only; a real rollout needs another provider (README, "How this runs on ₹0").
 When a model is configured and the rules are unsure of a message, it sees
 the message with names, phones, emails, numbers and the address replaced by placeholders, and returns
 intents, a day expression, a slot and a language. `merge()` in `src/llm.ts` combines the two:
 
 - the address comes from the rules only (the model never sees it), and rule-found days and slots win;
-- flags are OR-ed, so the model can add what the rules missed, with two limits:
-  - an opt-out only the model saw counts unless the same message also asks for a delivery, online
-    payment or an address change;
+- flags are OR-ed, so the model can add what the rules missed, with these limits:
+  - an opt-out only the model saw is never written, because an opt-out has no confirmation step. The bot asks
+    ("reply STOP and we will"), sends no reminder, and opts out on STOP or a plain yes. It is dropped if the
+    message also asks for a delivery, online payment or an address change;
+  - abuse only the model saw is ignored, because it closes the chat;
   - a "yes" only the model saw counts only if the message has no day, slot, question mark or objection
     (no, refuse, discount, abuse, opt-out). Customers agree in many ways, but "fine, but evening?" must
     never confirm a booking.
+
+**A model answer alone writes nothing.** A message only the model could read is marked `guessed`. A guessed yes
+is answered with "reply just YES or NO", and a guessed return or day repeated is not an agreement: only words
+the rules read complete a write. In tests models took "maybe" and "देखता हूँ" ("I'll see") for a yes.
 
 ### When the model is asked
 
@@ -57,7 +64,7 @@ Only when the rules are unsure: `rulesUnsure()` in `src/llm.ts` is true when the
 of: opt-out, abuse, a request for a person, discount request, refusal or refusal reason, online payment, "I want it", yes,
 no, a day, a slot, a ruled-out time ("not tomorrow"), a numbered choice, or any address part. A
 message with any of these is acted on by the rules alone: the model could only add flags, and the
-free quota (~230 calls a day) is kept for messages the rules could not read at all ("bhaiya dekh
+free quota is kept for messages the rules could not read at all ("bhaiya dekh
 lo", a sentence in a language mix the word lists miss). Also never:
 
 - while an address part is being asked for, or on an address-issue chat before its address is
@@ -69,13 +76,15 @@ Each skip is logged as a `model_parse` event with `source: 'rules'` and why (`no
 
 ### Model output is untrusted
 
-The call is a plain `fetch` to `${LLM_BASE_URL}/chat/completions` with a strict JSON schema. If that
+The call is a plain `fetch` to `${LLM_BASE_URL}/chat/completions` with a strict JSON schema
+(`response_format`, checked live with NVIDIA). NVIDIA's models also get
+`enable_thinking: false`, sent to no one else. If that
 provider fails, the fallback (`LLM_FALLBACK_*`) is tried, within the **same** `LLM_TIMEOUT_MS`
 deadline. `validate()` parses the answer (stripping a ```json fence), keeps only known intents, and
 drops a day, slot or language that is not one of the allowed values. A 429, an HTTP error, a cut-off
 or unparseable answer, a timeout or no key: the rules result is used, and the reason is logged. A
 provider that answers 429, or fails 3 times in a row, is skipped for `LLM_REST_MINUTES` (5). The
-model can never revive a day or slot the rules saw ruled out. Cost is tokens × the configured price
+model can never revive a day or slot the rules saw ruled out, nor add one next to a "no". Cost is tokens × the configured price
 (0 on free tiers), kept so a paid model would show its real cost.
 
 The engine is a pure function, so every rule is a unit test. Replies are templates, so the bot cannot

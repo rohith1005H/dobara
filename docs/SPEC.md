@@ -35,7 +35,7 @@ Openers depend on reason_code: NOT_REACHABLE and FUTURE_DELIVERY ask for a slot,
 | Off topic | One line steering back to the delivery. No write |
 | Asks for a person | Say the team will reply here, hand to ops (reason `asked`). Anything else in the message is still confirmed before a write |
 | Abuse | Close politely, give ops contact. **No write-back** |
-| STOP / asks us to stop messaging | `opt-out`, confirm once, then never send again (later messages return `[]`) |
+| STOP / asks us to stop messaging | `opt-out`, confirm once, then never send again (later messages return `[]`). If only the model read it that way: ask for STOP first |
 | Nothing | One reminder, then hand to ops |
 
 Traps:
