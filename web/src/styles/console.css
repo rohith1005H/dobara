@@ -45,7 +45,7 @@
 .console:not(.boxes) .front-box { left: calc((13.6 + var(--k) * 15) * var(--u)); }
 /* While the boxes load, their flat stand-ins wait a moment, so they do not flash up. */
 .loading .front-box, .loading .figure { animation: show 0.3s 3s backwards; }
-.console.flat { background: linear-gradient(108deg, var(--crimson) 59%, var(--wine) 61.5%); }
+.console.flat { background: url(../swarm/pile-wide.webp) 50% 0 / cover; }      /* the same room, photographed */
 
 /* The list */
 .list-pane { position: absolute; right: calc(2.4 * var(--u)); top: calc(1 * var(--u)); width: calc(30 * var(--u)); height: calc(30.6 * var(--u)); display: flex; flex-direction: column; }
@@ -130,7 +130,8 @@
 
   .reader { position: fixed; inset: 0; width: auto; height: 100dvh; z-index: 3; }
   .reader-close { display: none; }      /* the conversation has its own way back here */
-  .console.flat { background: linear-gradient(var(--crimson) calc(45 * var(--u)), var(--wine) calc(47 * var(--u))); }
+  .console.flat { background: url(../swarm/pile-tall.webp) 0 0 / 100% auto no-repeat, linear-gradient(var(--crimson) calc(45 * var(--u)), var(--wine) calc(47 * var(--u))); }
+  .console.flat .figure { filter: drop-shadow(calc(0.5 * var(--u)) 0 calc(0.35 * var(--u)) var(--wine)); }      /* or it is lost against the pile */
 }
 @media (max-width: 860px) and (min-aspect-ratio: 4/5) { .reader-close { display: none; } }
 @media (prefers-reduced-motion: reduce) { .swarm { transition: opacity 0.2s linear !important; } }

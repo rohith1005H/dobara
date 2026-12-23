@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { api } from './api.ts'
 import { navigate } from './router.tsx'
-import { skip, useSwarm } from './swarm/host.ts'
+import { skip, standing, useSwarm } from './swarm/host.ts'
+import { Film } from './swarm/Film.tsx'
 
 // What Dobara does, in the language the word behind the form is in.
 const LINES = [
@@ -20,9 +21,10 @@ export function Login({ next }: { next: string }) {
   const target = next.startsWith('/') && !next.startsWith('//') ? next : '/'
 
   return (
-    <main className={'login ' + mode} onKeyDown={(e) => e.key === 'Escape' && skip()}>
+    <main className={'login ' + mode + (standing ? ' standing' : '')} onKeyDown={(e) => e.key === 'Escape' && skip()}>
       <title>Sign in to Dobara</title>
       <h1>Dobara</h1>
+      {mode === 'flat' && <Film />}
       <form
         className="paper door"
         noValidate

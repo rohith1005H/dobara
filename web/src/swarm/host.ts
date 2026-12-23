@@ -18,9 +18,11 @@ const listeners = new Set<() => void>()
 const tell = (change: Partial<View>) => { view = { ...view, ...change }; listeners.forEach((l) => l()) }
 export const useSwarm = () => useSyncExternalStore((l) => (listeners.add(l), () => listeners.delete(l)), () => view)
 
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 const SEEN = 'dobara.opening-seen'
 const seen = () => { try { return localStorage.getItem(SEEN) !== null } catch { return false } }
+/** The word stands there from the start: this browser has seen the opening. */
+export const standing = seen()
 const remember = () => { try { localStorage.setItem(SEEN, '1') } catch { /* private window: the opening plays again next time */ } }
 
 let theatre: Awaited<ReturnType<typeof import('./theatre.ts')['build']>> | null = null
@@ -56,7 +58,11 @@ function arrive() {
 let turn: symbol | null = null
 const done = () => { turn = null; tell({ playing: false }) }
 const opened = () => { remember(); done(); idle() }
-const after = () => { canvas!.classList.remove('dark'); frames.forEach((f) => f()) }
+const after = () => {
+  const sim = theatre?.show.sim      // a word that stands there from the start takes the physics a moment; until then the last test picture would show
+  if (room !== 'door' || view.playing || !sim?.busy || sim.time > 0.04) canvas!.classList.remove('dark')
+  frames.forEach((f) => f())
+}
 
 /** Straight to the end of whatever is playing. */
 export function skip() {
@@ -68,7 +74,14 @@ if (import.meta.env.DEV) Object.assign(window, { swarm: () => theatre?.show })  
 
 async function start() {
   try {
-    if (new URLSearchParams(location.search).has('flat') || !document.createElement('canvas').getContext('webgl2')) throw new Error('no WebGL 2')
+    if (new URLSearchParams(location.search).has('flat')) throw new Error('asked for')
+    const gl = document.createElement('canvas').getContext('webgl2')
+    if (!gl) throw new Error('no WebGL 2')
+    // Without a graphics chip it is far too slow anyway. Android's emulator has the 3D but cannot live with it: drawing in software it can
+    // crash as a whole, and with the computer's chip (-gpu host) Chrome in it may never show what WebGL drew.
+    const chip = String(gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER))
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    if (/android emulator|swiftshader|llvmpipe|softpipe|basic render/i.test(chip)) throw new Error('not on this chip: ' + chip)
     canvas = document.createElement('canvas')
     canvas.className = 'swarm dark'; canvas.setAttribute('aria-hidden', 'true')
     document.body.prepend(canvas)

@@ -1,9 +1,14 @@
 /* What the sign-in page and the console share: the picture made of boxes behind them, and one unit that keeps the proportions
    of both on any laptop: 16 px at 1440 x 900. */
-:root { --u: clamp(11.3px, min(1.1111vw, 1.7778vh), 30px); --photo: url(../swarm/boxes.webp); }
-@media (max-aspect-ratio: 4/5) { :root { --u: 4.1vw; } }      /* 16 px at 390 px wide */
+:root { --u: clamp(11.3px, min(1.1111vw, 1.7778vh), 30px); --photo: url(../swarm/boxes.webp);
+  --start: url(../swarm/start-wide.webp); --end: url(../swarm/end-wide.webp); --still: var(--start); }
+@media (max-aspect-ratio: 4/5) { :root { --u: 4.1vw; --start: url(../swarm/start-tall.webp); --end: url(../swarm/end-tall.webp); } }      /* 16 px at 390 px wide */
 .swarm { position: fixed; inset: 0; width: 100%; height: 100%; transition: opacity 0.2s linear; }
 .swarm.dark, .turning .swarm { opacity: 0; }
+/* While the boxes load: the very picture they will start with. */
+body:has(.login.standing:not(.flat)) { --still: var(--end); }
+@media (prefers-reduced-motion: reduce) { body { --still: var(--end); } }
+body:has(.login:not(.flat))::before { content: ''; position: fixed; inset: 0; background: var(--still) 50% 0 / cover; }
 #root { position: relative; }
 .skip-show { position: fixed; z-index: 4; right: calc(2.4 * var(--u)); top: calc(1.2 * var(--u)); padding: calc(0.6 * var(--u)); border: 0; background: none; color: var(--white); font-size: calc(1.2 * var(--u)); font-weight: 600; text-decoration: underline; text-underline-offset: 0.28em; cursor: pointer; }
 @keyframes show { from { opacity: 0; } }
@@ -28,6 +33,10 @@
 .login.flat { background: linear-gradient(108deg, var(--crimson) 59%, var(--wine) 61.5%); }
 .login.flat h1, .figure { background: var(--photo) center / calc(100 * var(--u)) auto; background-clip: text; -webkit-background-clip: text; color: transparent; font-weight: 800; font-stretch: 75%; letter-spacing: -0.01em; white-space: nowrap; }
 .login.flat h1 { left: 3vw; top: 14vh; width: auto; height: auto; padding: 0.06em 0; overflow: visible; clip-path: none; font-size: 31.5vw; line-height: 0.8; text-transform: uppercase; }
+
+.login.flat:has(.film) h1 { background: none; }      /* covered by the film: do not repaint it with every frame */
+.film { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
+source + .film { background: var(--still) 50% 0 / cover; }      /* until the recording has loaded: its first picture */
 
 @media (max-aspect-ratio: 4/5) {
   .door { right: 50%; translate: 50%; bottom: max(calc(0.7 * var(--u)), env(safe-area-inset-bottom)); font-size: calc(0.95 * var(--u)); }
