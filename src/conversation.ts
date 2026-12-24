@@ -606,8 +606,11 @@ export async function setHuman(id: string, on: boolean) {
   const [r] = on
     ? await sql`update conversations set status = 'human', state = state - 'person' || jsonb_build_object('beforeHuman', status)
         where id = ${id} and status <> 'human' returning id`
-    : await sql`update conversations set status = coalesce(state->>'beforeHuman', 'active'), state = state - 'beforeHuman'
-        where id = ${id} and status = 'human' returning id`
+    // Back to the bot: a chat that needed a person is active again. It waits for the customer from now on, and unclear
+    // answers are counted afresh.
+    : await sql`update conversations set status = replace(coalesce(state->>'beforeHuman', 'active'), 'needs_human', 'active'),
+        state = state - 'beforeHuman' - 'fails', waiting_since = ${clock.now()} where id = ${id} and status = 'human' returning id, tenant`
+  if (r && !on) remindLater(r.tenant, clock.now())
   if (r) await logEvent(id, on ? 'takeover' : 'release', 'human')
   else {
     const [exists] = await sql`select 1 from conversations where id = ${id}`

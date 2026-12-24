@@ -408,6 +408,19 @@ describe('idempotency keys', () => {
 })
 
 describe('desk takeover', () => {
+  it('a chat handed back to the bot is active again and gets a full wait before it returns to the desk', async () => {
+    const c = (await startConversation('demo', fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })))!.conversation
+    for (const t of ['blue', 'green', 'red']) await handleCustomerMessage(c.id, t)
+    expect(await status(c.id)).toMatchObject({ status: 'needs_human' })
+    await sql`update conversations set waiting_since = ${new Date(NOW.getTime() - 5 * 3600_000)}, reminder_at = ${NOW} where id = ${c.id}`
+    await setHuman(c.id, true)
+    await setHuman(c.id, false)
+    await runTimers()
+    expect(await status(c.id)).toMatchObject({ status: 'active' })
+    await handleCustomerMessage(c.id, 'yellow') // counted afresh: one unclear answer does not hand over
+    expect(await status(c.id)).toMatchObject({ status: 'active' })
+  })
+
   it('an opt-out while the desk has the chat is recorded, sent to the TMS, and blocks the desk', async () => {
     const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
     await setHuman(c.id, true)
