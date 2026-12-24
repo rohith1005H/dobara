@@ -911,7 +911,7 @@ describe('the way customers write', () => {
     [' resolved', ['thanks', 'ok']],
   ])
   table('something else than what we proposed', {}, [
-    ['ask_change', ['tomorrow evening > change', 'tomorrow evening > మార్చండి', 'tomorrow evening > no']],
+    ['ask_change', ['tomorrow evening > change', 'tomorrow evening > మార్చండి', 'tomorrow evening > no', 'tomorrow evening > i will not be there']],
     ['ask_day_slot', ['tomorrow evening > another day', 'tomorrow evening > dusra din', 'tomorrow evening > వేరే రోజు', 'tomorrow evening > no > the day', 'tomorrow evening > no > din']],
     ['ask_slot', ['tomorrow evening > different time', 'tomorrow evening > no > the time', 'tomorrow evening > no > samay']],
     ['ask_line1', ['tomorrow evening > no > address']],
@@ -919,12 +919,16 @@ describe('the way customers write', () => {
   ])
   table('hours', {}, [
     ['confirm <23 evening>', ['tomorrow 4-6 pm', 'kal 4-6', 'kal shaam 5-7', 'రేపు 4-6', 'kal 4 se 6 baje', 'tomorrow > 4-6', 'tomorrow > 5', 'tomorrow > 4 to 6', 'tomorrow > 4 se 6']],
-    ['confirm <23 morning>', ['tomorrow 10-12', 'kal 11-1', 'tomorrow > 10-12', 'tomorrow > 11']],
+    ['confirm <23 morning>', ['tomorrow 10-12', 'repu 11 ki randi', 'kal 11-1', 'tomorrow > 10-12', 'tomorrow > 11']],
     ['confirm <23 afternoon>', ['tomorrow between 2 and 4']],
     ['confirm <25 evening>', ['25/12 evening', '25-12 evening']], // still a date
   ])
   table('anytime is the first free slot, and needs a yes', {}, [
-    ['confirm <22 afternoon>', ['anytime', 'asap', 'jaldi bhejo', 'please send it fast', 'जल्दी भेजो', 'ఎప్పుడైనా', 'now']],
+    ['confirm <22 afternoon>', ['anytime', 'asap', 'jaldi bhejo', 'please send it fast', 'जल्दी भेजो', 'ఎప్పుడైనా', 'now', 'jab bhi ho sake bhej do', 'எப்ப வேணாலும் வாங்க', 'ఎప్పుడు వచ్చినా పర్వాలేదు']],
+    ['confirm <22 evening>', ['anytime after 5']],
+    ['ask_day_slot', ['any day except friday', 'any day but not tomorrow']],
+    ['off_topic', ['not anytime soon']],
+    ['no_promise ask_day_slot', ['i want my refund asap']],
     ['confirm <23 morning>', ['tomorrow > anytime', 'tomorrow > kabhi bhi', 'tomorrow > ఎప్పుడైనా']],
   ])
   table('short answers', {}, [
@@ -945,12 +949,14 @@ describe('the way customers write', () => {
     ['confirm <rto>', ['వాపస్ పంపండి', 'vapas pampandi', 'tirigi pampandi', 'వెనక్కి తీసుకెళ్ళండి', 'అక్కర్లేదు', 'nahi chahiye']],
   ])
   table('the address', {}, [
-    ['ask_line1', ['my address is wrong', 'wrong address', 'change my address', 'I have shifted to a new house', 'address galat hai', 'pata badalna hai', 'पता गलत है', 'అడ్రస్ తప్పు', 'అడ్రస్ మారింది', 'முகவரி தவறு',
+    ['ask_line1', ['my address is wrong', 'wrong address', 'change my address', 'I have shifted to a new house', 'address galat hai', 'pata badalna hai', 'पता गलत है', 'అడ్రస్ తప్పు', 'అడ్రస్ మారింది', 'முகவரி தவறு', 'flat number is wrong', 'the landmark is wrong',
       'new address 9876543210, near hanuman temple']], // a phone number is no house number
     ['our_address ask_day_slot', ['my address is correct', 'what address do you have?', 'same address', 'పాత అడ్రస్ కరెక్ట్']],
     ['confirm <Flat 2, ground floor, Marine Drive | blood bank | 400013>', ['Flat 2, ground floor, Marine Drive, near blood bank, 400013']],
     ['confirm <Flat 4, Shyam Nagar | mandir ke peeche | 400013>', ['Flat 4, Shyam Nagar, mandir ke peeche, 400013']],
     ['confirm <House 8, Sandhya Apartments, Lower Parel | behind the temple | 400013>', ['House 8, Sandhya Apartments, Lower Parel, behind the temple, 400013']],
+    ['confirm <Flat 9, Budhwar Peth | SBI | 400002>', ['Flat 9, Budhwar Peth, near SBI, 400002']],
+    ['confirm <मकान नंबर 9, रविवार पेठ | शनि मंदिर के पीछे | 400002>', ['मकान नंबर 9, रविवार पेठ, शनि मंदिर के पीछे, 400002']],
     ['confirm <Mondal house, 12 River View | opposite bus stop | 400013>', ['Mondal house, 12 River View, opposite bus stop, 400013']],
     ['confirm <Flat 3, MG Road | sbi bank | 400013>', ['Flat 3, MG Road, near sbi bank mumbai, Mumbai 400013']],
     ['confirm <Flat 2, MG Road | blood bank | 400013>', ['Flat 2, MG Road, 400013 > near blood bank']],
@@ -958,7 +964,7 @@ describe('the way customers write', () => {
   ])
   table('anger about the service', {}, [
     ['sorry ask_day_slot', ['your courier is useless, nobody came', 'this is nonsense, nobody came']],
-    ['sorry q_CUSTOMER_NOT_REACHABLE', ['pathetic service', 'your courier is a liar', 'bakwas service', 'చెత్త సర్వీస్', 'దొంగ కంపెనీ', 'बेकार सर्विस', 'மோசமான சர்வீஸ்']],
+    ['sorry q_CUSTOMER_NOT_REACHABLE', ['pathetic service', 'మీ సర్వీస్ అస్సలు బాలేదు', 'your courier is a liar', 'bakwas service', 'చెత్త సర్వీస్', 'దొంగ కంపెనీ', 'बेकार सर्विस', 'மோசமான சர்வீஸ்']],
     ['abuse closed', ['you are useless', 'fuck you']],
   ])
   table('questions and explanations', {}, [
@@ -969,8 +975,9 @@ describe('the way customers write', () => {
     ['no_note ask_day_slot', ['keep it at the door', 'guard ko de dena']],
   ])
   table('cash not ready', { reason: 'COD_NOT_READY' }, [
-    ['ask_day_slot', ['cash is ready now', 'i have cash', 'paise ready hai', 'cash de dunga', 'पैसे तैयार हैं', 'క్యాష్ రెడీగా ఉంది', 'பணம் ரெடி', 'new day', 'naya din', 'కొత్త రోజు', 'online > cash is ready']],
-    ['confirm <payment-mode>', ['online']],
+    ['ask_day_slot', ['cash is ready now', 'i have cash', 'paise ready hai', 'cash de dunga', 'पैसे तैयार हैं', 'క్యాష్ రెడీగా ఉంది', 'பணம் ரெடி', 'new day', 'naya din', 'కొత్త రోజు', 'online > cash is ready',
+      'no upi, cash only', "i can't pay online", 'online payment nahi karna', 'ఆన్‌లైన్ వద్దు, క్యాష్ ఇస్తాను', 'ஆன்லைன் வேண்டாம்', 'ऑनलाइन नहीं करना']],
+    ['confirm <payment-mode>', ['online', 'cash nahi hai, online karunga', "can't pay cash, upi ok?"]],
     ['about human needs_human', ['already paid by gpay', 'it is prepaid', 'online pay kar diya tha', 'ఆన్‌లైన్‌లో కట్టేశాను', 'maine pay kar diya']],
   ])
   it('"I already paid" on an order that is prepaid', () => {
