@@ -41,6 +41,10 @@ output guard also checks each reply for words like "refund" or "free", ignoring 
 it blocks a reply, the open proposal is dropped and the desk is called: nothing can be confirmed unless the
 customer was shown it.
 
+**A yes answers only the last question the customer saw.** `closeOldQuestion()` in `src/engine.ts` drops an open proposal
+when the bot says anything else after it. When the desk takes over or closes a chat, the open question is dropped too. The
+reminder repeats the question that is still open, so a "yes" to it means what the customer just read.
+
 **A write needs a clear yes.** A booking, an address or a return is repeated back. It is written only after a message
 that is nothing but a clear yes. `onlyYes()` in `src/understand.ts` takes out the yes words, polite words, and the day,
 address or wish that was named. If anything is left, or there is a "?", it is not a clear yes. "Not sure" and
@@ -91,8 +95,8 @@ Chats that wait for the desk count too. At the cap, new failed deliveries get no
 says so once. Four minutes keeps first contact inside the 30-minute goal. The call also keeps the host awake: Railway
 can put a service without outbound traffic to sleep.
 
-**Reminders.** One after 60 minutes of silence, only between 9:00 and 21:00 IST. After 60 more minutes the desk
-gets the chat. Eval chats get neither.
+**Reminders.** One after 60 minutes of silence, only between 9:00 and 21:00 IST. It repeats the open question. After 60
+more minutes the desk gets the chat. Eval chats get neither.
 
 **Shutdown.** On SIGTERM the app lets messages and writes finish for up to 25 s. The host must allow that; on
 Railway, set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30`. A write that is killed anyway is finished by the next start.
@@ -174,16 +178,26 @@ the boxes were there after 3.3 s on a first visit (commit `dfac185`, before the 
 - **An address fix does not bring the courier back** (checked by hand, 22 Dec 2026). Nor does online payment. So after
   either one the bot asks for a day.
 - **Only STOP ends the chat page.** After "Done" the customer can still change the day or cancel. "Thanks" just repeats
-  what is booked.
-- **We keep the order's own city.** An address in another one goes to the desk. We compare the city name and the first two
-  digits of the pincode for about 30 large cities (`CITY_PIN` in `src/lang.ts`). Other cities are not checked.
+  what is booked. After the desk closed a chat, "ok" and "thanks" get no answer; anything else opens the chat again.
+- **We keep the order's own city.** An address that names another one goes to the desk. One wrong digit is enough for a
+  pincode of another city, so the bot asks once: "560001 is not a Mumbai pincode". The same pincode again goes to the
+  desk. We compare the city name and the first two digits of the pincode for about 30 large cities (`CITY_PIN` in
+  `src/lang.ts`). Other cities are not checked.
+- **An address is saved in the customer's own words.** The bot only takes it apart into house and street, landmark and
+  pincode. Fixing typos once made "around floor" out of "ground floor".
+- **Some questions have one fixed answer.** "Who are you?", "what is it?" and "how much?" get the brand, the item and the
+  amount to pay. A wrong number, a rude courier and "I already paid" (when our record says cash) go to the desk.
 - **The TMS accepts a re-attempt after a return** (same check). The engine refuses it.
 - **After an abusive chat is closed, a calm message is answered.** Refusing someone who wants the parcel helps nobody.
+- **Anger is not abuse.** "Worst service, nobody came" gets a sorry and the question again. Only swearing or an insult at
+  us ("you are useless") closes the chat.
 - **An insult next to a request serves the request.** "Idiots, come tomorrow evening" is asked to confirm tomorrow
-  evening. This needs a day, a slot, an address or online payment in the message; an insult alone closes the chat.
+  evening. This needs something to act on in the message: a day, a slot, an address, online payment, or clear words
+  that they want the order.
 - **A customer who asks for a person stays with the desk**, even if they then book, because we said a person will reply.
-- **The desk can talk, take over and close, but not write to the TMS.** "Close as" sets a label and nothing else. The one
-  exception is **Send again**, for a write the customer had already confirmed.
+- **The desk can talk, take over and close, but not write to the TMS.** "Close as" sets a label. Two exceptions: **Send
+  again**, for a write the customer had already confirmed, and "Close as: Asked us to stop", which does what STOP does: no
+  more messages, and an opt-out in the TMS.
 
 ## What broke and how we fixed it
 
@@ -203,6 +217,12 @@ All found before any real customer. Each has a test that would fail if it came b
 4. **Ten messages at once hung the app.** Each held a database connection while waiting for a second one. The lock
    transactions now have their own pool (`395f6d4`).
 5. **STOP was ignored while the desk had the chat.** It is now read there too, and blocks the desk (`7ced03c`).
+6. **"Ok" to the desk returned the order.** On 24 December Claude used the whole site as a customer and as the desk. The
+   bot had asked about a return. The desk took over, wrote a message and handed the chat back. The customer
+   answered "ok" to the desk, and the order was returned: the bot's old question was still open. The reminder had the
+   same fault. It asked "Do you still want this order?", and "yes" returned the order, because it answered the older
+   question. Both were a clear yes, so the fix of number 2 could not help: it was a yes to another question. Now a yes
+   confirms only the last question the customer saw (`12a23da`). The tests play both cases.
 
 ## Adding a language
 

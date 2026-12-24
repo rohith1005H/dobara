@@ -23,12 +23,15 @@ Please do not type real personal details in the demo chat: some messages go to a
    shows the customer's phone next to the desk's view of the same chat.
 3. Press **A time**, then **haan**. The bot repeats the day and slot, and books only after the yes. (If
    tomorrow is a Sunday, it says so and offers another day.) The desk side shows "Book the new slot: saved";
-   open **Tries** to see each attempt and its idempotency key. The chat stays open: you can still change the day.
-4. Press **New demo** and type your own messages. For example:
+   open **Tries** to see each attempt and its idempotency key. The chat stays open: try
+   `change the day`.
+4. Press **New demo** before each of these, and try your own messages too:
    - `don't cancel`, twice: the order is kept and the bot asks for a day.
    - `cancel it`, then `not sure`: nothing is returned. The bot asks again.
    - `cancel it`, twice: nothing is returned. The bot asks for a plain YES or NO.
    - Press **An address**, then `yes`: the address is saved, and the bot asks for a day. No courier comes without one.
+   - Press **Pay online**, then `yes`: you get the link the TMS gives. In the sandbox it is a sample address, so it
+     opens nothing.
    - `connect me to an agent`: the chat goes to the desk. Press **Take over** and reply.
    - `STOP`: the bot confirms once and never writes again.
 5. **Console** has all chats and the rescue numbers. **Brands** sets the tone, the languages and what the bot
@@ -49,7 +52,8 @@ curl -s $APP/api/eval/conversations/<conversation_id>/messages -H 'content-type:
 ```
 
 The key is never logged or returned. It is stored encrypted, so that a pending write survives a restart.
-A write can take up to about 25 s when the TMS is failing. After an opt-out, `messages` is `[]`.
+A write can take up to about 25 s when the TMS is failing. `messages` is `[]` when the bot stays silent: always after
+an opt-out, and for unclear messages once the desk has been called.
 Limits: 60 new chats and 180 messages a minute per IP, 200 messages per chat, 5,000 characters per message
 (the first 1,000 are read). When an AI model is on, these chats use it too, so a message the rules cannot read
 can take up to 4 s longer.
@@ -80,14 +84,20 @@ pnpm eval:heldout    # 275 more, written with Claude like the rest
 pnpm typecheck
 ```
 
-Results on 24 Dec 2026, rules only: all 1,218 tests pass, `eval` 314/314, `eval:heldout` 275/275, no write
+Results on 24 Dec 2026, rules only: all 1,507 tests pass, `eval` 314/314, `eval:heldout` 275/275, no write
 without a confirmation. They say nothing about the model.
 
 **100% is not the accuracy on new customers.** The parser was improved until both files passed, the "held-out" one
-too. So neither is unseen any more; they guard against regressions. The first runs on unseen text are the fairer
+too. So neither is unseen any more; they guard against regressions. When the bot changed on 24 December, we also changed
+ten expected answers in the held-out file (commit `da46e71` says why). The first runs on unseen text are the fairer
 numbers: 95 of 145 before the parser was rewritten (commit `4578a16`), and 22 of 24 on a blind Telugu batch (commit `77ee034`). Both files were at
-100% while "don't cancel", sent twice, returned an order, and again while "not sure" did. Typing our own messages
-found the first, a review found the second; see [What broke](ARCHITECTURE.md#what-broke-and-how-we-fixed-it).
+100% while "don't cancel", sent twice, returned an order, again while "not sure" did, and again while an "ok" to the
+desk did. Typing our own messages found the first, a review the second, a test like a real customer the third; see
+[What broke](ARCHITECTURE.md#what-broke-and-how-we-fixed-it).
+
+**The latest unseen text** is a blind test of 24 December: 101 new messages, not used while the rules were
+written. 88 got the first answer we expected. None wrote anything wrong. We then fixed some of the other 13 (commit `0289744`), so
+these messages are no longer unseen either.
 
 The tests use a fake TMS that returns 500s and 429s and loses responses. No test calls a real model.
 
@@ -96,13 +106,16 @@ The tests use a fake TMS that returns 500s and 429s and loses responses. No test
 - **No link is sent to customers.** There is no WhatsApp or SMS. The chat is a web page, and sending its link is not
   built. So chats opened from the feed get no reply; the demo is the way to try it.
 - **The desk can talk, but not fix.** It can take over a chat, write to the customer and close it. It cannot book a
-  slot, change an address or return an order from the screen; that is done in the TMS. "Close as" only sets a label.
+  slot, change an address or return an order from the screen; that is done in the TMS. "Close as" only sets a label,
+  with one exception: "Asked us to stop" does what STOP does, also in the TMS.
 - **Unusual wording is not always understood.** The bot asks again, then offers simple choices, then hands
   over to the desk.
 - **A message can still be misread.** Then the bot proposes the wrong thing, and writes it only after a message that
   is nothing but a clear yes. "kar do" ("go ahead") counts as a yes, so "cancel kar do" sent twice does return the order.
-- **A new address must be in the same city.** One in another city goes to the desk. The bot knows about 30 large
-  cities and the start of their pincodes; other cities are not checked.
+- **A new address must be in the same city.** One that names another city goes to the desk. A pincode of another city
+  may be a typing mistake, so the bot asks once; sent again, it goes to the desk. The bot knows about 30 large cities
+  and the start of their pincodes; other cities are not checked.
+- **No message to the courier.** "Leave it with the guard" or "call before you come" cannot be passed on. The bot says so.
 - **One shared desk password.** The log says "desk", not which person.
 - **One process.** Rate limits and queues are in memory, so it cannot run as several copies yet.
 - **We do not know if a parcel was delivered.** "Rescued" means that the TMS booked a courier visit.
@@ -142,4 +155,5 @@ Message text is kept in our own database, because the desk needs it, and never i
 
 The code, tests and documents were written with Claude; every commit carries a `Co-Authored-By: Claude` line.
 What we checked it with: the test suite, both sets of conversations, separate review passes that had to reproduce
-each bug before it was fixed, calls to the real TMS sandbox, and our own messages typed into the chat.
+each bug before it was fixed, calls to the real TMS sandbox, our own messages typed into the chat, and a test in
+which Claude used the whole site in a browser, as a customer and as the desk.

@@ -63,6 +63,7 @@ idempotency key. A live desk with takeover, and metrics.
 | The bot misreads a customer and returns a wanted order | Every booking, address and return is repeated back and needs a message that is nothing but a clear yes. A refusal said again, "not sure" or "yes, but ..." is not enough. Some misreadings will remain, so every return is read by hand in week 1 |
 | Personal data reaches an AI provider | Mask first; never send messages while an address is being collected; run without a model if needed. The demo uses NVIDIA's trial API with made-up customers only; real ones need a provider with a production contract, or no model |
 | The bot promises something forbidden | Fixed templates, and a check for promise words |
+| A yes meant for something else is taken as a yes to a return | A yes confirms only the last question the customer saw. A desk message or a close drops the bot's open question |
 | A customer who said STOP is messaged again | Opt-out is stored and checked before every message, for the desk too |
 | "I never ordered this" is untrue (a relative ordered) | Confirm once, then return, as Ritu asked |
 
