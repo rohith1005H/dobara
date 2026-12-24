@@ -3,9 +3,9 @@
 What the bot must do. The tests and evals check it. For how the code does it, see [ARCHITECTURE.md](../ARCHITECTURE.md).
 
 **Principle:** understanding and deciding are separate. The rules parser turns a message into facts. An
-optional model is asked only when the rules find nothing; without it, or when it fails, the rules' result is used (in
-the live demo every call fails since 24 December, see the README). A state machine picks the action. Replies come from
-fixed templates in English, Hinglish, Hindi, Tamil and Telugu.
+optional model (on in the live demo) is asked only when the rules find nothing; without it, or when it fails, the rules'
+result is used. A state machine picks the action. Replies come from fixed templates in English, Hinglish, Hindi, Tamil
+and Telugu.
 
 ## TMS facts (probed by hand on the sandbox, 22 Dec 2026)
 

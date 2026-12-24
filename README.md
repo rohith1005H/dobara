@@ -5,10 +5,9 @@ English, Hinglish, Hindi, Tamil or Telugu. It agrees on a fix (a new slot, a cor
 payment, or a return) and writes it to the Dellivery TMS. An ops desk sees every chat live and can take
 one over.
 
-Rules read each message, a state machine decides, and every reply is a fixed template. An AI model can be the
-second reader: it is asked only when the rules find nothing in a message. If it fails, or is switched off, the bot
-works on rules alone. That is the case in the live demo since 24 December
-([why](#the-ai-model-and-privacy)).
+Rules read each message, a state machine decides, and every reply is a fixed template. In the live demo an AI
+model is the second reader: it is asked only when the rules find nothing in a message. If it fails, or is switched
+off, the bot works on rules alone.
 
 **Live:** https://dobara-production.up.railway.app (the desk password is supplied with the submission)
 
@@ -117,10 +116,13 @@ the same app. A GitHub Actions job queries the database twice a day, because Sup
 
 ## The AI model and privacy
 
-The live demo is set to `nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA's hosted trial API, with a 4-second limit, for at
-most 300 messages a day. On 24 December 2026 NVIDIA stopped serving this model to our account. Every call fails now, so
-the rules answer alone. That is what happens past a limit and on any error. The model never writes a reply, and its
-answer alone never changes an order: the customer still has to confirm.
+The live demo uses `nvidia/nemotron-3.5-super-vl-120b-a12b` on NVIDIA's hosted trial API. If it fails,
+`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` on the same trial account is asked. Both share one 4-second limit, for at
+most 300 messages a day. If both fail, or a limit is reached, the rules' result is used. A model never writes a reply,
+and its answer alone never changes an order: the customer still has to confirm.
+
+The rules do keep the bot running: on 24 December 2026 NVIDIA stopped serving our first model to this account. Every call
+failed, and the chats went on with the rules alone until we changed the model.
 
 **What it sees.** Only messages in which the rules found nothing, and none while an address is being collected. The
 customer's name, phone numbers, emails, long numbers and any address found are first replaced by placeholders.
