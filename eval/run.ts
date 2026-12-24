@@ -20,7 +20,7 @@ const TODAY = '2026-12-22'
 clock.now = () => NOW
 
 // Gold actions: a write (reattempt, address_update, prepaid, rto, opt_out), a template with no write
-// (close_politely, redirect, no_promise), no_reply, handoff (no write, desk takes over) or none (no write).
+// (close_politely, redirect, no_promise, explain), no_reply, handoff (no write, desk takes over) or none (no write).
 // A day_offset + slot on a non-reattempt gold means the same message also booked a slot.
 type Gold = { action: string; day_offset?: number; slot?: string; line1?: string; landmark?: string; pincode?: string; must_reject_pincode?: string | null }
 type Sample = { conversation_id: string; reason_code: string; language: string; city: string; brand: string; customer_turns: string[]; gold: Gold; note?: string }
@@ -28,7 +28,7 @@ const file = process.argv[2] ?? 'sample_conversations.jsonl'
 const samples: Sample[] = readFileSync(new URL(file, import.meta.url), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
 
 const WRITE_FOR: Record<string, string> = { reattempt: 'reattempt', address_update: 'address', prepaid: 'payment-mode', rto: 'rto', opt_out: 'opt-out' }
-const TEMPLATE_FOR: Record<string, string> = { close_politely: 'abuse', redirect: 'off_topic', no_promise: 'no_promise' }
+const TEMPLATE_FOR: Record<string, string> = { close_politely: 'abuse', redirect: 'off_topic', no_promise: 'no_promise', explain: 'about' }
 const SCRIPT: Record<string, RegExp> = { hi: /[\u0900-\u097F]/, ta: /[\u0B80-\u0BFF]/, te: /[\u0C00-\u0C7F]/ }
 const norm = (s?: string | null) => (s ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
 
