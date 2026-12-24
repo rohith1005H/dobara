@@ -84,7 +84,7 @@ pnpm eval:heldout    # 275 more, written with Claude like the rest
 pnpm typecheck
 ```
 
-Results on 24 Dec 2026, rules only: all 1,507 tests pass, `eval` 314/314, `eval:heldout` 275/275, no write
+Results on 24 Dec 2026, rules only: all 1,508 tests pass, `eval` 314/314, `eval:heldout` 275/275, no write
 without a confirmation. They say nothing about the model.
 
 **100% is not the accuracy on new customers.** The parser was improved until both files passed, the "held-out" one
@@ -129,12 +129,16 @@ the same app. A GitHub Actions job queries the database twice a day, because Sup
 
 ## The AI model and privacy
 
-The live demo uses `nvidia/nemotron-3.5-super-vl-120b-a12b` on NVIDIA's hosted trial API. If it fails,
-`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` on the same trial account is asked. Both share one 4-second limit, for at
-most 300 messages a day. If both fail, or a limit is reached, the rules' result is used. A model never writes a reply,
-and its answer alone never changes an order: the customer still has to confirm.
+The live demo uses `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` on NVIDIA's hosted trial API. If it fails or takes more
+than 2 seconds, `nvidia/nemotron-3.5-super-vl-120b-a12b` on the same trial account gets the rest of the shared 4-second
+limit. At most 300 messages a day go to a model. If both fail, or a limit is reached, the rules' result is used. A model
+never writes a reply, and its answer alone never changes an order: the customer still has to confirm.
 
-The rules do keep the bot running: on 24 December 2026 NVIDIA stopped serving our first model to this account. Every call
+The faster model goes first, because the customer is waiting. In our small hand test it read 21 of 24 messages right and
+the other one 22, too close to matter. On 24 December 2026 the other one, then first, hung for a while and used up the
+whole limit on every call, while the faster one answered in 0.5 seconds.
+
+The rules do keep the bot running: the same day, NVIDIA stopped serving an earlier model to this account. Every call
 failed, and the chats went on with the rules alone until we changed the model.
 
 **What it sees.** Only messages in which the rules found nothing, and none while an address is being collected. The

@@ -2,7 +2,8 @@
 // the rules parser's result is then widened with it (merge, below). The model is a second reader, used only
 // when the rules found nothing (rulesUnsure). Without a provider, on 429, bad output, timeout or any error, the
 // caller uses the rules result. Providers are OpenAI-compatible chat endpoints set by env: a primary and an
-// optional fallback, tried in order within one shared deadline. NVIDIA's hosted endpoint is trial-only (README).
+// optional fallback, tried in order within one shared time limit. A model that hangs uses only its share of it, so the
+// next one still gets its turn. NVIDIA's hosted endpoint is trial-only (README).
 import type { Parsed, DayExpr } from './understand.ts'
 import type { Lang, Slot } from './lang.ts'
 
@@ -76,14 +77,17 @@ export function rulesUnsure(p: Parsed) {
 
 export async function llmParse(masked: string, ctx: { reason: string; asked?: string }): Promise<LlmOut> {
   const started = Date.now()
-  const signal = AbortSignal.timeout(llmConfig.timeoutMs) // one deadline for the primary and the fallback together
   const user = JSON.stringify({ delivery_issue: ctx.reason, we_last_asked: ctx.asked ?? null, message: masked })
   const tried: string[] = []
-  for (const p of providers()) {
+  const all = providers()
+  for (const [i, p] of all.entries()) {
     const c = circuit(p)
     if (c.restUntil > Date.now()) { tried.push(`${p.name}: resting`); continue }
+    const left = started + llmConfig.timeoutMs - Date.now() // one limit for all models together
+    if (left <= 0) break
+    const toAsk = all.slice(i).filter((x) => circuit(x).restUntil <= Date.now()).length // this one and those after it
     try {
-      const r = await ask(p, user, signal)
+      const r = await ask(p, user, AbortSignal.timeout(Math.floor(left / toAsk))) // an equal share of the time left
       const out = validate(r.out)
       c.fails = 0
       const costInr = ((r.inputTokens * p.usdPerMtok[0] + r.outputTokens * p.usdPerMtok[1]) / 1e6) * USD_INR
@@ -93,7 +97,6 @@ export async function llmParse(masked: string, ctx: { reason: string; asked?: st
       // A 429 means the free quota is spent: rest at once. Other failures rest after a few in a row.
       if (why === 'http_429' || ++c.fails >= llmConfig.failsToRest) Object.assign(c, { fails: 0, restUntil: Date.now() + llmConfig.restMs })
       tried.push(`${p.name}: ${why}`)
-      if (signal.aborted) break
     }
   }
   throw Object.assign(new Error(tried.join('; ') || 'no model configured'), { usage: { ms: Date.now() - started } })

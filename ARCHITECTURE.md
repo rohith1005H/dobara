@@ -104,7 +104,7 @@ Railway, set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30`. A write that is killed an
 ## The optional model
 
 Without `LLM_*` settings there is no model. The live demo has two on NVIDIA's hosted trial API: a main one
-(`nemotron-3.5-super-vl-120b-a12b`) and a fallback (`nemotron-3-nano-omni-30b-a3b-reasoning`), on the same account.
+(`nemotron-3-nano-omni-30b-a3b-reasoning`) and a fallback (`nemotron-3.5-super-vl-120b-a12b`), on the same account.
 A model is asked only when the rules found nothing at all in a message (`rulesUnsure()`), and never while an address
 is being collected. It gets masked text, the delivery problem and our last question. Its answer is checked field by
 field and merged with the rules (`merge()`):
@@ -112,13 +112,16 @@ field and merged with the rules (`merge()`):
 - **A model answer alone writes nothing.** Its "yes" gets "reply just YES or NO". Its "stop" gets "reply STOP and we
   will". Its "abuse" is ignored, because abuse closes the chat.
 - It cannot bring back a day or slot the customer ruled out, and it never supplies an address.
-- One deadline (4 s) covers both models. So the fallback helps when the main one answers with an error. When the main one
-  is only slow, no time is left for the fallback. A 429 or three failures in a row rest a model for 5 minutes; then only
-  the other one is asked. At most 300 messages a day go to a model. If both fail, the rules' result is used.
+- One limit (4 s) covers both models. The main one gets half of it (2 s) and the fallback whatever remains, so the fallback
+  helps when the main one answers with an error and also when it hangs. A model that is alone gets all 4 s.
+- A 429 or three failures in a row (a timeout is one) rest a model for 5 minutes; then only the other one is asked. At
+  most 300 messages a day go to a model. If both fail, the rules' result is used.
+- The faster model goes first, because the customer is waiting. On 24 Dec 2026 the 120b model, then the main one, hung for a
+  while. Every call used up the 4 s and the fallback, which answered in 0.5 s, was never asked.
 - Both use one trial account, so a problem with the account stops both.
 
 `readers` in `/api/metrics` shows how many messages each reader handled. A small test by hand on 24 Dec
-2026, with 24 made-up messages the rules cannot read: the main model read 22 right within 4 seconds, the fallback 21. That
+2026, with 24 made-up messages the rules cannot read: the main model read 21 right within 4 seconds, the fallback 22. That
 list is not in this repo, and 24 messages are too few for an accuracy figure. That API is for testing and evaluation only.
 A rollout would use a provider with a production contract, or no model (see the [README](README.md#the-ai-model-and-privacy)).
 

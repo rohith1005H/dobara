@@ -280,6 +280,22 @@ describe('free model providers', () => {
       expect(JSON.parse(bodies[1].body)).toMatchObject({ reasoning_effort: 'low', response_format: { type: 'json_schema' } })
     })
   })
+  it('a primary that hangs gets half the time, so the fallback still answers within the limit', async () => {
+    const bodies = fakeModel({ 'workers.test': 'hang' })
+    const limit = llmConfig.timeoutMs
+    llmConfig.timeoutMs = 1_000
+    try {
+      await withModel(async () => {
+        const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+        await c.say('hmm, tell me something')
+        expect(bodies.map((b) => b.host)).toEqual(['workers.test', 'groq.test'])
+        const parse = await lastParse()
+        expect(parse).toMatchObject({ source: 'llm', reader: 'groq.test openai/gpt-oss-120b' })
+        expect(parse.ms).toBeGreaterThan(400)
+        expect(parse.ms).toBeLessThan(1_000)
+      })
+    } finally { llmConfig.timeoutMs = limit }
+  })
   it('after repeated failures the model rests for a few minutes and replies come from the rules at once', async () => {
     const bodies = fakeModel({ 'workers.test': 500 })
     await withModel(async () => {
@@ -313,13 +329,14 @@ describe('free model providers', () => {
 })
 
 // Points the model adapter at fake OpenAI-compatible endpoints. `answers` maps a host to an HTTP status or a raw
-// message content; the default is a valid answer. Every request is recorded.
+// message content, or to 'hang' (no answer until the caller gives up); the default is a valid answer. Every request is recorded.
 function fakeModel(answers: Record<string, number | string> = {}) {
   const bodies: { host: string; body: string }[] = []
   llmConfig.fetch = (async (url: any, init: any) => {
     const host = new URL(String(url)).hostname
     bodies.push({ host, body: String(init.body) })
     const a = answers[host]
+    if (a === 'hang') return new Promise((_, no) => init.signal.addEventListener('abort', () => no(init.signal.reason)))
     if (typeof a === 'number') return Response.json({ error: { message: 'nope' } }, { status: a })
     const out = { intents: ['want_it'], day: { kind: 'offset', offset: 1, weekday: 0, month: 0, date: 0 }, slot: 'evening', language: 'en' }
     return Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: a ?? JSON.stringify(out) } }],

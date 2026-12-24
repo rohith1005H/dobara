@@ -100,6 +100,8 @@ A brand can limit the languages.
 
 - Phone, name, email, pincode and address are replaced by placeholders before a model call. Logs hold no message text.
   Addresses are parsed locally; no model call while one is being collected.
+- Two models share one time limit (4 s). The faster one is asked first, and gets half, so one that hangs leaves time for
+  the second. After the limit the rules' result is used.
 - A model answer alone never writes to the TMS. The demo's model is a trial service: made-up customers only.
 - A guard blocks promise words in every reply.
 - Eval TMS keys are never logged or returned, and are stored encrypted.
