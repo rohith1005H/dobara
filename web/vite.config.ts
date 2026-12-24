@@ -4,7 +4,6 @@ import { brotliCompress } from 'node:zlib'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { createServer, defineConfig, type Plugin } from 'vite'
-import { mockApi } from './mock/server.ts'
 import { chip } from './src/swarm/chip.ts'
 
 // The physics package carries its WebAssembly as text inside the script. swarm/begin.ts loads the same file from the same package on
@@ -74,13 +73,11 @@ const brotli = (): Plugin => ({
 })
 
 // `npm run dev` proxies /api to the backend on :3000.
-// `npm run dev:mock` answers /api from mock/server.ts instead. The mock only runs
-// inside the dev server (Node), so it can never end up in the production bundle.
 export default defineConfig({
-  plugins: [bareRapier(), door(), brotli(), ...(process.env.MOCK ? [mockApi()] : [])],
+  plugins: [bareRapier(), door(), brotli()],
   worker: { plugins: () => [bareRapier()] },
   optimizeDeps: { exclude: ['@dimforge/rapier3d-simd-compat'] },
   server: {
-    proxy: process.env.MOCK ? undefined : { '/api': 'http://localhost:3000' },
+    proxy: { '/api': 'http://localhost:3000' },
   },
 })

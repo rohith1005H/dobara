@@ -10,7 +10,7 @@
 
 /* The only text in Hindi, Tamil and Telugu that the desk and the sign-in page always show is fixed: "again" made of boxes, the line about
    Dobara and the names of the languages. These three files hold exactly those words, with every weight and width: 0.1 MB instead of 1.3 MB.
-   Made by web/scripts/again-fonts.py; `npm run check` fails when the words change and the files do not. */
+   Made by web/scripts/again-fonts.py: run it again when one of those words changes. */
 @font-face { font-family: 'Anek Again'; font-display: swap; font-weight: 100 800; font-stretch: 75% 125%; src: url(./fonts/again-devanagari.woff2) format('woff2-variations'); unicode-range: U+0900-097F; }
 @font-face { font-family: 'Anek Again'; font-display: swap; font-weight: 100 800; font-stretch: 75% 125%; src: url(./fonts/again-tamil.woff2) format('woff2-variations'); unicode-range: U+0B80-0BFF; }
 @font-face { font-family: 'Anek Again'; font-display: swap; font-weight: 100 800; font-stretch: 75% 125%; src: url(./fonts/again-telugu.woff2) format('woff2-variations'); unicode-range: U+0C00-0C7F; }
