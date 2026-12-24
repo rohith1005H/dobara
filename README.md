@@ -9,7 +9,8 @@ Rules read each message, a state machine decides, and every reply is a fixed tem
 model is the second reader: it is asked only when the rules find nothing in a message. If it fails, or is switched
 off, the bot works on rules alone.
 
-**Live:** https://dobara-production.up.railway.app (the desk password is supplied with the submission)
+**Live:** https://dobara-production.up.railway.app (test login: there is no user name, only one desk
+password; it is in the text of our contest submission)
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md) · [behaviour spec](docs/SPEC.md) · [discovery notes](docs/discovery.md)
 
@@ -36,6 +37,24 @@ Please do not type real personal details in the demo chat: some messages go to a
    - `STOP`: the bot confirms once and never writes again.
 5. **Console** has all chats and the rescue numbers. **Brands** sets the tone, the languages and what the bot
    may do without a person.
+
+## Feature status
+
+| | Requirement | Status |
+|---|---|---|
+| M1 | Discovery note | Done: [docs/discovery.md](docs/discovery.md) |
+| M2 | TMS integration | Done: retries, rate limit, pagination, idempotent writes |
+| M3 | Conversation agent | Done, in five languages: new slot, address with pincode check, landmark, online payment, one reminder |
+| M4 | Write-back and timeline | Done |
+| M5 | Ops console | Done: live list, filters, chat view, takeover, metrics |
+| M6 | Safety | Done: masking, no promises, STOP |
+| G1 | Eval harness, cost per rescue | Done. The cost shown is ₹0 because the demo's models are free |
+| G2 | Settings per brand | Done: tone, allowed actions, languages |
+| Bonus | Pincode serviceability check | Done, with the TMS pincode endpoint |
+| Bonus | Replies in Hindi and Tamil script | Done, and Telugu |
+| Bonus | Voice call | Not built |
+
+What each one cannot do is under [known limits](#not-done-and-known-limits).
 
 ## Eval endpoints
 
@@ -119,7 +138,7 @@ The tests use a fake TMS that returns 500s and 429s and loses responses. No test
 - **One shared desk password.** The log says "desk", not which person.
 - **One process.** Rate limits and queues are in memory, so it cannot run as several copies yet.
 - **We do not know if a parcel was delivered.** "Rescued" means that the TMS booked a courier visit.
-- **Wording.** The Hindi, Tamil and Telugu text needs a native speaker's review.
+- **Wording.** A Telugu speaker checked the Telugu lines. The Hindi and Tamil text still needs a native speaker's review.
 
 ## Hosting
 
@@ -155,7 +174,7 @@ settings mean rules only.
 
 Message text is kept in our own database, because the desk needs it, and never in the logs.
 
-## How AI was used to build this
+## AI usage log: how AI was used to build this
 
 The code, tests and documents were written with Claude; every commit carries a `Co-Authored-By: Claude` line.
 What we checked it with: the test suite, both sets of conversations, separate review passes that had to reproduce
