@@ -4,6 +4,7 @@ import { decide, newState, type Conv, type State, type Decision } from '../src/e
 import { parseRules, hasPromiseWords, resolveDay } from '../src/understand.ts'
 import { LANGS } from '../src/lang.ts'
 import { merge } from '../src/llm.ts'
+import { ASKED, CLEAR, UNCLEAR, UNCLEAR_BLIND } from './replies.ts'
 
 const TUE_9AM = new Date('2026-12-22T03:30:00Z') // IST
 const FRI_9AM = new Date('2026-12-25T03:30:00Z')
@@ -403,10 +404,10 @@ describe('busy-until, by-a-slot, named days, reasons for refusing', () => {
     expect(run(['it was damaged'], { reason: 'CUSTOMER_NOT_REACHABLE' })[0].state.pending).toBeUndefined()
   })
   it('"no, flat 6" at confirmation changes only the flat number', () => {
-    const [d1, d2, d3] = run(['flat 5, Sai Residency, Kondapur, near Botanical Garden, 500084', 'no, flat 6', 'yes'], { reason: 'ADDRESS_ISSUE' })
+    const [d1, d2, d3] = run(['flat 5, Sai Residency, Kondapur, near Botanical Garden, 400084', 'no, flat 6', 'yes'], { reason: 'ADDRESS_ISSUE' })
     expect(d1.state.pending?.[0]).toMatchObject({ type: 'address', line1: 'flat 5, Sai Residency, Kondapur' })
     expect(d2.commit).toBeUndefined()
-    expect(d3.commit).toEqual([{ type: 'address', line1: 'flat 6, Sai Residency, Kondapur', landmark: 'Botanical Garden', city: 'Mumbai', pincode: '500084' }])
+    expect(d3.commit).toEqual([{ type: 'address', line1: 'flat 6, Sai Residency, Kondapur', landmark: 'Botanical Garden', city: 'Mumbai', pincode: '400084' }])
   })
 })
 
@@ -798,3 +799,70 @@ it('the longest message we read is parsed fast, whatever it repeats', () => {
     expect(ms, u).toBeLessThan(150) // about 30 on a laptop; the room is for a busy test machine
   }
 })
+
+describe('only a message that is nothing but a clear yes writes', () => {
+  const each = (lists: typeof CLEAR) => Object.entries(lists).flatMap(([asked, replies]) => replies.map((t) => [asked as keyof typeof ASKED, t] as const))
+  it.each([...each(UNCLEAR), ...each(UNCLEAR_BLIND)])('%s, not a clear yes: %s', (asked, t) => expect(run([ASKED[asked], t])[1].commit).toBeUndefined())
+  it.each(each(CLEAR))('%s, a clear yes: %s', (asked, t) => {
+    const type = { rto: 'rto', slot: 'reattempt', addr: 'address', pay: 'payment-mode' }[asked]
+    expect(run([ASKED[asked], t])[1].commit?.map((a) => a.type)).toEqual([type])
+  })
+  it('a new wish next to the yes word is acted on, not just asked again', () => {
+    expect(run(['cancel it', 'ok but deliver it tomorrow evening'])[1].state.pending).toEqual([{ type: 'reattempt', date: '2026-12-23', slot: 'evening' }])
+    expect(run(['tomorrow evening', 'ok but thursday'])[1].state.pending).toEqual([{ type: 'reattempt', date: '2026-12-24', slot: 'evening' }])
+    expect(run(['cancel it', 'ok wait'])[1].state.pending).toBeUndefined()
+  })
+})
+
+describe('after a booking or a return', () => {
+  const after = (t: string, done: 'reattempt' | 'rto') => {
+    const state = { ...newState(), done: [done], ...(done === 'reattempt' && { booked: { date: '2026-12-23', slot: 'evening' as const } }) }
+    return run([t], { state: state as State })[0]
+  }
+  it.each(['thanks', 'dhanyavaad', '🙏', 'what time will he come?'])('%s keeps the chat closed and repeats what is booked', (t) => {
+    expect(after(t, 'reattempt')).toMatchObject({ status: 'resolved', say: [{ key: 'already_booked' }] })
+    expect(after(t, 'rto')).toMatchObject({ status: 'resolved', say: [{ key: 'rto_already' }] })
+  })
+  it('another day is still a new question', () => expect(keys(after('thursday morning', 'reattempt'))).toEqual(['confirm']))
+})
+
+it('a late yes to a slot that has started is offered the next one, not booked', () => {
+  const [{ state }] = run(['today morning'], { now: new Date('2026-12-22T02:00:00Z') })
+  const [d] = run(['yes'], { state, now: TUE_5PM })
+  expect(d.commit).toBeUndefined()
+  expect(keys(d)).toEqual(['slot_passed', 'confirm'])
+})
+
+describe('an address in another city goes to the desk', () => {
+  it.each(['New address: Flat 4, MG Road, near City Mall, 560038', 'Flat 4, MG Road, Bangalore, near City Mall, 400021'])('%s', (t) => {
+    expect(run([t])[0]).toMatchObject({ status: 'needs_human', say: [{ key: 'not_allowed' }] })
+  })
+  it('a road named after a city is fine', () => expect(keys(run(['Flat 4, Pune Road, near City Mall, 400021'])[0])).toEqual(['confirm']))
+})
+
+describe('anger or a stop next to a request', () => {
+  it.each(['damn, I missed it. come tomorrow evening', 'worst service, deliver tomorrow evening', 'mera saala ghar pe hai, kal shaam ko de dena', 'idiots, come tomorrow evening'])('the request is served: %s', (t) => {
+    expect(run([t])[0].state.pending).toEqual([{ type: 'reattempt', date: '2026-12-23', slot: 'evening' }])
+  })
+  it('a question about a scam is not abuse', () => expect(run(['is this a scam?'])[0].status).toBeUndefined())
+  it.each([['Stop it, I want my order', 'ask_day_slot'], ['band karo ye natak, order bhejo', 'ask_day_slot'], ['stop messaging and deliver', 'ask_opt_out']])('%s -> %s', (t, key) => {
+    const [d] = run([t])
+    expect(d.commit).toBeUndefined()
+    expect(keys(d)).toEqual([key])
+  })
+  it('Telugu "aagandi" (wait) is not a stop; "aapandi" (stop) is', () => {
+    expect(run(['tomorrow evening', 'sare aagandi'])[1].commit).toBeUndefined()
+    expect(run(['aapandi'])[0].commit).toEqual([{ type: 'opt-out' }])
+  })
+})
+
+describe('dates that are not what they look like', () => {
+  it('a floor is not a date', () => expect(run(['tomorrow evening, 3rd floor'])[0].state.pending).toEqual([{ type: 'reattempt', date: '2026-12-23', slot: 'evening' }]))
+  it.each([['after wednesday, morning', '2026-12-24'], ['kal ke baad subah', '2026-12-24']])('%s is the day after: %s', (t, date) => {
+    expect(run([t])[0].state.pending).toEqual([{ type: 'reattempt', date, slot: 'morning' }])
+  })
+  it('"I was home yesterday" books nothing', () => expect(run(['kal shaam ko ghar pe tha, koi nahi aaya'])[0].state.pending).toBeUndefined())
+  it('a time after the landmark is not part of it', () => expect(parse('near church tomorrow evening', 'landmark')).toMatchObject({ address: { landmark: 'church' }, slot: 'evening', day: { days: 1 } }))
+})
+
+it('one English word does not make a Telugu message English', () => expect(parse('address marchali').language).toBe('te'))

@@ -2,7 +2,7 @@
 // Pure: no I/O, so every rule here is unit-testable. The model never decides; this file does.
 import { isDeepStrictEqual } from 'node:util'
 import { resolveDay, correctLine1, checkSlot, nearestValid, validSlots, validDays, istToday, SLOTS, type Parsed } from './understand.ts'
-import type { Slot, TemplateKey } from './lang.ts'
+import { CITY_PIN, type Slot, type TemplateKey } from './lang.ts'
 
 export type Address = { line1: string; landmark: string; city: string; pincode: string }
 export type Action =
@@ -38,7 +38,6 @@ export type Decision = { say: Say[]; state: State; commit?: Action[]; status?: S
 export type PincodeStatus = 'ok' | 'invalid' | 'not_serviceable'
 
 export const newState = (): State => ({ draft: {}, seq: 0, done: [] })
-const ALLOWED_NAME: Record<string, string> = { address: 'address_update', 'payment-mode': 'prepaid', reattempt: 'reattempt', rto: 'rto' }
 
 export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, now: Date): Decision {
   const st: State = structuredClone(c.state)
@@ -50,12 +49,14 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
 
   // Opt-out beats everything except abuse that never asked us to stop messaging ("stop wasting my time").
   // It is written at once, so an unclear one ("mat bhejo") or one only the model read is asked about first (ask_opt_out).
-  const stopYes = st.asked === 'opt_out' && (m.yes || m.maybeOptOut) && !m.guessed && !m.day && !m.slot && !m.wantIt && !m.abuse
+  const stopAnswer = st.asked === 'opt_out' && (m.yes || m.maybeOptOut) && !m.day && !m.slot && !m.wantIt && !m.abuse
+  const stopYes = stopAnswer && !m.guessed && (m.plainYes || m.maybeOptOut)
   if (stopYes || (m.optOut && (m.strongOptOut || !m.abuse))) {
     Object.assign(st, { pending: undefined, asked: undefined, draft: {} })
     return reply([{ key: 'done_optout' }], { commit: [{ type: 'opt-out' }], status: 'opted_out', outcome: 'opted_out' })
   }
-  if (m.abuse) {
+  // An insult next to something we can do ("idiots, come tomorrow evening"): do that.
+  if (m.abuse && !(m.day || m.slot || m.address.line1 || m.address.pincode || m.payOnline)) {
     Object.assign(st, { pending: undefined, asked: undefined, draft: {} })
     return reply([{ key: 'abuse' }], { status: 'closed', outcome: 'refused_abuse' })
   }
@@ -64,12 +65,12 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   const say: Say[] = m.discount ? [{ key: 'no_promise' }] : []
   // "Don't send" to a proposal is a no to it.
   const dont = Boolean(m.maybeOptOut && m.dontSend && st.pending)
-  if (!m.human && ((m.maybeOptOut && !dont) || (st.asked === 'opt_out' && m.guessed && m.yes))) return ask('opt_out', { key: 'ask_opt_out' })
+  if (!m.human && ((m.maybeOptOut && !dont) || stopAnswer)) return ask('opt_out', { key: 'ask_opt_out' })
   // It was already delivered, or they want an exchange: nothing we can write, the desk takes it.
   if (m.desk === 'received') { st.person ??= m.desk; return handOver() }
   if (m.desk) return notAllowed()
-  // "kal nahi" or "I'm not at home" while a proposal waits is a no.
-  const no = m.no || dont || Boolean((m.negatedTime || m.missed) && st.pending)
+  // "kal nahi", "I'm not at home" or "wait" while a proposal waits is a no.
+  const no = m.no || dont || Boolean((m.negatedTime || m.missed || m.hold) && st.pending)
   let wantIt = m.wantIt, refuse = m.refuse
 
   // An answer to numbered options ("2") becomes what that option stands for.
@@ -90,6 +91,8 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   if (a.pincode) { d.pincode = a.pincode; news = true }
   if (a.badPincode) { delete d.pincode; news = true }
   if (m.payOnline) { d.prepaid = true; news = true }
+  // A yes that comes too late: the slot has started or the day is over. The draft still has it, so it is checked again below.
+  if (m.plainYes && st.pending?.some((x) => x.type === 'reattempt' && checkSlot(x.date, x.slot, now) !== 'ok')) news = true
 
   // The customer does not want the order: confirm once, then return it. No arguing.
   // Judged on this message alone, so "cancel it" also works while another proposal waits.
@@ -120,9 +123,7 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   }
 
   if (!news) {
-    // A yes only the model read writes nothing (models took "maybe" and "I'll see" for a yes): ask for a plain one.
-    if (st.pending && m.yes && m.guessed) return stuck({ key: 'confirm_simple', vars: { summary: st.pending } })
-    if (st.pending && m.yes) {
+    if (st.pending && m.plainYes) {
       const commit = st.pending
       Object.assign(st, { pending: undefined, asked: undefined, draft: {}, seq: st.seq + 1 })
       return reply(say, { commit })
@@ -132,10 +133,13 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
       Object.assign(st, { pending: undefined, asked: undefined })
       return reply([...say, { key: 'ask_change' }])
     }
-    if (st.pending) return stuck({ key: 'confirm', vars: { summary: st.pending } })
-    // A yes, or "when will it come?", after a write: say what is already done instead of asking again.
-    if ((m.yes || wantIt) && st.done.includes('rto')) return reply([...say, { key: 'rto_already' }])
-    if ((m.yes || (wantIt && !m.missed)) && st.booked) return reply([...say, { key: 'already_booked', vars: st.booked }])
+    // A yes with something else in it ("yes but ..."), or one only the model read, writes nothing: ask for a plain one.
+    if (st.pending) return stuck({ key: m.yes ? 'confirm_simple' : 'confirm', vars: { summary: st.pending } })
+    // "Thanks", "ok" or "when will it come?" after a write: say what is done. There is nothing left to ask.
+    const settled: Partial<Decision> = st.person === undefined ? { status: 'resolved' } : {}
+    if (st.done.includes('rto')) return reply([...say, { key: 'rto_already' }], settled)
+    if (st.booked && !st.asked && !m.missed && !no) return reply([...say, { key: 'already_booked', vars: st.booked }], settled)
+    if (st.booked && !st.asked && no) return reply([...say, { key: 'ask_change' }], settled)
     if (wantIt || (m.yes && c.reason === 'CUSTOMER_REFUSED' && !st.done.length)) {
       if (st.asked === 'day' || st.asked === 'slot' || st.asked === 'choice_slot') return stuck(question()) // "anytime" again
       st.asked = 'day'
@@ -147,10 +151,16 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     return stuck({ key: 'off_topic' })
   }
 
+  if (st.done.includes('rto')) return reply([...say, { key: 'rto_already' }], st.person === undefined ? { status: 'resolved' } : {})
+
   // Address: validated locally, then by the TMS pincode endpoint (pincodeStatus, filled in by the caller).
   const wantsAddress = d.line1 !== undefined || d.landmark !== undefined || d.pincode !== undefined || a.badPincode
   if (wantsAddress) {
     if (!c.allowed.includes('address_update')) return notAllowed()
+    // We save the order's own city, so an address in another one goes to the desk.
+    const pin = (city: string) => CITY_PIN[city.trim().toLowerCase()]
+    const here = pin(c.city)
+    if (here && ((d.pincode && !d.pincode.startsWith(here)) || d.line1?.split(',').some((part) => (pin(part) ?? here) !== here))) return notAllowed()
     if (a.badPincode) return ask('pincode', { key: 'bad_pincode', vars: { pincode: a.badPincode } })
     if (a.pincode && m.pincodeStatus && m.pincodeStatus !== 'ok') {
       delete d.pincode
@@ -164,7 +174,6 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   // Re-attempt: needs a valid day and slot. Invalid ones are explained and replaced by the nearest valid option.
   if (d.date || d.slot) {
     if (!c.allowed.includes('reattempt')) return notAllowed()
-    if (st.done.includes('rto')) return reply([...say, { key: 'rto_already' }])
     if (!d.date) return ask('day', { key: 'ask_day' })
     const check = checkSlot(d.date, d.slot, now)
     if (check !== 'ok') {
@@ -197,12 +206,12 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   return propose(actions)
 
   function propose(actions: Action[]) {
-    // The same proposal again. With a yes the rules read ("yes return it", "haan wapas kar do") it is agreed. Without one
-    // it is not, however often it is said: we ask for a plain YES or NO, then the desk takes over. Only online payment
-    // asked for twice is agreed: nothing is paid until they use the link. The stored proposal is what we commit, so the
+    // The same proposal again. With a clear yes ("yes return it", "haan wapas kar do") it is agreed. Without one it is
+    // not, however often it is said: we ask for a plain YES or NO, then the desk takes over. Only online payment asked
+    // for twice is agreed: nothing is paid until they use the link. The stored proposal is what we commit, so the
     // payload hash in the idempotency key is the same as for a plain "yes" (jsonb changes the order of its keys).
     if (st.asked === 'confirm' && !moved && isDeepStrictEqual(st.pending, actions)) {
-      if (!no && !m.guessed && !m.human && (m.yes || actions.every((x) => x.type === 'payment-mode'))) {
+      if (!m.human && (m.plainYes || (!m.yes && !no && !m.guessed && actions.every((x) => x.type === 'payment-mode')))) {
         const commit = st.pending
         Object.assign(st, { pending: undefined, asked: undefined, draft: {}, seq: st.seq + 1 })
         return reply(say, { commit })
@@ -275,5 +284,3 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     return { key: `q_${c.reason}` as TemplateKey }
   }
 }
-
-export const allowedName = (type: Action['type']) => ALLOWED_NAME[type]

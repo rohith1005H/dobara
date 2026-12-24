@@ -2,14 +2,18 @@
 // engine.ts does. Also: masking for the LLM, IST dates, local address parsing, the output guard.
 import { LANGS, HINGLISH_MARKERS, ENGLISH_MARKERS, TAMIL_MARKERS, TELUGU_MARKERS, type Lang, type Slot } from './lang.ts'
 
-export type DayExpr =
+export type DayExpr = (
   | { kind: 'offset'; days: number }
   | { kind: 'weekday'; day: number } // 0 = Sunday
   | { kind: 'date'; month: number; date: number } // month 1-12
+) & { after?: boolean } // "after friday", "kal ke baad": the day after it
 export type AddressParts = { line1?: string; landmark?: string; pincode?: string; badPincode?: string }
 export type Parsed = {
   optOut: boolean; strongOptOut: boolean; abuse: boolean; discount: boolean
-  refuse: boolean; payOnline: boolean; wantIt: boolean; yes: boolean; no: boolean
+  refuse: boolean; payOnline: boolean; wantIt: boolean; no: boolean
+  yes: boolean // a yes word somewhere in the message ("ok wait", "yes but ..."): enough to ask again, never to write
+  plainYes: boolean // nothing but a yes (see onlyYes): the only thing that lets the engine write what it proposed
+  hold: boolean // "wait", "let me think"
   day?: DayExpr; slot?: Slot
   negatedTime?: boolean // "not tomorrow", "kal nahi": a day or slot was ruled out
   choice?: number // the whole message is one digit, an answer to numbered options
@@ -55,7 +59,8 @@ function union(pick: (w: W) => string[], packs = all) {
   return groups.length ? new RegExp(`${START}(?:${groups.map((g) => `(?:${g.words.join('|')})${g.stem ? '' : END}`).join('|')})`, 'giu') : /$^/gu
 }
 const R = {
-  yes: union((w) => w.yes), no: union((w) => w.no),
+  yes: union((w) => w.yes), no: union((w) => w.no), yesOrPolite: union((w) => [...w.yes, ...w.polite]), hold: union((w) => w.hold),
+  timeCue: union((w) => [...w.beforeCue, ...w.byCue, ...w.afterCue, ...w.atCue]), past: union((w) => w.past),
   optOutStrong: union((w) => w.optOutStrong), optOutWeak: union((w) => w.optOutWeak),
   msgNoun: union((w) => w.msgNoun), stopVerb: union((w) => w.stopVerb), notStop: union((w) => w.notStop),
   sendNeg: union((w) => w.sendNeg), dontDeliver: union((w) => [...w.sendNeg, ...w.comeNeg]), dayRef: union((w) => w.dayRef), dontReturn: union((w) => w.dontReturn), returnAsked: union((w) => w.returnAsked),
@@ -97,7 +102,7 @@ export function normalize(text: string) {
 // "Shanti" would become "shani" (Saturday) and "sakta" would become "sasta" (cheap). Known romanised words
 // are never changed: "chesta" (Telugu, "I'll do it") must not become "chetta" (rubbish). "mangal" (Tuesday) is left
 // out too: "manga", "mangai" and "mangao" are everyday forms of "ordered". The long "mangalvaar" is still matched.
-const VOCAB = [...new Set(all.flatMap((l) => Object.values(l.words).flat(2) as string[])
+const VOCAB = [...new Set(all.flatMap(({ words: { polite, hold, ...words } }) => Object.values(words).flat(2) as string[])
   .filter((s) => /^[a-z]{6,}$/.test(s) && s !== 'mangal'))]
 const KNOWN = new Set([...HINGLISH_MARKERS, ...TAMIL_MARKERS, ...TELUGU_MARKERS, ...ENGLISH_MARKERS])
 function distance(a: string, b: string) { // Damerau-Levenshtein (optimal string alignment)
@@ -137,7 +142,8 @@ export function addDays(date: string, n: number) { return new Date(Date.parse(da
 export function weekday(date: string) { return new Date(date).getUTCDay() }
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86_400_000)
 
-export function resolveDay(e: DayExpr, now: Date): string {
+export function resolveDay({ after, ...e }: DayExpr, now: Date): string {
+  if (after) return addDays(resolveDay(e, now), 1)
   const today = istToday(now)
   if (e.kind === 'offset') return addDays(today, e.days)
   if (e.kind === 'weekday') return addDays(today, (e.day - weekday(today) + 7) % 7)
@@ -205,7 +211,8 @@ const DAY_RE: [RegExp, (m: RegExpExecArray) => DayExpr | undefined][] = [
   [new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?(${MONTH_ALT})`, 'giu'), (m) => dateOf(m[1], monthIndex(m[2]))],
   [new RegExp(`(?<![\\p{L}])(${MONTH_ALT})\\.?\\s*(\\d{1,2})(?!\\d)`, 'giu'), (m) => dateOf(m[2], monthIndex(m[1]))],
   [/(?<![\d/.-])(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?(?![\d/.-])/g, (m) => dateOf(m[1], Number(m[2]))],
-  [new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|\\s*(?:${DATE_WORD}))(?![\\p{L}\\p{M}])`, 'giu'), (m) => dateOf(m[1], 0)],
+  // Not "3rd floor", "2nd cross" or "3rd time".
+  [new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|\\s*(?:${DATE_WORD}))(?![\\p{L}\\p{M}]|\\s*(?:floor|cross|main|street|lane|block|phase|stage|sector|avenue|building|gate|time|attempt|manzil)\\b)`, 'giu'), (m) => dateOf(m[1], 0)],
   // Named days: "christmas" = 25 Dec, "naya saal" = 1 Jan.
   ...[...new Set(all.flatMap((l) => Object.keys(l.words.holidays)))].map((md) => [union((w) => w.holidays[md] ?? []),
     () => ({ kind: 'date', month: Number(md.slice(0, 2)), date: Number(md.slice(3)) })] as [RegExp, () => DayExpr]),
@@ -235,6 +242,8 @@ const CUE = {
   preAfter: atEnd(union((w) => w.afterCue, cueFirst)), preAt: atEnd(union((w) => w.atCue, cueFirst)),
   postBefore: union((w) => w.beforeCue, cueAfter), postBy: union((w) => w.byCue, cueAfter), postAfter: union((w) => w.afterCue, cueAfter),
 }
+// "Friday ke baad", "நாளைக்கு அப்புறம்": right behind the day. "Kal baad mein" is "tomorrow, later".
+const AFTER_DAY = new RegExp(`^[\\p{L}\\p{M}]*\\s*(?:${CUE.postAfter.source})(?!\\s+(?:me|mein|में)(?![\\p{L}\\p{M}]))`, 'iu')
 const pmIfSmall = (h: number) => (h >= 1 && h <= 7 ? h + 12 : h) // nobody books a 5 am delivery
 function hourSlot(h: number): Slot | undefined {
   if (h >= 7 && h < 12) return 'morning'
@@ -329,8 +338,12 @@ function spellHours(text: string) {
 // "Don't send / don't come" rules out the time it stands next to ("kal mat bhejna", "don't send in the morning"), or the
 // last one before it when it says nothing else ("kal bahar hoon, mat bhejna"). `refs` ("that day") can only be ruled out.
 function scanTime(text: string, now: Date, missed: Mention<null>[] = []) {
-  const days = longest(DAY_RE.flatMap(([re, f]) => mentions(text, re, f)))
   const slots = longest(slotMentions(text))
+  // "after friday", "friday ke baad". Not "2 din ke baad" (the count has it already), nor "till 6 in office, repu tarvata" (after 6).
+  const isAfter = (m: Mention<DayExpr>) => CUE.preAfter.test(text.slice(0, m.start))
+    || (AFTER_DAY.test(text.slice(m.end)) && !(m.value.kind === 'offset' && /\d/.test(text[m.start])) && !slots.some((x) => x.end <= m.start))
+  const days = longest(DAY_RE.flatMap(([re, f]) => mentions(text, re, f)))
+    .map((m) => (isAfter(m) ? { ...m, value: { ...m.value, after: true } } : m))
   const refs = mentions(text, R.dayRef, () => null)
   const both = longest<DayExpr | Slot | null>([...days, ...slots, ...refs])
   const donts = mentions(text, R.dontDeliver, () => null).filter((x) => !has(R.msgNoun, clauseAt(text, x.start)))
@@ -364,9 +377,9 @@ function scanTime(text: string, now: Date, missed: Mention<null>[] = []) {
   let day = kept(days)
   if (day?.kind === 'date' && day.month === 0) {
     const [, m, d] = istToday(now).split('-').map(Number)
-    day = { kind: 'date', month: day.date >= d ? m : (m % 12) + 1, date: day.date }
+    day = { ...day, month: day.date >= d ? m : (m % 12) + 1 }
   }
-  return { day, slot: kept(slots), negSpans, mentioned: both.length > 0, donts }
+  return { day, slot: kept(slots), negSpans, mentioned: both.length > 0, donts, spans: [...days, ...slots] }
 }
 // True when a clause says "don't send it" and nothing more: "don't send the same boy" is about something else.
 const FILLER = /^(?:it|us|me|so|then|to|toh|abhi|isliye|please|pls|plz|kindly|na|ji|andi|అండి|దయచేసి|अभी|इसलिए|तो|कृपया|தயவுசெய்து|the|my|this|that|any ?more|ye|yeh|ab|mera|मेरा|यह|ये|अब|இந்த|என்|ఈ|నా)$/iu
@@ -374,6 +387,23 @@ function saysOnly(text: string, x: { start: number; end: number }) {
   const head = text.slice(0, x.start).split(CLAUSE).at(-1)!
   const tail = text.slice(x.end).replace(/^[\p{L}\p{M}]+/u, '').split(CLAUSE)[0] // a stem's ending first
   return `${head} ${tail}`.split(/\s+/).filter(Boolean).every((w) => FILLER.test(w) || has(R.orderNoun, w))
+}
+
+// A clear yes: every word is a yes, a polite word, or something we have read as a fact (the address, the day and slot,
+// "cancel it", "bring it"); the engine compares those facts with what it proposed. One word more ("ok wait", "not sure",
+// "yes but ...") or a question mark, and it is not clear. Tamil and Telugu also ask by ending a word in "aa" ("சரிதானா").
+function onlyYes(text: string, spans: { start: number; end: number }[]) {
+  const cut = (re: RegExp, s: string) => s.replace(re, (m) => ' '.repeat(m.length)).replace(/(?<= )(?:(?![\u0BBE\u0C3E])\p{M})+/gu, (m) => ' '.repeat(m.length))
+  let t = text
+  for (const { start, end } of spans) {
+    const ending = /^[\u0B80-\u0C7F]{1,5}(?<![\u0BBE\u0C3E])(?![\p{L}\p{M}])/u.exec(text.slice(end))?.[0].length ?? 0 // "நாளைக்கு"
+    t = t.slice(0, start) + ' '.repeat(end + ending - start) + t.slice(end + ending)
+  }
+  if (spans.length) t = cut(R.timeCue, t)
+  // Twice below: an ending like "ங்க" only stands alone once the word in front of it is gone.
+  const facts = cut(R.payOnline, cut(R.wantIt, cut(R.refuse, t)))
+  const parcel = (w: string) => facts !== t && (FILLER.test(w) || has(R.orderNoun, w)) // "cancel my order", "bring the parcel"
+  return cut(R.yesOrPolite, cut(R.yesOrPolite, facts)).split(/\s+/).every((w) => !/[\p{L}\p{N}\p{Extended_Pictographic}?\u0BBE\u0C3E]/u.test(w) || parcel(w.replace(/[.,!]+$/, '')))
 }
 
 // --- address --------------------------------------------------------------------------
@@ -422,7 +452,9 @@ export function parseAddress(text: string, city: string, asked?: string): { part
   const before = context ? R.nearBefore.exec(rest) : null
   if (before) {
     const after = rest.slice(before.index + before[0].length)
-    const name = after.split(/[,.।\n]| and | aur | pin| deliver/i)[0]
+    let name = after.split(/[,.।\n]| and | aur | pin| deliver/i)[0]
+    const time = name.search(TIME_WORDS) // "near church tomorrow evening": the time at the end is not part of the name
+    if (time > 0 && !blankAll(new RegExp(TIME_WORDS.source, 'giu'), name.slice(time)).trim()) name = name.slice(0, time)
     lm = { start: before.index, end: before.index + before[0].length + name.length, name }
   } else if (context) {
     R.nearAfter.lastIndex = 0
@@ -513,17 +545,16 @@ TIME_WORDS = new RegExp([...SLOT_RE, ...DAY_RE.slice(0, 12)].map(([re]) => re.so
 // dontSend: "don't send" alone, which can mean the parcel; `aboutParcel` says the message names a day or a reason. "don't stop" and "band mat karo" are removed first, and
 // "bus stop" has no messaging word, so neither opts out. Weak ("leave me alone"): opt out unless abusive.
 const POLITE = new Set(['please', 'pls', 'plz', 'kindly', 'now', 'sir', 'madam', 'bhai', 'ji', 'yaar', 'just', 'andi', 'అండి'])
-function optOutLevel(text: string, aboutParcel: boolean, service: boolean, wants: boolean): 'strong' | 'weak' | 'maybe' | 'dontSend' | undefined {
+function optOutLevel(text: string, aboutParcel: boolean, service: boolean, wants: boolean, wantsOrder: boolean): 'strong' | 'weak' | 'maybe' | 'dontSend' | undefined {
   const t = blankAll(R.notStop, text)
   const isStop = (s: string) => {
     const rest = (s.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? []).filter((w) => !POLITE.has(w))
     return rest.length > 0 && rest.every((w) => w === 'stop' || w === 'ஸ்டாப்' || w === 'स्टॉप')
   }
-  if (isStop(t) || has(R.optOutStrong, t)) return 'strong'
-  for (const clause of t.split(CLAUSE)) {
-    if (has(R.msgNoun, clause) && has(R.stopVerb, clause)) return 'strong'
-    if (has(R.sendNeg, clause) && has(R.msgNoun, clause)) return 'strong'
-  }
+  if (isStop(t)) return 'strong'
+  if (isStop(blankAll(R.yes, t))) return 'maybe' // "ok stop": the messages, or what we proposed?
+  const strong = has(R.optOutStrong, t) || t.split(CLAUSE).some((c) => has(R.msgNoun, c) && (has(R.stopVerb, c) || has(R.sendNeg, c)))
+  if (strong) return wantsOrder ? 'maybe' : 'strong' // "stop messaging and deliver"
   // "STOP, come tomorrow evening" and "cancel it. stop" ask for two things: we ask which.
   if (t.split(CLAUSE).flatMap((c) => c.split(/\s[-–—]+\s/)).some(isStop)) return wants ? 'maybe' : 'strong'
   if (has(R.optOutWeak, t)) return service ? undefined : 'weak' // "stop it at the gate, leave with security tomorrow" is an instruction
@@ -558,8 +589,9 @@ export function detectLanguage(text: string): Lang | null {
   const count = (set: Set<string>) => words.filter((w) => set.has(w)).length
   const h = count(HINGLISH_MARKERS), e = count(ENGLISH_MARKERS), t = count(TAMIL_MARKERS), te = count(TELUGU_MARKERS)
   // Romanised Tamil and Telugu: a tie between them says nothing, so the chat keeps its language.
-  if (t > h && t > e && t > te) return 'ta'
-  if (te > h && te > e && te > t) return 'te'
+  // One English word does not make it English: "address marchali".
+  if (t > h && t >= e && t > te) return 'ta'
+  if (te > h && te >= e && te > t) return 'te'
   if (t && t === te) return null
   if (h > e) return 'hinglish'
   if (e > 0 && e >= h) return 'en'
@@ -581,7 +613,7 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   // Dates and slots are read outside the address, so "Sector 21" or "12/4 MG Road" is not a date.
   const acts = blankAll(R.returnAsked, blankAll(R.dontReturn, text))
   const outside = span ? acts.slice(0, span[0]) + ' '.repeat(span[1] - span[0]) + acts.slice(span[1]) : acts
-  const time = scanTime(spellHours(blankAll(R.missed, outside)), ctx.now, mentions(outside, R.missed, () => null))
+  const time = scanTime(spellHours(blankAll(R.missed, outside)), ctx.now, mentions(outside, R.missed, () => null).concat(mentions(outside, R.past, () => null)))
   // "நாளை வேண்டாம்" (not tomorrow) and "kal nahi" rule out a day; they are not a refusal or a "no".
   let intents = blankAll(R.missed, acts)
   for (const [s, e] of time.negSpans) intents = intents.slice(0, Math.max(0, s)) + ' '.repeat(Math.min(e, text.length) - Math.max(0, s)) + intents.slice(Math.min(e, text.length))
@@ -599,8 +631,10 @@ export function parseRules(raw: string, ctx: Context): Parsed {
   const wantIt = !refuse && asks && (keeps || missed || anyDay || !has(R.unsure, text)) // "kya chahiye?" is a question, not "I want it"
   const refuseReason = !keeps && has(R.refuseReason, text) // "it was late but I never refused it" gives no reason for a return
   const service = Boolean(time.day || time.slot || address.line1 || address.landmark || address.pincode || payOnline || wantIt || has(R.dropOff, text))
-  const level = optOutLevel(acts, time.mentioned || reason || refuse || refuseReason, service, service || refuse || Boolean(asksFor))
+  const level = optOutLevel(acts, time.mentioned || reason || refuse || refuseReason, service, service || refuse || Boolean(asksFor),
+    !refuse && has(R.wantIt, blankAll(R.dontDeliver, acts)))
   const no = !((keeps || missed) && !refuse) && has(R.no, intents) // "no, don't cancel" is no "no" to the order
+  const yes = !no && has(R.yes, blankAll(R.unsure, intents)) // "not sure" is no yes
   const digit = /^\W*(?:option\s*)?([1-9])\W*$/iu.exec(text)
   return {
     strongOptOut: level === 'strong',
@@ -616,7 +650,9 @@ export function parseRules(raw: string, ctx: Context): Parsed {
     missed,
     desk: has(R.received, text) ? 'received' : !refuse && has(R.exchange, text) ? 'exchange' : undefined,
     human: asksFor === 'strong' || (asksFor === 'weak' && !service),
-    yes: !no && has(R.yes, intents),
+    yes,
+    plainYes: yes && !keeps && !missed && !time.negSpans.length && onlyYes(text, [...time.spans, ...(span ? [{ start: span[0], end: span[1] }] : [])]),
+    hold: has(R.hold, text),
     no,
     day: time.day,
     slot: time.slot,

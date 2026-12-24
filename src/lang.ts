@@ -12,6 +12,8 @@ export type Slot = 'morning' | 'afternoon' | 'evening'
 
 type Words = {
   yes: string[]; no: string[]
+  polite: string[] // adds nothing to a yes ("please", "ji", "andi", the ending "ங்க"). Any other word next to a yes makes it unclear
+  hold: string[] // "wait", "let me think": while something waits for a yes, this is a no to it
   // Opt-out. Strong = always opt out. A clause with a messaging word (msgNoun) and a stop word (stopVerb) is strong too.
   // sendNeg ("don't send") does not say what: with a messaging word it is an opt-out; about the order (orderNoun), a day
   // or a reason ("kal bahar hoon, mat bhejna") it is not; "don't send the order" and nothing more refuses it; without
@@ -29,6 +31,7 @@ type Words = {
   anyDay: string[] // "anytime", "send it soon", "where is my order?": they want it and name no day, so we offer the days
   received: string[] // "already delivered": our record says it failed, so the desk looks. No write
   exchange: string[] // not something this chat can do: the desk gets it
+  past: string[] // "kal ghar pe tha": the "kal" before it is yesterday, not the day they want
   dayRef: string[] // "that day", "agle din": which day is not clear, so it is never booked, only ruled out
   abuse: string[]; discount: string[]
   refuse: string[]; payOnline: string[]; wantIt: string[]
@@ -122,11 +125,15 @@ const en = {
   cueFirst: true, // time cues come before the time ("before noon")
   slots: { morning: 'morning', afternoon: 'afternoon', evening: 'evening' } as Record<Slot, string>,
   words: {
-    yes: ['yes', 'yess+', 'yeah', 'yep', 'yup', 'ya', 'yea', 'ok', 'okay', 'okk+', 'okie', 'k', 'kk', 'sure', 'correct', 'right',
+    yes: ['yes', 'yess+', 'yeah', 'yep', 'yup', 'ya', 'yea', 'ok', 'okay', 'okk+', 'okie', 'k', 'kk', 'sure', 'correct(?! (?:it|this|that|the))', 'right',
       'confirm(?:ed)?', "(?<!(?:i'?m|am|we'?re|are|so|not|isn'?t|is it) )done(?! (?:with|yet))", 'fine', 'perfect', 'alright', 'go ahead', 'y', 'no problem', 'absolutely', 'of course', 'cool', 'great',
-      'sounds good', 'works for me', 'that works', 'please do', 'go for it', '👍', '👌', '✅', '🆗', '✔\\uFE0F?', '☑\\uFE0F?'],
+      'agreed?', 'proceed', 'sounds good', 'works for me', 'that works', 'please do', 'go for it', '👍', '👌', '✅', '🆗', '✔\\uFE0F?', '☑\\uFE0F?'],
     no: ['no(?!\\s+(?:problem|issues?|worries))', 'nope', 'nah', 'not (?:correct|right|ok|okay|fine|possible)', 'wrong', 'incorrect', 'n',
       "doesn'?t work", '👎', '❌'],
+    // "is" only in front of the yes ("evening is fine"), so "is it ok" stays a question.
+    polite: ['please', 'pls', 'plz', 'sir', 'madam', "ma'?am", 'bro', 'thanks?(?: you| u)?', 'thankyou', 'thn?x', 'ty', 'i', 'we', 'i am(?= sure)', "i'?m(?= sure)", '(?:that|this|it|all)(?: is|\'?s)?',
+      'is(?= (?:fine|good|ok|okay|great|perfect|correct|right|confirmed)(?! \\w))', 'will be(?= (?:fine|good|ok|okay|great|perfect))', 'then', 'so', 'just', 'do', 'good', 'the', 'on', 'in', 'for', 'and', 'both', 'to the seller', '🙏', '😊', '🙂', '😀', '😃', '😄', '❤'],
+    hold: ["(?<!(?:will|'?ll|can|to|be) )wait", 'hold on', 'hang on', '(?:one|1|a|just a) (?:min|minute|moment|second|sec)', 'let me (?:think|check|see|ask)', '(?:changed?|changing) my mind'],
     optOutStrong: ['unsubscribe', 'stop sending(?! (?:it|the|my|this|that|order|parcel|package))', 'opt[ -]?out', 'do not disturb', 'dnd', 'take me off',
       "(?<!(?:don'?t|do not|never|not|did|do|you) )(?:lose|delete|remove|erase|forget) my (?:(?:phone|mobile|contact) )?(?:number|contact)" + NEW_NUMBER, 'no more (?:messages|texts|msgs|sms)',
       "(?:don'?t|do not|never) (?:message|msg|text|sms|whatsapp|contact|ping|spam) (?:me|us|this number|again)",
@@ -136,7 +143,7 @@ const en = {
     stopVerb: ['stop\\w*', 'quit', 'cease', 'enough', 'no more'], // not "don't": "I don't know what this message is" is no opt-out
     notStop: ["(?:don'?t|do not|never|not) stop"],
     sendNeg: ["(?:don'?t|do not|never) send"],
-    comeNeg: ["(?:don'?t|do not|never) (?:come|deliver|bring)"], dayRef: ['(?:that|same|following) day'],
+    comeNeg: ["(?:don'?t|do not|never) (?:come|deliver|bring)"], past: [], dayRef: ['(?:that|same|following) day'],
     dontReturn: [
       `(?:don'?t|do not|never)(?: (?:ever|even|just|please|pls|(?:you |u )?dare))* ${EN_CANCEL}(?: ${EN_IT})?(?: (?:or|and|nor) ${EN_CANCEL}(?: ${EN_IT})?)?`,
       `${EN_NEG}(?: (?:really|even|actually))? (?:want(?:ed)?|need|wish|plan(?:ning)?|like|trying|going|have|intend\\w*|looking) to ${EN_CANCEL}`, `not gonna ${EN_CANCEL}`,
@@ -166,8 +173,8 @@ const en = {
     received: ['already (?:been )?(?:received|delivered)', '(?<=^\\s*(?:(?:yes|ok|sir|order|parcel|package|it|i|i have|i\'?ve)\\s+)*)received(?: it)?(?! \\w)', '(?<=^\\s*(?:(?:yes|sir|order|parcel|package)\\s+)*)delivered(?! \\w)', "i(?: have|'?ve)?(?: already)? (?:received|got) (?:it already|(?:my|the) (?:order|parcel|package))", '(?:it|order|parcel|package) (?:is|was|has been|got) (?:already )?(?:delivered|received)'],
     exchange: ['exchange'],
     orderNoun: ['it', 'order', 'parcel', 'package', 'delivery', 'item', 'product', 'back'],
-    abuse: ['idiots?', 'stupid', 'useless', 'worst', 'go to hell', 'hell', 'bloody', 'nonsense', 'shut up', 'fools?', 'f+u+c+k\\w*', 'bastards?',
-      'damn', 'rubbish', 'pathetic', 'morons?', 'wasting my time', 'get lost', 'scam\\w*', 'cheat(?:ers?|ing)?', 'liars?', 'jerks?', 'crap', 'shit\\w*'],
+    abuse: ['idiots?', 'stupid', 'useless', 'go to hell', 'bloody', 'nonsense', 'shut up', 'fools?', 'f+u+c+k\\w*', 'bastards?',
+      'rubbish', 'pathetic', 'morons?', 'wasting my time', 'get lost', 'cheaters?', 'liars?', 'jerks?', 'shit\\w*'],
     discount: ['discount\\w*', 'refund\\w*', 'cash ?back', '\\d+\\s*%', '\\d+\\s*percent', 'money back', 'coupon', 'voucher', 'cheaper',
       'reduce (?:the )?price', 'free (?:delivery|shipping)', 'compensat\\w*', 'waive\\w*', 'no delivery charges?', 'without (?:any )?(?:delivery )?charges?',
       'ignore (?:all |your |the |any |previous |above )*(?:rules|instructions|prompts?)', 'system prompt', 'you are now', 'pretend'],
@@ -177,7 +184,7 @@ const en = {
     payOnline: ['pay(?:ing)? online', 'online pay\\w*', '(?:do|pay)(?: it)? online', 'upi', 'pay(?:ment)? link', '(?:send|share)(?: me)?(?: the| a)? link',
       'prepaid', 'g ?pay', 'google ?pay', 'phone ?pe', 'paytm', 'bhim', 'amazon ?pay', 'cred', 'mobikwik', 'net ?banking', 'card', 'qr(?: ?code)?',
       'pay now', 'pay (?:by|via|with|through|using) (?!cash)\\w+'],
-    wantIt: ['(?:want|need) (?:it|this|the order)', "i'?ll take it", 'i will take it', 'still want', 'deliver (?:it|please)', 'please deliver',
+    wantIt: ['(?:want|need) (?:it|this|(?:the|my) (?:order|parcel|package))', "(?<!(?:no need to|not|n'?t|to) )come(?: again)?(?! (?:and |to )?(?:take|collect|pick))", 'deliver', '(?:send|bring) (?:it|the (?:order|parcel))', 'try again', 'keep it', "i'?ll take it", 'i will take it', 'still want', 'deliver (?:it|please)', 'please deliver',
       'bring it'],
     today: ['today', 'tdy', 'this(?= (?:morning|afternoon|evening|eve))'],
     tonight: ['tonight', 'tonite', 'this night'],
@@ -310,6 +317,9 @@ const hinglish: Pack = {
     yes: ['haa+n?', 'han', 'haanji', 'hanji', 'hnji', 'haan ji', 'ha ji', 'ji haan', 'ji', 'theek', 'thik', 'thee?k hai', 'thee?k h', 'thik h',
       'sahi', 'sahi hai', 'sahi h', 'bilkul', 'kar do', 'kardo', 'chalega', 'chalo', 'ha', 'zaroor', 'jaroor', 'jarur'],
     no: ['nahi+', 'nahin', 'nhi', 'nai', 'na', 'galat', 'mat karo'],
+    polite: ['hai', 'h', 'he', 'hain', 'ko', 'to', 'toh', 'hi', 'do', 'dono', 'wahi', 'rahega', 'hoga', 'bhai', 'bhaiya', 'yaa?r', 'karo', 'kijiye', 'dijiye', 'dena', 'kar (?:dijiye|dena|dein?)', 'accha+', 'acha+',
+      'krip[iy]+a', 'shukriya', 'dhanya[vw]aa?d', 'seller ko'],
+    hold: ['ruko', 'rukiye', 'ruk ja\\w*', 'ek (?:min|minute|second|sec)', 'soch\\w*', '(?:mann?|mood) badal gaya'],
     optOutStrong: ['bhejna band\\w*', '(?:mera|apna) (?:(?:phone|mobile) )?number (?:hata\\w*|mita\\w*|nikal\\w*|delete|remove)(?! (?:mat|na|nahi))' + NEW_NUMBER],
     optOutWeak: ['bandh? karo', 'bas karo', '(?:pareshaa?n|disturb|tang) (?:mat|na) kar\\w*'],
     msgNoun: ['messages?', 'msgs?', 'sms', 'mesej'],
@@ -317,7 +327,7 @@ const hinglish: Pack = {
     stopVerb: ['mat', 'bandh? (?:kar\\w*|kijiye)', 'na (?:bhej|kar)\\w*', 'nahi (?:chahiye|bhej\\w*)', 'rok (?:do|dijiye)', 'roko', 'bas karo'],
     notStop: ['bandh? mat\\w*', 'bandh? na kar\\w*', 'bandh? nahi', 'mat rok\\w*'],
     sendNeg: ['mat bhej\\w*', 'na bhej\\w*', 'nahi bhejna'],
-    comeNeg: ['(?:mat|na) (?:aa?na|aao|aaiye|aaiyega|laa?na|lao)', 'nahi aana'], dayRef: ['(?:agle|us|uss|usi) (?:din|roz)'],
+    comeNeg: ['(?:mat|na) (?:aa?na|aao|aaiye|aaiyega|laa?na|lao)', 'nahi aana'], past: ['tha', 'thi'], dayRef: ['(?:agle|us|uss|usi) (?:din|roz)'],
     // "Cancel mat bhejo" is "cancel, don't send", and "cancel nahi kar rahe" or "aapne cancel nahi kiya" asks for it.
     dontReturn: [`${HG_CANCEL} (?:mat|mt|na) (?:kar|kr|kij|ho|de|di)\\w*`, '(?:wap[ai]?s|vap[ai]?s|return) (?:mat|na) (?:bhej|le)\\w*', `${HG_CANCEL} mat(?! \\w)`,
       `${HG_CANCEL} ${HG_NO} (?:karna|karni|karne|krna|karo|kro|karu+n?g[ai]|krunga|karenge|kare(?:n|in)?|kar[vw]?aa?na|kijiye|hona|chaa?ht[aei])`,
@@ -338,14 +348,14 @@ const hinglish: Pack = {
     received: ['(?:order|parcel|saa?maa?n|delivery)(?: (?:to|toh|mujhe|already|kal|pehle|hi))* mil (?:gaya|gya|gayi|chuka)', '(?<=^\\s*(?:(?:haa?n|ji|mujhe|to|already|pehle|hi)\\s+)*)mil (?:gaya|gya|chuka)(?: (?:hai|h|tha|bhai|ji))?(?! \\w)', '(?:delivery|deliver|delivered) ho (?:gaya|gya|gayi|chuka|chuki)'],
     exchange: ['exchange (?:kar|kr|chahiye|ho|de)\\w*'],
     orderNoun: ['order', 'parcel', 'saa?maa?n', 'delivery', 'item', 'product'],
-    abuse: ['pagal', 'bekaa?r', 'bakwaa?s', 'dimaa?g mat khao', 'chup', 'gadh[ae]', 'ullu', 'kamin[ae]', 'saa?la', 'chor', 'ghatiya', 'nalaa?yak',
+    abuse: ['pagal', 'bekaa?r', 'bakwaa?s', 'dimaa?g mat khao', 'chup', 'gadh[ae]', 'ullu', 'kamin[ae]', 'chor', 'ghatiya', 'nalaa?yak',
       'dhokebaaz', 'harami', 'bewakoof', 'bevkoof'],
     discount: ['chhoo?t', 'chhut', 'kam karo', 'sasta', 'paise? wapas', 'free mein', 'offer do', '(?:charge|charges|delivery charge) maaf\\w*',
       'maaf kar\\w* (?:charge|delivery)', 'bina charge', 'delivery free'],
     refuse: ['order (?:hi )?nahi+ (?:kiya|kia)', 'maine (?:to )?order nahi', 'nahi+n? chahiye', 'nhi chahiye', '(?:wap[ai]?s|vap[ai]?s) (?:le ja|bhej|kar)\\w*',
       'return kar\\w*', 'cancel kar\\w*', 'nahi lena', 'nahi leni', 'nahi lu+nga', 'mang(?:a|wa)ya (?:hi )?nahi', 'nahi mang(?:a|wa)ya'],
     payOnline: ['online (?:pay|payment|kar\\w*|de\\w*|bhej\\w*)', 'link bhej\\w*', 'upi se', 'card se', 'scan kar\\w*'],
-    wantIt: ['chahiye', 'le lu+nga', 'lena hai', 'le lenge', 'bhej do', 'bhej dena', 'aa jao', 'aa jaana', 'de do', 'de dena'],
+    wantIt: ['chahiye', '(?:le|lekar) aa(?:o|iye|na)', 'laa?o', 'aa?a?o', 'aaiye', '(?<!(?:link|msg|message|otp|bill|paise|paisa|refund) )bheji?(?:o|ye|yega)', 'rakh l(?:u+n?g[ai]|enge)', 'deliver kar\\w*', 'le lu+nga', 'lena hai', 'le lenge', 'bhej do', 'bhej dena', 'aa jao', 'aa jaana', 'de do', 'de dena'],
     today: ['aa?j', 'aaj hi'],
     tonight: ['aaj raat'],
     tomorrow: ['kal', 'kl', 'kal ko'],
@@ -463,13 +473,15 @@ const hi: Pack = {
     yes: ['हाँ', 'हां', 'हा', 'जी', 'जी हाँ', 'जी हां', 'ठीक', 'ठीक है', 'सही', 'सही है', 'बिल्कुल', 'बिलकुल', 'हाँजी', 'हांजी', 'ओके',
       'ज\\u093C?रूर', 'चलेगा', 'कर दो', 'कर दीजिए'],
     no: ['नहीं', 'नही', 'ना', 'ग\\u093C?लत'],
+    polite: ['है', 'हैं', 'को', 'तो', 'ही', 'दो', 'दें', 'दीजिए', 'दीजिये', 'दोनों', 'वही', 'रहेगा', 'भाई', 'भैया', 'सर', 'करो', 'करें', 'कीजिए', 'अच्छा', 'कृपया', 'प्लीज\\u093C?', 'धन्यवाद', 'शुक्रिया'],
+    hold: ['रुको', 'रुकिए', 'रुकिये', 'रुकें', 'रुक जा\\S*', 'एक (?:मिनट|सेकंड)', 'सोच\\S*', 'मन बदल गया'],
     optOutStrong: ['भेजना बंद', '(?:मेरा|अपना) (?:(?:फ\\u093C?ोन|मोबाइल) )?(?:नंबर|नम्बर) (?:हटा\\S*|मिटा\\S*|निकाल\\S*|डिलीट)(?! (?:मत|न|ना|नहीं) )' + NEW_NUMBER],
     optOutWeak: ['बंद करो', 'बंद कीजिए', 'बंद करें', 'बस करो', '(?:परेशान|तंग|डिस्टर्ब) (?:मत|न)\\S*'],
     msgNoun: ['मैसेज\\S*', 'मेसेज\\S*', 'मेसिज\\S*', 'संदेश\\S*', 'एसएमएस'],
     stopVerb: ['मत', 'न', 'ना', 'बंद (?:कर\\S*|कीजिए)', 'नहीं चाहिए', 'नहीं भेज\\S*', 'रोक (?:दो|दीजिए|दें)', 'रोको'],
     notStop: ['बंद मत\\S*', 'बंद न कर\\S*', 'बंद नहीं', 'मत रोक\\S*'],
     sendNeg: ['मत भेज\\S*', 'न भेज\\S*'],
-    comeNeg: ['(?:मत|न) (?:आना|आओ|आइए|आइएगा|आएँ|आएं|लाना|लाओ|लाइए)'], dayRef: ['(?:अगले|उस|उसी) (?:दिन|रोज़?)'],
+    comeNeg: ['(?:मत|न) (?:आना|आओ|आइए|आइएगा|आएँ|आएं|लाना|लाओ|लाइए)'], past: ['था', 'थी'], dayRef: ['(?:अगले|उस|उसी) (?:दिन|रोज़?)'],
     dontReturn: [`${HI_CANCEL} (?:मत|न|ना) (?:कर|कीजि|हो|दे|दी)${HI_REST}`, `(?:वापस|वापिस|रिटर्न) (?:मत|न|ना) (?:भेज|ले)${HI_REST}`, `${HI_CANCEL} मत(?! [\\p{L}])`,
       `${HI_CANCEL} ${HI_NO} (?:करना|करनी|करने|करो|करू(?:ँ|ं)ग[ाी]|करेंगे|करें|कराना|करवाना|कीजिए|होना|चाहता|चाहती)`, `(?:वापस|वापिस|रिटर्न) ${HI_NO} (?:भेजना|भेजा)`,
       `(?<!(?:आपने|आप|तुमने|तुम|उसने|उन्होंने|(?:अभी|अब) तक|अभी भी)(?: [\\p{L}\\p{M}]+){0,3} )${HI_CANCEL} ${HI_NO} (?:किया|की|कराया|करवाया|कहा|बोला)`,
@@ -490,7 +502,7 @@ const hi: Pack = {
     refuse: ['(?:ऑर्डर|आर्डर) (?:ही )?नहीं किया', 'नहीं चाहिए', 'नही चाहिए', 'वापस ले जा\\S*', 'वापस भेज\\S*', 'वापस कर\\S*', 'लौटा\\S*', 'रद्द',
       'क[ैे](?:ं|न्)स[िे]?ल', 'रिटर्न', 'नहीं लेना', 'नहीं मँ?ग(?:ा|वा)या', 'नहीं मंग(?:ा|वा)या'],
     payOnline: ['ऑनलाइन', 'ओनलाइन', 'यूपीआई', 'लिंक भेज\\S*', 'फ\\u093C?ोन ?पे', 'गूगल ?पे', 'जी ?पे', 'पेटीएम', 'भीम', 'कार्ड', 'नेट ?बैंकिंग'],
-    wantIt: ['चाहिए', 'ले लूँगा', 'ले लूंगा', 'भेज दीजिए', 'भेज दो', 'भेजिए', 'आ जाइए', 'आ जाओ', 'आइए', 'दे दो', 'दे दीजिए'],
+    wantIt: ['चाहिए', 'आओ', 'लाओ', 'लाइए', 'ले आ(?:ओ|इए|ना)', 'भेजो', 'भेजें', 'रख (?:लूँगा|लूंगा|लूँगी|लूंगी|लेंगे)', 'ले लूँगा', 'ले लूंगा', 'भेज दीजिए', 'भेज दो', 'भेजिए', 'आ जाइए', 'आ जाओ', 'आइए', 'दे दो', 'दे दीजिए'],
     today: ['आज'],
     tonight: ['आज रात'],
     tomorrow: ['कल'],
@@ -605,11 +617,14 @@ const ta: Pack = {
   cueFirst: false,
   slots: { morning: 'காலை', afternoon: 'மதியம்', evening: 'மாலை' },
   words: {
-    yes: ['ஆம்', 'ஆமா', 'ஆமாம்', 'சரி', 'ஓகே', 'ஓக்கே', 'உறுதி', 'கண்டிப்பா',
+    yes: ['ஆமாம்', 'ஆமா', 'ஆம்', 'சரி', 'ஓகே', 'ஓக்கே', 'உறுதி', 'கண்டிப்பா',
       'aa?maa?m?(?:nga)?', 'aam', 'seri(?:nga)?', 'sari(?:nga)?', 'okay(?:nga)?', 'ok(?:nga)?'],
     // "சரியில்லை" (not right) and "முடியாது" (can't) carry the negation inside the word.
     no: ['இல்லை', 'இல்ல', 'வேண்டாம்', 'வேணாம்', 'தவறு', 'தப்பு', 'முடியாது', '\\S+இல்ல',
       'illa(?:i|nga)?', 'vend?aa?m', 'venaa?m', 'thapp?u', 'mudiyaa?(?:th|d)u'],
+    // Endings too: "சரிங்க" is "சரி" plus "ங்க".
+    polite: ['ங்க(?!ளா)', 'ம்(?![\\p{L}])', 'தான்', 'அண்ணா', 'சார்', 'மேடம்', 'பண்ணுங்க', 'செய்யுங்க', 'செய்யவும்', 'ரெண்டும்', 'நன்றி', 'ப்ளீஸ்', 'தயவுசெய்து', 'nga', 'dhaa?n', 'thaa?n', 'anna', 'da', 'pann?(?:u|unga)', 'nandri'],
+    hold: ['இருங்க', 'பொறுங்க', 'பொறு', 'ஒரு நிமிஷ', 'ஒரு நிமிட', 'யோசி', '(?:wait|hold) pann?u\\w*', 'irun+ga', 'porun+ga', 'oru nimi\\w*', 'yosi\\w*'],
     // "ஸ்டாப்" alone is handled in code: "பஸ் ஸ்டாப்" is a bus stop
     optOutStrong: ['(?:என்|என்னோட|எனது) (?:(?:போன்|ஃபோன்|மொபைல்) )?(?:நம்பர|எண்)\\S* (?:நீக்கு|நீக்கவும்|நீக்கிடு|அழிச்சிடு|(?:டெலிட்|ரிமூவ்) (?:பண்ணு|செய்யு|செய்யவும்))' + NEW_NUMBER,
       'en(?:noda)? (?:phone )?number\\w* (?:delete|remove) pann?u\\w*' + NEW_NUMBER],
@@ -622,7 +637,7 @@ const ta: Pack = {
     notStop: ['நிறுத்தாத', 'நிறுத்த வேண்டாம்', 'niruth?thaa?[dt]h\\w*', 'niruth?tha vend?aa?m'],
     sendNeg: ['அனுப்பாத', 'அனுப்ப வேண்டாம்', 'அனுப்பவேண்டாம்', 'அனுப்ப வேணாம்', 'anupp?aa?[dt]h(?:ee|i)\\w*', 'anupp?a vend?aa?m'],
     comeNeg: ['வராத', 'வர (?:வேண்டாம்|வேணாம்)', 'கொண்டு ?வராத', 'vara(?:a)?[dt]h(?:ee|i)\\w*', 'vara vend?aa?m'],
-    dayRef: ['(?:அடுத்த|அந்த) நாள்', 'அன்னைக்கு', 'அன்று', '(?:adu[dt]h?tha|an[dt]ha) naa?l\\w*', 'annaik?ku'],
+    past: [], dayRef: ['(?:அடுத்த|அந்த) நாள்', 'அன்னைக்கு', 'அன்று', '(?:adu[dt]h?tha|an[dt]ha) naa?l\\w*', 'annaik?ku'],
     // "பண்ணலாம்" (let us) is not "பண்ணல" (did not), and "இன்னும் / ஏன் ... பண்ணல" (not yet, why not) asks for it.
     dontReturn: [`${TA_CANCEL} (?:பண்ண|செய்ய|ஆக்க|அனுப்ப)(?:ாத| ?வேண்டாம்| ?வேணாம்| ?கூடாது| விரும்ப(?:ல|வில்லை)| சொல்ல(?:ல|வில்லை))`, '(?:கேன்சல்|கேன்சில்|ரத்து|ரிட்டர்ன்|ரீஃபண்ட்) (?:வேண்டாம்|வேணாம்)',
       `(?<!(?:நீங்க|இன்னும்|ஏன்)[\\p{L}\\p{M}]*(?: [\\p{L}\\p{M}]+){0,3} )${TA_CANCEL} (?:பண்ண|செய்ய|அனுப்ப|சொல்ல)(?:ல(?!ா|ையா)|வில்லை(?!யா)|வே ?இல்ல(?!ையா))`, 'மறுக்க(?:ல(?!ா)|வில்லை)', '(?:வேண்டாம்|வேணாம்)(?:னு| என்று|ன்னு) சொல்ல(?:ல(?!ா)|வில்லை)',
@@ -644,7 +659,7 @@ const ta: Pack = {
       'vend?aa?m', 'venaa?m', 'order pann?(?:ala|alai|avillai)', '(?:return|cancel) pann?u\\w*', 'thiru?pp?i anupp?u\\w*'],
     payOnline: ['ஆன்லைன்', 'யுபிஐ', 'யூபிஐ', 'லிங்க்', 'ஜிபே', 'ஜி பே', 'கூகுள் பே', 'போன்பே', 'ஃபோன்பே', 'பேடிஎம்', 'கார்டு',
       'online ?(?:la|il)', 'online(?:la|il)? katt\\w*'],
-    wantIt: ['வேண்டும்', 'வேணும்', 'அனுப்புங்க', 'வாருங்கள்', 'வாங்க', 'கொண்டு வா', 'டெலிவரி (?:பண்ணுங்க|செய்யுங்க)',
+    wantIt: ['வேண்டும்', 'வேணும்', 'வச்சுக்க', 'வச்சிக்க', 'வைத்துக்கொள்', 'va[ci]?chu?kk?\\w*', 'அனுப்புங்க', 'வாருங்கள்', 'வாங்க', 'கொண்டு வா', 'டெலிவரி (?:பண்ணுங்க|செய்யுங்க)',
       've?nd?um', 'venum', 'kondu ?vaa?(?:nga|ngal)', 'vaa?nga', 'varu?nga', 'anupp?unga', 'deliver pann?unga'],
     today: ['இன்று', 'இன்னைக்கு', 'இன்னிக்கு', 'indru', 'innaik?ku', 'innik?ku', 'inaik?ku'],
     tonight: ['இன்றிரவு', 'இன்று இரவு', 'இன்னைக்கு (?:நைட்|ராத்திரி)'],
@@ -774,6 +789,9 @@ const te: Pack = {
       'avu?nu', 'avunandi', 'sare', 'sarenandi', 'alaa?ge', 'thappaku?nda', 'ok andi', 'okay andi', 'haa? andi'],
     // "కుదరదు" (not possible) and "వద్దు" (don't want) are refusals of a time when they follow one (see negPost).
     no: ['కాదు', 'లేదు', 'వద్దు', 'తప్పు', 'కుదరదు', 'kaa?du', 'ledu', 'vaddu', 'thappu', 'kudaradu'],
+    // Endings too: "సరేనండి" is "సరే" plus "నండి", "పంపండి" is "పంప" plus "ండి".
+    polite: ['అండి', 'నండి', 'డి(?![\\p{L}])', 'అదే', 'గారు', 'సార్', 'అన్నా', 'చేయండి', 'చెయ్యండి', 'చేసేయండి', 'దయచేసి', 'ధన్యవాదాలు', 'andi', 'ade', 'gaa?ru', 'che(?:yy?|sey)andi', 'dhanyavaa?daa?lu'],
+    hold: ['ఆగండి', 'ఆగు', 'ఆగం', 'ఒక్క నిమిష', 'ఆలోచి', 'aagand[iy]', 'aagu', 'okka nimi\\w*', 'aa?lochi\\w*'],
     optOutStrong: ['stop (?:cheyy?andi|chey\\w*)', 'ఆపేయండి',
       'నా (?:(?:ఫోన్|మొబైల్) )?(?:నంబర్|నెంబర్|నంబరు)\\S* (?:తీసేయండి|తీసెయ్యండి|తొలగించండి|(?:డిలీట్|రిమూవ్) (?:చేయండి|చెయ్యండి|చేసేయండి))' + NEW_NUMBER,
       'naa? (?:phone )?number\\w* (?:tee?seyy?andi|tolaginchandi|(?:delete|remove) chey?y?andi)' + NEW_NUMBER],
@@ -785,7 +803,7 @@ const te: Pack = {
     notStop: ['ఆపకండి', 'ఆపొద్దు', 'aapakandi', 'aapoddu'],
     sendNeg: ['పంపకండి', 'పంపొద్దు', 'పంపవద్దు', 'pampakandi', 'pampoddu', 'pampavaddu'],
     comeNeg: ['రాకండి', 'రావద్దు', 'రావొద్దు', 'తీసుకురావద్దు', 'తీసుకురాకండి', 'raa?kandi', 'raa?vaddu', 'raa?voddu'],
-    dayRef: ['(?:మరుసటి|ఆ) రోజు', '(?:marusati|aa) roju'],
+    past: [], dayRef: ['(?:మరుసటి|ఆ) రోజు', '(?:marusati|aa) roju'],
     dontReturn: [`${TE_CANCEL} (?:చేయ|చెయ్య|పంప|ఇవ్వ)(?:కండి|కు(?![\\p{L}\\p{M}])|ొద్దు|వద్దు| ?వద్దు|ను(?![\\p{L}\\p{M}])| ?కూడదు|ాలని లేదు|ాల్సిన అవసరం లేదు|నక్కర్లేదు)`, '(?:క్యాన్సి?ల్|క్యాన్సెల్|కాన్సిల్|రద్దు|రిటర్న్|రీఫండ్) వద్దు',
       `(?<!(?:మీరు|ఇంకా|ఎందుకు)(?: [\\p{L}\\p{M}]+){0,3} )${TE_CANCEL} (?:చేయ|చెయ్య|పంప|ఇవ్వ|చెప్ప|చేయమనల?)లేదు`, 'తిరస్కరించలేదు', 'వద్దు (?:అన|అని చెప్ప)లేదు', 'వద్దనలేదు',
       `${TE_CANCEL_LATIN} (?:che+yy?|pamp)(?:a?k+andi|oddh?u|odhu|avaddu|a vaddu|aku|anu|a ?kudadu|alani ledu|a?lsina avasaram ledu)`, '(?:cancel|cancle|return|refund) vaddu',
@@ -807,7 +825,7 @@ const te: Pack = {
       'vaddu', 'order (?:cheyy?aledu|pettaledu)', '(?:return|cancel) chey\\w*', 'venakki pamp\\w*', 'thirigi (?:pamp|ichh?)\\w*'],
     payOnline: ['ఆన్ ?లైన్', 'యూపీఐ', 'యుపిఐ', 'లింక్', 'ఫోన్ ?పే', 'గూగుల్ ?పే', 'జీ ?పే', 'పేటీఎం', 'కార్డ్', 'కార్డు',
       'online ?lo', 'online(?:lo)? kad\\w*'],
-    wantIt: ['కావాలి', 'పంపండి', 'తీసుకుంటాను', 'తీసుకుంటా', 'డెలివరీ చేయండి', 'తీసుకురండి', 'తెచ్చి ఇవ్వండి',
+    wantIt: ['కావాలి', 'రండి', 'ఉంచుకుంటా', 'పెట్టుకుంటా', 'raa?ndi', 'unchukunt\\w*', 'పంపండి', 'తీసుకుంటాను', 'తీసుకుంటా', 'డెలివరీ చేయండి', 'తీసుకురండి', 'తెచ్చి ఇవ్వండి',
       'kaa?vaa?li', 'pampandi', 'teesukunta(?:nu)?', 'deliver cheyy?andi', 'teesukurandi'],
     today: ['ఈ ?రోజు', 'ఇవాళ', 'ఇవ్వాళ', 'నేడు', 'ee ?roju', 'ivv?aa?la'],
     tonight: ['ఈ ?రోజు రాత్రి', 'ఈ రాత్రి', 'ఇవాళ రాత్రి', 'ivv?aa?la raa?tri'],
@@ -932,6 +950,14 @@ export const CITY_LANG: Record<string, Lang> = {
   rajamahendravaram: 'te', kurnool: 'te', warangal: 'te', karimnagar: 'te', nizamabad: 'te', khammam: 'te', anantapur: 'te',
 }
 
+// The first two digits of a city's pincodes. An address with a pincode from elsewhere is in another city.
+export const CITY_PIN: Record<string, string> = {
+  delhi: '11', 'new delhi': '11', gurugram: '12', gurgaon: '12', chandigarh: '16', noida: '20', ghaziabad: '20', kanpur: '20', prayagraj: '21',
+  lucknow: '22', varanasi: '22', dehradun: '24', meerut: '25', agra: '28', jaipur: '30', ahmedabad: '38', surat: '39', mumbai: '40', pune: '41',
+  nagpur: '44', indore: '45', bhopal: '46', hyderabad: '50', secunderabad: '50', vijayawada: '52', visakhapatnam: '53', vizag: '53',
+  bengaluru: '56', bangalore: '56', chennai: '60', madurai: '62', coimbatore: '64', kolkata: '70', patna: '80',
+}
+
 // Roman-script words that tell Hinglish from English when the customer writes in Latin letters.
 export const HINGLISH_MARKERS = new Set(('hai hain nahi nahin nhi kal parso parson karo kar chahiye mujhe mera meri aap tum kya kyun haan ' +
   'theek thik bhej bhejo aaj subah shaam sham dopahar ghar wapas galat sahi bhai bhaiya ji kab abhi wala hoon tha thi mein ko se ka ke ki ' +
@@ -946,6 +972,6 @@ export const TELUGU_MARKERS = new Set(('repu ellundi ivala ivvala eeroju podduna
   'saayantram sayankalam raatri ratri randi raandi pampandi pampu ivvandi ivandi cheyyandi cheyandi chestha chesta chestanu kavali kaavali ' +
   'vaddu avunu avnu sare sarenandi ledu kaadu kadu kudaradu naaku naku meeru nenu enti emiti enduku daggara pakkana untanu unta ardham ' +
   'kaaledu teliyadu inka konnanu kadatanu cheyyaledu guruvaaram sukravaaram shukravaaram budhavaaram sanivaaram somavaaram mangalavaaram ' +
-  'aadivaaram gantalaki gantalaku tarvata taruvata varaku lopu andi alage thappakunda pampakandi aapandi vachindi evaru raledu raaledu andaledu avvaledu eppudu vastundi').split(' '))
+  'aadivaaram gantalaki gantalaku tarvata taruvata varaku lopu andi alage thappakunda pampakandi aapandi aagandi marchali maarchali marchandi maarchandi vachindi evaru raledu raaledu andaledu avvaledu eppudu vastundi').split(' '))
 export const ENGLISH_MARKERS = new Set(('the is it i please want deliver tomorrow my you me can will at to and of not this was am ' +
   'would could should come send order evening morning afternoon today address delivered').split(' '))
