@@ -481,6 +481,33 @@ describe('eval hooks: edges', () => {
   })
 })
 
+describe('bad input is a 400, not a 500', () => {
+  it('a NUL character in a message', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    expect((await raw(`/api/eval/conversations/${c.id}/messages`, { text: 'tomorrow\u0000 evening' })).status).toBe(400)
+    expect(await c.say('tomorrow evening')).toHaveLength(1)
+  })
+  it('a cursor made by hand', async () => {
+    const cookie = await login()
+    const get = async (cursor: unknown) => (await app.request(`/api/conversations?cursor=${Buffer.from(JSON.stringify(cursor)).toString('base64url')}`, { headers: { cookie } })).status
+    for (const bad of [5, null, {}, ['x', 'y'], ['2026-12-22T03:30:00Z', 7], ['2026-13-45T99:30:00Z', 'a']]) expect(await get(bad), JSON.stringify(bad)).toBe(400)
+    expect(await get(['2026-12-22T03:30:00.000Z', 'a'])).toBe(200)
+  })
+  it('the log line of a real failure does not hold the chat token', async () => {
+    const c = (await startConversation('demo', fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })))!.conversation
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await sql`alter table events rename to events_gone`
+    try {
+      expect((await app.request(`/api/chat/${c.chat_token}`)).status).toBe(500)
+      expect(log.mock.calls.flat().join(' ')).toContain('/api/chat/...')
+      expect(log.mock.calls.flat().join(' ')).not.toContain(c.chat_token)
+    } finally {
+      await sql`alter table events_gone rename to events`
+      log.mockRestore()
+    }
+  })
+})
+
 describe('metrics', () => {
   it('leave out eval chats, count sent messages as contact and only TMS-confirmed writes as rescues', async () => {
     const pilot = (await startConversation('pilot', fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })))!.conversation
@@ -940,7 +967,7 @@ describe('the process', () => {
 describe('the output guard', () => {
   it("does not block the customer's own address when it is read back", async () => {
     const c = await start({ reason_code: 'ADDRESS_ISSUE' })
-    const confirm = await c.say('Flat 12, Free School Street, near the park, pincode 700016')
+    const confirm = await c.say('Flat 12, Free School Street, near the park, pincode 400016')
     expect(confirm.join(' ')).toContain('Free School Street')
     await c.say('ok')
     expect(fake.writes.map((w) => w.body.line1)).toEqual(['Flat 12, Free School Street'])

@@ -16,14 +16,14 @@ const OPS_CONTACT = process.env.OPS_CONTACT ?? 'support@dellivery.example'
 const REMIND_AFTER_MIN = Number(process.env.REMIND_AFTER_MIN ?? 60)
 const HANDOFF_AFTER_MIN = Number(process.env.HANDOFF_AFTER_MIN ?? 60)
 const MAX_WRITE_ATTEMPTS = 30
-const LLM_DAILY_CALLS = Number(process.env.LLM_DAILY_CALLS ?? 300) // the free tiers allow ~230 (Workers AI) + 100 (Groq)
+const LLM_DAILY_CALLS = Number(process.env.LLM_DAILY_CALLS ?? 300) // stays within the trial API's free use; past it the rules read alone
 
 export type Row = {
   id: string; tenant: string; ndr_id: string; awb: string; brand: string; customer_name: string; phone: string; city: string
   address: { line1: string; landmark?: string; city: string; pincode: string }; cod_amount: number; payment_mode: string
   items: { name: string; qty: number }[]; reason_code: string; language: Lang; status: Status; outcome: string | null
   state: State & { beforeHuman?: Status }; chat_token: string; last_message: string | null; last_message_at: Date | null
-  waiting_since: Date | null; last_customer_at: Date | null; reminder_at: Date | null; created_at: Date; resolved_at: Date | null
+  waiting_since: Date | null; reminder_at: Date | null; created_at: Date; resolved_at: Date | null
 }
 export class HttpError extends Error {
   status: number; code: string
@@ -239,7 +239,7 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
     const now = clock.now()
     const [, , optedOut] = await Promise.all([ // three round trips in the time of one
       logEvent(id, 'message_in', 'customer', text || null, text ? null : { empty: true }),
-      tx`update conversations set last_customer_at = ${now}, waiting_since = null, last_message = ${text || c.last_message}, last_message_at = ${now} where id = ${id}`,
+      tx`update conversations set waiting_since = null, last_message = ${text || c.last_message}, last_message_at = ${now} where id = ${id}`,
       isOptedOut(c.tenant, c),
     ])
     if (c.status === 'opted_out' || optedOut) return [] // never message an opted-out customer again
@@ -510,16 +510,19 @@ export async function runTimers(now = clock.now(), o: { includeEval?: boolean } 
   const remindBefore = new Date(now.getTime() - REMIND_AFTER_MIN * 60_000)
   const istHour = new Date(now.getTime() + 330 * 60_000).getUTCHours()
   const due = istHour < 9 || istHour >= 21 ? [] // no reminders at night
-    : (await sql`select * from conversations where status in ('awaiting_customer', 'active') and reminder_at is null
-      and waiting_since < ${remindBefore} ${tenants}`) as unknown as Row[]
-  for (const c of due) {
-    if (await isOptedOut(c.tenant, c)) {
-      await sql`update conversations set waiting_since = null where id = ${c.id}`
-      continue
-    }
-    const { texts } = await sendAgent(c, c.language, [{ key: 'reminder' }], now, 'reminder')
-    await sql`update conversations set reminder_at = ${now}, waiting_since = ${now}, last_message = ${texts[0]}, last_message_at = ${now} where id = ${c.id}`
-    bus.emit('conversation', c.id)
+    : await sql`select id from conversations where status in ('awaiting_customer', 'active') and reminder_at is null
+      and waiting_since < ${remindBefore} ${tenants}`
+  for (const { id } of due) {
+    await oneAtATime(id, () => lockSql.begin(async (tx) => {
+      // Looked up again under the chat's lock: they may have written meanwhile.
+      const [c] = (await tx`select * from conversations where id = ${id} and status in ('awaiting_customer', 'active') and reminder_at is null
+        and waiting_since < ${remindBefore} for no key update`) as unknown as Row[]
+      if (!c) return
+      if (await isOptedOut(c.tenant, c)) return void (await tx`update conversations set waiting_since = null where id = ${id}`)
+      const { texts } = await sendAgent(c, c.language, [{ key: 'reminder' }], now, 'reminder')
+      await tx`update conversations set reminder_at = ${now}, waiting_since = ${now}, last_message = ${texts[0]}, last_message_at = ${now} where id = ${id}`
+    }))
+    bus.emit('conversation', id)
   }
   const handoffBefore = new Date(now.getTime() - HANDOFF_AFTER_MIN * 60_000)
   const stale = await sql`update conversations set status = 'needs_human', outcome = coalesce(outcome, 'no_reply')

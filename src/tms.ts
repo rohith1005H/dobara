@@ -39,7 +39,7 @@ export const tmsConfig = {
 }
 
 // Sliding one-minute window per API key, shared by every caller in this process.
-// ponytail: in-process only; a second replica would need the window in Postgres or Redis.
+// Known limit: in-process only; a second replica would need the window in Postgres or Redis.
 const windows = new Map<string, { calls: number[]; blockedUntil: number }>()
 // Background callers (the feed watch) leave a third of each minute free, so a demo or a chat never queues behind it.
 async function takeSlot(apiKey: string, deadline: number, background = false) {

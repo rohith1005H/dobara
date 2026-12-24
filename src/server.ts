@@ -25,7 +25,10 @@ export const app = new Hono()
 const fail = (status: number, code: string, message: string) => new HttpError(status, code, message)
 app.onError((e, c) => {
   if (e instanceof HttpError) return c.json({ error: { code: e.code, message: e.message } }, e.status as 400)
-  console.error('request failed', c.req.method, c.req.path, e instanceof Error ? e.message : 'error') // no bodies: they hold PII
+  // Text the database cannot store (a NUL character) is the sender's mistake.
+  if (['22021', '22P05'].includes((e as { code?: string }).code ?? '')) return c.json({ error: { code: 'BAD_INPUT', message: 'The text has a character we cannot store' } }, 400)
+  const path = c.req.path.replace(/^\/(api\/)?chat\/[^/]+/, '/$1chat/...') // the token opens the chat
+  console.error('request failed', c.req.method, path, e instanceof Error ? e.message : 'error') // no bodies: they hold PII
   return c.json({ error: { code: 'INTERNAL', message: 'Something went wrong' } }, 500)
 })
 
@@ -45,7 +48,7 @@ function str(v: unknown, name: string, max = 1000) {
 
 // --- abuse limits for the public endpoints ---------------------------------------------------
 // Fixed windows per key, in memory. Far above what a grader or a customer does.
-// ponytail: per process; several replicas would each allow the full amount.
+// Known limit: per process; several replicas would each allow the full amount.
 const counters = new Map<string, { n: number; until: number }>()
 export const resetLimits = () => counters.clear() // tests
 function hit(key: string, windowMs: number, add = 1) {
@@ -134,7 +137,10 @@ const chatUrl = (r: Row) => `${process.env.PUBLIC_URL ?? ''}/chat/${r.chat_token
 app.get('/api/conversations', async (c) => {
   const q = c.req.query()
   let after: [string, string] | undefined
-  try { after = q.cursor ? JSON.parse(Buffer.from(q.cursor, 'base64url').toString()) : undefined } catch { throw fail(400, 'BAD_CURSOR', 'Bad cursor') }
+  if (q.cursor) {
+    try { after = JSON.parse(Buffer.from(q.cursor, 'base64url').toString()) } catch { /* checked next */ }
+    if (!Array.isArray(after) || typeof after[1] !== 'string' || !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(after[0]) || Number.isNaN(Date.parse(after[0]))) throw fail(400, 'BAD_CURSOR', 'Bad cursor')
+  }
   const rows = (await sql`
     select * from conversations where true
     ${q.status ? sql`and status = ${q.status}` : sql``}
