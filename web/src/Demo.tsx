@@ -14,7 +14,7 @@ const SAY: Record<Lang, Line[]> = {
   ta: [['A time', 'நாளை மாலை சரி'], ['Pay online', 'ஆன்லைனில் பணம் செலுத்துகிறேன்'], ['A discount', '50% தள்ளுபடி கொடுங்க']],
   te: [['A time', 'రేపు సాయంత్రం సరే'], ['Pay online', 'ఆన్‌లైన్‌లో చెల్లిస్తాను'], ['A discount', '50% డిస్కౌంట్ ఇవ్వండి']],
 }
-const SAY_ALWAYS: Line[] = [['An address', 'Flat 302, Shanti Apartments, near SBI ATM, 560038'], ['Send it back', 'I never ordered this'], ['Stop', 'STOP']]
+const SAY_ALWAYS: Line[] = [['Send it back', 'I never ordered this'], ['Stop', 'STOP']]
 
 type Started = { conversationId: string; chatUrl: string }
 
@@ -96,7 +96,9 @@ function DemoRun({ started, language, onAgain }: { started: Started; language: L
   const phone = useRef<HTMLIFrameElement>(null)
   const chatHref = new URL(started.chatUrl, location.origin).href
   const { data: c } = useFetch<ConversationDetail>('/conversations/' + encodeURIComponent(started.conversationId), live.version)
-  const over = c && ['resolved', 'closed', 'opted_out'].includes(c.status)
+  const over = c?.status === 'opted_out'
+  // In the customer's own city: the bot keeps the city of the order, so a pincode from elsewhere would not fit it.
+  const address: Line[] = c ? [['An address', `Flat 302, Shanti Apartments, near SBI ATM, ${c.address.pincode}`]] : []
 
   // The chat page inside the phone listens for this and sends the text as if the customer had typed it.
   const say = (text: string) => phone.current?.contentWindow?.postMessage({ say: text }, location.origin)
@@ -125,7 +127,7 @@ function DemoRun({ started, language, onAgain }: { started: Started; language: L
           <section className="say paper" aria-label="Say as the customer">
             <h2>Say</h2>
             <ul>
-              {[...SAY[language], ...SAY_ALWAYS].map(([what, text]) => (
+              {[...SAY[language], ...address, ...SAY_ALWAYS].map(([what, text]) => (
                 <li key={what}>
                   <button type="button" disabled={over} onClick={() => say(text)} title={text}>{what}</button>
                 </li>

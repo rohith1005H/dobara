@@ -78,14 +78,14 @@ export const LANGS = { en: 'English', hinglish: 'Hinglish', hi: 'हिन्द
 export type Lang = keyof typeof LANGS
 // Words on the customer chat screen around the messages, chosen by the language the bot writes in.
 // `slots` and `answers` are quick replies; they send plain text, exactly as if typed.
-// `booked` titles the card shown when a delivery is sorted. The non-English wording needs a native speaker's review.
+// The non-English wording needs a native speaker's review.
 export const CHAT_UI = {
   en: {
     locale: 'en-IN', sub: 'Delivery update', intro: 'Messages about your order. Reply STOP to stop them.',
     placeholder: 'Type a message', send: 'Send', today: 'Today', yesterday: 'Yesterday',
-    ended: 'This chat has ended', endedSub: 'Thank you for replying.', optedOut: 'Messages stopped',
+    optedOut: 'Messages stopped',
     optedOutSub: 'You will not get more messages from us about this order.',
-    booked: 'All set', booked2: 'We’re on our way back to you.', offline: 'No internet. Your message will wait here.',
+    offline: 'No internet. Your message will wait here.',
     badLink: 'This link has expired', badLinkSub: 'Open the newest link we sent you, or reply to that message.', notLoaded: 'The chat didn’t load', notLoadedSub: 'Check your internet and try again.', again: 'Try again',
     notSent: 'Not sent. Tap to try again.', team: 'Support team', typing: 'Typing…',
     slots: ['Tomorrow morning', 'Tomorrow evening'], answers: ['Yes', 'No'],
@@ -94,9 +94,9 @@ export const CHAT_UI = {
   hinglish: {
     locale: 'en-IN', sub: 'Delivery update', intro: 'Aapke order ke baare mein messages. Band karne ke liye STOP likhein.',
     placeholder: 'Message likhein', send: 'Bhejein', today: 'Aaj', yesterday: 'Kal',
-    ended: 'Yeh chat khatam ho gayi', endedSub: 'Jawab dene ke liye dhanyavaad.', optedOut: 'Messages band',
+    optedOut: 'Messages band',
     optedOutSub: 'Is order ke baare mein hum aapko ab message nahi karenge.',
-    booked: 'Ho gaya', booked2: 'Hum aapke paas dobara aa rahe hain.', offline: 'Internet nahi hai. Aapka message yahin rukega.',
+    offline: 'Internet nahi hai. Aapka message yahin rukega.',
     badLink: 'Yeh link purana hai', badLinkSub: 'Humne jo naya link bheja hai, use kholein.', notLoaded: 'Chat nahi khuli', notLoadedSub: 'Internet check karke dobara koshish karein.', again: 'Dobara koshish karein',
     notSent: 'Nahi gaya. Dobara bhejne ke liye tap karein.', team: 'Support team', typing: 'Likh rahe hain…',
     slots: ['kal subah', 'kal shaam'], answers: ['haan', 'nahi'],
@@ -105,9 +105,9 @@ export const CHAT_UI = {
   hi: {
     locale: 'hi-IN', sub: 'डिलीवरी अपडेट', intro: 'आपके ऑर्डर के बारे में संदेश। बंद करने के लिए STOP लिखें।',
     placeholder: 'संदेश लिखें', send: 'भेजें', today: 'आज', yesterday: 'कल',
-    ended: 'यह चैट समाप्त हो गई', endedSub: 'जवाब देने के लिए धन्यवाद।', optedOut: 'संदेश बंद',
+    optedOut: 'संदेश बंद',
     optedOutSub: 'इस ऑर्डर के बारे में हम आपको अब संदेश नहीं भेजेंगे।',
-    booked: 'हो गया', booked2: 'हम आपके पास दोबारा आ रहे हैं।', offline: 'इंटरनेट नहीं है। आपका संदेश यहीं रहेगा।',
+    offline: 'इंटरनेट नहीं है। आपका संदेश यहीं रहेगा।',
     badLink: 'यह लिंक पुराना है', badLinkSub: 'हमने जो नया लिंक भेजा है, उसे खोलें।', notLoaded: 'चैट नहीं खुली', notLoadedSub: 'इंटरनेट देखकर फिर कोशिश करें।', again: 'फिर कोशिश करें',
     notSent: 'नहीं भेजा गया। फिर से भेजने के लिए टैप करें।', team: 'सहायता टीम', typing: 'लिख रहे हैं…',
     slots: ['कल सुबह', 'कल शाम'], answers: ['हाँ', 'नहीं'],
@@ -116,9 +116,9 @@ export const CHAT_UI = {
   ta: {
     locale: 'ta-IN', sub: 'டெலிவரி தகவல்', intro: 'உங்கள் ஆர்டர் பற்றிய செய்திகள். நிறுத்த STOP என அனுப்பவும்.',
     placeholder: 'செய்தியை எழுதவும்', send: 'அனுப்பு', today: 'இன்று', yesterday: 'நேற்று',
-    ended: 'இந்த உரையாடல் முடிந்தது', endedSub: 'பதில் அளித்ததற்கு நன்றி.', optedOut: 'செய்திகள் நிறுத்தப்பட்டன',
+    optedOut: 'செய்திகள் நிறுத்தப்பட்டன',
     optedOutSub: 'இந்த ஆர்டர் பற்றி இனி உங்களுக்கு செய்தி அனுப்ப மாட்டோம்.',
-    booked: 'முடிந்தது', booked2: 'உங்களிடம் மீண்டும் வருகிறோம்.', offline: 'இணையம் இல்லை. உங்கள் செய்தி இங்கேயே இருக்கும்.',
+    offline: 'இணையம் இல்லை. உங்கள் செய்தி இங்கேயே இருக்கும்.',
     badLink: 'இந்த இணைப்பு பழையது', badLinkSub: 'நாங்கள் அனுப்பிய புதிய இணைப்பைத் திறக்கவும்.', notLoaded: 'உரையாடல் திறக்கவில்லை', notLoadedSub: 'இணையத்தைச் சரிபார்த்து மீண்டும் முயலவும்.', again: 'மீண்டும் முயல்க',
     notSent: 'அனுப்பப்படவில்லை. மீண்டும் முயல தட்டவும்.', team: 'உதவிக் குழு', typing: 'எழுதுகிறது…',
     slots: ['நாளை காலை', 'நாளை மாலை'], answers: ['ஆம்', 'இல்லை'],
@@ -127,12 +127,12 @@ export const CHAT_UI = {
   te: {
     locale: 'te-IN', sub: 'డెలివరీ సమాచారం', intro: 'మీ ఆర్డర్ గురించిన సందేశాలు. ఆపడానికి STOP అని పంపండి.',
     placeholder: 'సందేశం రాయండి', send: 'పంపు', today: 'ఈరోజు', yesterday: 'నిన్న',
-    ended: 'ఈ చాట్ ముగిసింది', endedSub: 'సమాధానం ఇచ్చినందుకు ధన్యవాదాలు.', optedOut: 'సందేశాలు ఆపేశాం',
+    optedOut: 'సందేశాలు ఆపేశాం',
     optedOutSub: 'ఈ ఆర్డర్ గురించి ఇకపై మీకు సందేశాలు పంపము.',
-    booked: 'అయిపోయింది', booked2: 'మేము ఇంకోసారి మీ దగ్గరికి వస్తున్నాం.', offline: 'ఇంటర్నెట్ లేదు. మీ సందేశం ఇక్కడే ఉంటుంది.',
+    offline: 'ఇంటర్నెట్ లేదు. మీ సందేశం ఇక్కడే ఉంటుంది.',
     badLink: 'ఈ లింక్ పాతది', badLinkSub: 'మేము పంపిన కొత్త లింక్ తెరవండి.', notLoaded: 'చాట్ తెరుచుకోలేదు', notLoadedSub: 'ఇంటర్నెట్ చూసి ఇంకోసారి ప్రయత్నించండి.', again: 'ఇంకోసారి ప్రయత్నించండి',
     notSent: 'పంపలేదు. ఇంకోసారి పంపడానికి నొక్కండి.', team: 'సహాయ బృందం', typing: 'రాస్తున్నారు…',
-    slots: ['రేపు ఉదయం', 'రేపు సాయంత్రం'], answers: ['అవును', 'వద్దు'],
+    slots: ['రేపు ఉదయం', 'రేపు సాయంత్రం'], answers: ['అవును', 'కాదు'],
     stop: 'సందేశాలు ఆపండి', stopAsk: 'ఈ ఆర్డర్ గురించి అన్ని సందేశాలు ఆపాలా?', stopYes: 'అవును, ఆపండి', cancel: 'వద్దు',
   },
 } satisfies Record<Lang, Record<string, string | string[]>>
@@ -197,8 +197,6 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
 const IST = 'Asia/Kolkata'
 export const fmtTime = (iso: string) =>
   new Date(iso).toLocaleTimeString('en-IN', { timeZone: IST, hour: '2-digit', minute: '2-digit', hour12: false })
-export const fmtDateTime = (iso: string) =>
-  new Date(iso).toLocaleString('en-IN', { timeZone: IST, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
 
 // Rupees with Indian digit grouping: ₹1,49,999. `paise` keeps two decimals.
 export const rupees = (n: number, paise = false) =>

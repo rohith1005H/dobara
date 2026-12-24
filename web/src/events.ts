@@ -2,12 +2,10 @@
 import { OUTCOMES, REASONS, type Outcome, type TimelineEvent } from './api.ts'
 
 // ---- Writes to the courier's system (TMS). Event types: write_attempt, write_retry, write_retry_later, write_failed, write_ok.
-const httpStatus = (e: TimelineEvent) => Number(e.data?.httpStatus ?? e.data?.status)
+const httpStatus = (e: TimelineEvent) => Number(e.data?.httpStatus)
 export const isWrite = (e: TimelineEvent) => /^write_/.test(e.type) && e.type !== 'write_requeued'
-export const isWriteOk = (e: TimelineEvent) => isWrite(e) && (/_(ok|succeeded)$/.test(e.type) || (httpStatus(e) >= 200 && httpStatus(e) < 300))
+export const isWriteOk = (e: TimelineEvent) => isWrite(e) && (e.type === 'write_ok' || (httpStatus(e) >= 200 && httpStatus(e) < 300))
 export const isWriteFail = (e: TimelineEvent) => isWrite(e) && (/failed|later/.test(e.type) || httpStatus(e) >= 400)
-// Opt-outs and returns are saved too, but they are not rescues.
-export const isRescueWrite = (e: TimelineEvent) => isWrite(e) && !/rto|opt/i.test(String(e.data?.action ?? ''))
 
 const WRITE_TITLES: Record<string, string> = {
   reattempt: 'Book the new slot', address: 'Fix the address', 'payment-mode': 'Switch to online payment', rto: 'Send it back to the seller', 'opt-out': 'Stop all messages',
@@ -26,7 +24,7 @@ export function groupTimeline(events: TimelineEvent[]): Item[] {
       continue
     }
     const action = String(e.data?.action ?? 'write')
-    const key = (e.data?.idempotencyKey ?? e.data?.key) as string | undefined
+    const key = e.data?.key as string | undefined
     let found = writes.findLast((x) => (key && x.w.key ? x.w.key === key : x.action === action && x.w.state !== 'ok'))?.w
     if (!found) {
       found = { key, title: WRITE_TITLES[action] ?? action, tries: 0, state: 'pending', events: [] }
@@ -66,27 +64,25 @@ const HANDOFF: Record<string, string> = {
   write_failed: 'The courier’s system didn’t save the change',
   write_gave_up: 'The courier’s system never saved the change. Send it again',
   no_reply: 'No reply after a reminder',
-  unsupported_request: 'Asked for something the bot can’t promise',
 }
 const WANTS: Record<string, string> = {
-  optOut: 'stop messages', maybeOptOut: 'may want us to stop', opt_out: 'stop messages', abuse: 'abusive message', human: 'wants a person', discount: 'wants a discount', refuse: 'doesn’t want it',
-  payOnline: 'pay online', wantIt: 'still wants it', yes: 'yes', no: 'no', reschedule: 'another time',
+  optOut: 'stop messages', maybeOptOut: 'may want us to stop', abuse: 'abusive message', human: 'wants a person', discount: 'wants a discount', refuse: 'doesn’t want it',
+  payOnline: 'pay online', wantIt: 'still wants it', yes: 'yes', no: 'no',
 }
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 function dayWords(d: unknown): string {
   if (!d) return ''
-  if (typeof d === 'string') return d === '0' ? 'today' : d === '+1' ? 'tomorrow' : /^\+\d$/.test(d) ? `in ${d.slice(1)} days` : d
   const x = d as { kind?: string; days?: number; day?: number; month?: number; date?: number }
   if (x.kind === 'offset') return ['today', 'tomorrow', 'day after tomorrow'][x.days ?? 0] ?? `in ${x.days} days`
   if (x.kind === 'weekday') return DAYS[x.day ?? 0]
   return x.date ? `${x.date} ${MONTHS[(x.month ?? 1) - 1]}` : ''
 }
 function understood(d: Record<string, unknown>) {
-  const intents = Array.isArray(d.intents) ? (d.intents as string[]) : d.intent ? [String(d.intent)] : []
-  const when = [dayWords(d.day), d.slot && d.slot !== 'none' ? String(d.slot) : ''].filter(Boolean).join(' ')
-  const wants = intents.filter((i) => !(when && i === 'reschedule')).map((i) => WANTS[i] ?? i)
+  const intents = Array.isArray(d.intents) ? (d.intents as string[]) : []
+  const when = [dayWords(d.day), d.slot ? String(d.slot) : ''].filter(Boolean).join(' ')
+  const wants = intents.map((i) => WANTS[i] ?? i)
   if (when) wants.push(when)
   if (Array.isArray(d.address) && d.address.length) wants.push('an address')
   return wants.length ? `Understood: ${wants.join(', ')}` : 'Couldn’t tell what they meant'
@@ -95,8 +91,7 @@ function understood(d: Record<string, unknown>) {
 export function describeEvent(e: TimelineEvent): { title: string; text?: string; tone?: 'warn' } {
   const d = e.data ?? {}
   if (e.type.startsWith('ndr')) {
-    const n = d.attemptNo ?? d.attempt
-    return { title: `Delivery${n ? ` attempt ${n}` : ''} failed`, text: [REASONS[String(d.reason)], d.remark].filter(Boolean).join('. ') || undefined, tone: 'warn' }
+    return { title: `Delivery${d.attemptNo ? ` attempt ${d.attemptNo}` : ''} failed`, text: [REASONS[String(d.reason)], d.remark].filter(Boolean).join('. ') || undefined, tone: 'warn' }
   }
   if (e.type.includes('parse')) return { title: understood(d) }
   if (e.type === 'handoff') return { title: 'Handed to the desk', text: HANDOFF[String(d.reason)] ?? e.text, tone: 'warn' }

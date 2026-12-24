@@ -168,10 +168,9 @@ function land(i: number, f: Flight) {
     if (near > 0) { flinch[j * 6 + 4] += f.v1[1] * 0.018 * near * hit; flinch[j * 6 + 5] += f.v1[2] * 0.03 * near * hit; }
   }
   restless = 60;
-  landed++;
   if (i === lastOne) lastOne = -1;
 }
-let landed = 0, lastOne = -1;      // the one everybody is waiting for
+let lastOne = -1;      // the one everybody is waiting for
 
 /** Sends a box home (or anywhere) in one leap. */
 function leapTo(i: number, to: V3, turn: Q4, extra: Partial<Leap> = {}) {
@@ -297,7 +296,7 @@ function build(shape: Shape) {
     }
     for (const i of chosen.keys()) undermine(i);      // what lay on it comes down
     for (let i = 0; i < N; i++) if (!hasHome[i] && state[i] === HELD) fall(i, [0, 0, 0], 0);
-    landed++; return;
+    return;
   }
   for (const i of shape.boxes) if (!used.has(i)) {
     hasHome[i] = 0;
@@ -493,7 +492,7 @@ self.onmessage = async ({ data: m }: MessageEvent) => {
       for (let k = 0; k < m.steps; k++) busy = step() || busy;
       const buffer = m.buffer as Float32Array<ArrayBuffer>;
       buffer.set(pose);
-      post({ type: 'pose', pose: buffer, time: now, busy, landed, cost: (performance.now() - t0) / m.steps }, [buffer.buffer]);
+      post({ type: 'pose', pose: buffer, time: now, busy, cost: (performance.now() - t0) / m.steps }, [buffer.buffer]);
       break;
     }
   }

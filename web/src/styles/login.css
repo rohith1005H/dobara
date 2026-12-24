@@ -18,6 +18,7 @@ body:has(.login:not(.flat))::before { content: ''; position: fixed; inset: 0; ba
 .login h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .door { position: absolute; right: calc(2.4 * var(--u)); bottom: calc(1.4 * var(--u)); width: 23em; padding: 1.2em 1.4em 0.5em; font-size: calc(1.06 * var(--u)); }
 .door .pitch { height: 3.5em; font-size: 1.7em; line-height: 1.08; font-weight: 700; font-stretch: 80%; text-wrap: balance; }      /* a fixed height: the field never moves when the language changes */
+.door .pitch:lang(en) { clip-path: inset(-1em -1em 0.26em); }      /* three lines and no more: until the font is there, wider letters would run over "Password" */
 .door .pitch:lang(hi) { font-size: 1.45em; height: 4.1em; line-height: 1.27; } .door .pitch:lang(ta) { font-size: 1.16em; height: 5.13em; line-height: 1.27; } .door .pitch:lang(te) { font-size: 1.3em; height: 4.58em; line-height: 1.27; }
 .door label { display: block; margin-bottom: 0.15em; font-weight: 600; }
 .door-row { display: flex; gap: 0.5em; height: 3.2em; }

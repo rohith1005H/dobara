@@ -12,7 +12,6 @@ export class Sim {
   onBusy = () => {};
   private moving = false;
   calm = false;                                   // for people who asked for less motion: boxes do not flinch when pointed at
-  landed = 0;
   cost = 0;                                       // milliseconds per physics step, for the speed read-out
   time = 0;
   onFailed: (why: string) => void = () => {};     // the worker is gone: nothing will move any more
@@ -33,7 +32,7 @@ export class Sim {
         if (m.type === 'failed') return failed(m.why);
         this.spare = this.older.pose;
         this.older = this.newer; this.newer = { time: m.time, pose: m.pose };
-        this.busy = m.busy; this.landed = m.landed; this.cost += (m.cost - this.cost) * 0.1;
+        this.busy = m.busy; this.cost += (m.cost - this.cost) * 0.1;
         this.waiting = false; this.answered?.();
       };
       this.worker.onerror = (e) => failed(`physics worker: ${e.message}`);

@@ -94,7 +94,7 @@ function People({ version, hrefFor, onMore }: { version: number; hrefFor: (id: s
   if (!all.length) return null
   return (
     <section className="people" aria-labelledby="people-title" ref={boxes}>
-      <h2 id="people-title"><b>{all.length}{open}</b> <span>for the <br />desk</span></h2>
+      <h2 id="people-title" style={{ '--chars': `${all.length}${open}`.length } as React.CSSProperties}><b>{all.length}{open}</b> <span>for the <br />desk</span></h2>
       {(more > 0 || open) && <button className="link people-more" onClick={() => onMore((waiting.data?.items.length ?? 0) > 5 || !taken.data?.items.length ? 'needs_human' : 'human')}>{more}{open} more</button>}
       {front.map((p) => (
         <Link key={p.id} href={hrefFor(p.id)} className="front-box" data-id={p.id}>
@@ -168,7 +168,7 @@ function ConversationList({ params, version, set, hrefFor }: { params: URLSearch
   const selected = params.get('c')
   const status = params.get('status')
 
-  // Extra pages from "Load more". ponytail: any live update reloads page one and drops
+  // Extra pages from "Load more". Known limit: any live update reloads page one and drops
   // these, so a deep scroll resets; fine for a 60-chat pilot, keep cursors per page if it grows.
   const [more, setMore] = useState<{ items: ConversationSummary[]; cursor: string | null; busy?: boolean; error?: string } | null>(null)
   useEffect(() => setMore(null), [path, version])

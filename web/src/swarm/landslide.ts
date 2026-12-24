@@ -1,4 +1,5 @@
-// Plays back the recorded landslide (see scripts/bake-landslide.mjs for how it was made).
+// Plays back the recorded landslide (landslide.bin): the physics of 2,000 falling boxes, worked out once beforehand. The script that recorded
+// it is not in this repo, so the file cannot be made again from here.
 import { STRIDE } from './data.ts';
 
 export interface Landslide { seconds: number; straggler: number; sample: (t: number, pose: Float32Array) => void }

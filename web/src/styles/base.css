@@ -20,12 +20,8 @@
   --focus: var(--white);
 
   --font: 'Anek Latin Variable', 'Anek Devanagari Variable', 'Anek Tamil Variable', 'Anek Telugu Variable', system-ui, sans-serif;
-  --text: var(--font);
-  --display: var(--font);
-  --mono: var(--font);
   --edge: clamp(16px, 4vw, 48px);
   --fast: 140ms;
-  --ease: cubic-bezier(0.3, 0.7, 0.2, 1);
   color-scheme: light;
 }
 /* A paper label: a flat warm white sheet with ink print. */
@@ -56,7 +52,6 @@ address { font-style: normal; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .mono { letter-spacing: 0.02em; }
-.muted { color: var(--fg-dim); }
 .caption { font-size: 15px; font-weight: 600; color: var(--fg-dim); }
 .icon { flex-shrink: 0; vertical-align: -0.15em; }
 .inline-error { color: var(--accent); font-size: 16px; font-weight: 700; }
@@ -169,6 +164,10 @@ main:focus { outline: none; }
   .btn, .btn.small, .chip, .select select { min-height: 44px; }
   .segmented button, .segmented label { min-height: 44px; }
   input, textarea, select { font-size: 17px !important; }
+}
+@media (max-width: 400px) {      /* or the bar is wider than a 360 px phone */
+  .topbar nav a { padding: 0 5px 2px; }
+  .topbar .sign-out { padding: 0 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

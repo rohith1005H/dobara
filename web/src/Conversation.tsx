@@ -11,7 +11,6 @@ export function StatusBadge({ status }: { status: ConversationSummary['status'] 
   return <span className={'status s-' + status}>{STATUSES[status] ?? status}</span>
 }
 
-const DONE = ['resolved', 'closed', 'opted_out']
 const SPOKEN = ['agent', 'customer', 'human']
 const isMessage = (e: TimelineEvent) => !!e.text && SPOKEN.includes(e.actor) && (/message/.test(e.type) || !e.type.includes('_') || e.type === 'reminder')
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' })
@@ -67,7 +66,7 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
     )
   }
 
-  const done = DONE.includes(c.status)
+  const finished = c.status === 'resolved' || c.status === 'closed'      // the desk can still take it over, to put something right
   const isHuman = c.status === 'human'
   const first = c.customerName.split(' ')[0]
   const items = groupTimeline(c.timeline)
@@ -142,7 +141,7 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
       )}
       {c.status === 'opted_out' && <p className="convo-note">Asked us to stop. No more messages.</p>}
 
-      {!done && (
+      {c.status !== 'opted_out' && (
         <div className="convo-actions">
           {!isHuman && (
             <button className="btn" disabled={!!busy} onClick={() => act('takeover', 'takeover')}>{busy === 'takeover' ? 'Taking over…' : 'Take over'}</button>
@@ -150,7 +149,7 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
           {isHuman && (
             <button className="btn ghost" disabled={!!busy} onClick={() => act('release', 'release')}>{busy === 'release' ? 'Handing back…' : 'Hand back'}</button>
           )}
-          <form
+          {!finished && <form
             className="convo-close"
             onSubmit={async (e) => {
               e.preventDefault()
@@ -165,7 +164,7 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
               </select>
             </label>
             <button className="btn ghost" disabled={!!busy || !outcome}>{busy === 'resolve' ? 'Closing…' : 'Close'}</button>
-          </form>
+          </form>}
         </div>
       )}
     </section>

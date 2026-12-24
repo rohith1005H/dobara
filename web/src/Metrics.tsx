@@ -1,5 +1,5 @@
 // The numbers of the console. How many are rescued is the giant number made of boxes behind the page (see swarm/); here is its caption,
-// the share, the same count out of those who replied, the period, and a small sheet with everything else.
+// the share of those who replied, how many were messaged, the period, and a small sheet with everything else.
 import { useEffect, useRef } from 'react'
 import { rupees, useFetch, REASONS, type Metrics } from './api.ts'
 import { showNumber, useSwarm } from './swarm/host.ts'
@@ -30,20 +30,21 @@ export function Numbers({ range, version, live, onRange }: { range: string; vers
     showNumber(m.rescued, joins)
   }, [m, range])
 
-  const caption = m && `${count(m.rescued)} of ${count(m.contacted)} ${m.contacted === 1 ? 'delivery' : 'deliveries'} rescued${PERIOD[range] ?? ''}`
-  const replied = m && (m.replied ? `${count(m.rescued)} of ${count(m.replied)} who replied` : 'No replies yet')
+  // Out of those who replied: nobody can rescue a delivery whose customer never answers. How many were messaged stands beside it.
+  const caption = m && (m.replied ? `Rescued ${count(m.rescued)} of ${count(m.replied)} who replied${PERIOD[range] ?? ''}` : `No replies${PERIOD[range] ?? ' yet'}`)
+  const messaged = m && `${count(m.contacted)} messaged`
   return (
     <section className="numbers" aria-label="Rescued deliveries">
       <div className="numbers-row">
-        <b className="rate">{m ? percent(m.rescuedPct) : ''}</b>
+        <b className="rate">{!m ? '' : m.replied ? percent((100 * m.rescued) / m.replied) : '–'}</b>
         <div className="periods" role="group" aria-label="Period">
           {RANGES.map(([value, label]) => <button key={value} aria-pressed={range === value} onClick={() => onRange(value)}>{label}</button>)}
         </div>
         <button className="link" popoverTarget="all-numbers">More numbers</button>
         {live === 'polling' && <span role="status">Refreshing every 10 s</span>}
       </div>
-      <h1 className="caption-line" style={{ '--chars': (caption?.length ?? 30) + (replied?.length ?? 0) * 0.6 + 1 } as React.CSSProperties} aria-live="polite">
-        {caption}{replied && <><span className="sr-only">, </span><small>{replied}</small></>}
+      <h1 className="caption-line" style={{ '--chars': (caption?.length ?? 30) + (messaged?.length ?? 0) * 0.6 + 1 } as React.CSSProperties} aria-live="polite">
+        {caption}{messaged && <><span className="sr-only">, </span><small>{messaged}</small></>}
       </h1>
       {error && <p className="inline-error banner" role="alert">The numbers didn’t load. <button className="link" onClick={reload}>Try again</button></p>}
       {m && mode !== 'boxes' && <p className="figure" aria-hidden="true" style={{ '--digits': Math.max(3, String(m.rescued).length) } as React.CSSProperties}>{m.rescued}</p>}
@@ -60,7 +61,7 @@ export function Numbers({ range, version, live, onRange }: { range: string; vers
               <Fact label="Cost per rescue" value={m.costPerRescueInr == null ? '–' : rupees(m.costPerRescueInr, true)} />
             </dl>
             <table>
-              <caption>Rescued, by reason</caption>
+              <caption>Rescued out of messaged, by reason</caption>
               <tbody>
                 {Object.entries(REASONS).map(([code, label]) => {
                   const r = m.byReason.find((x) => x.reason === code)
