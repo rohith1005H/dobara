@@ -73,7 +73,6 @@ export class Stage {
     motionBlur: 0.5, sharp: 0.35,
     shift: 0,   // an architect's shift lens: slides the picture up or down so vertical lines stay vertical
   };
-  private scale = 1;
   private frame = 0;
   private still = 0;
   private size = new THREE.Vector2(1, 1);
@@ -197,7 +196,6 @@ export class Stage {
 
   /** `scale` is rendered pixels per CSS pixel. */
   resize(width: number, height: number, scale: number) {
-    this.scale = scale;
     const w = Math.max(2, Math.round(width * scale)), h = Math.max(2, Math.round(height * scale));
     this.camera.aspect = width / height;
     if (this.size.x === w && this.size.y === h) return;
@@ -347,5 +345,4 @@ export class Stage {
     r.setRenderTarget(null);
     return bad.length ? 'buffers: ' + bad.join(', ') : red < 16 ? 'the picture stays black' : '';
   }
-  get resolution() { return `${this.size.x}x${this.size.y} (${this.scale.toFixed(2)}x)`; }
 }
