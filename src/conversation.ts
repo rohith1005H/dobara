@@ -376,8 +376,19 @@ export async function runWrite(c: Pick<Row, 'id' | 'tenant' | 'awb'>, action: Ac
   // after a write, the seq repeats, and the TMS would otherwise replay the old booking.
   const key = `${c.id}:${type}:${seq}:${createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 8)}`
   await sql`insert into outbox (conversation_id, idem_key, action, payload) values (${c.id}, ${key}, ${type}, ${sql.json(body as any)}) on conflict (idem_key) do nothing`
-  return attemptWrite(key, c.tenant, c.awb, deadline)
+  if (!VISITS.includes(type)) return attemptWrite(key, c.tenant, c.awb, deadline)
+  await dropReplaced()
+  // Still there: the worker is sending the old one right now. Ours waits its turn in the outbox and goes out after it.
+  const [sending] = await sql`select 1 from outbox where conversation_id = ${c.id} and action in ${sql(VISITS)} and idem_key <> ${key} and status = 'pending'`
+  return attemptWrite(key, c.tenant, c.awb, sending ? 0 : deadline)
 }
+
+// The customer's newest booking or return is the one that counts. An older one that has not gone out is dropped,
+// or a late retry would land after the new one and undo it.
+const VISITS = ['reattempt', 'rto']
+const dropReplaced = () => sql`update outbox o set status = 'failed', error = 'REPLACED', updated_at = now()
+  where o.action in ${sql(VISITS)} and (o.error = 'GAVE_UP' or o.status = 'pending') and (o.locked_until is null or o.locked_until < now())
+    and exists (select 1 from outbox n where n.conversation_id = o.conversation_id and n.action in ${sql(VISITS)} and n.id > o.id)`
 
 async function attemptWrite(key: string, tenant: string, awb: string, deadline: number): Promise<WriteResult> {
   // Claim the row so the worker and a request never send it at the same moment.
@@ -428,6 +439,7 @@ async function attemptWrite(key: string, tenant: string, awb: string, deadline: 
 // Worker: finishes writes whose request ran out of time or whose process died. Oldest first,
 // one at a time per conversation, so an address lands before the re-attempt that depends on it.
 export async function runOutbox() {
+  await dropReplaced()
   const rows = await sql`
     select o.idem_key, o.action, o.payload, o.attempts, o.conversation_id, c.tenant, c.awb from outbox o join conversations c on c.id = o.conversation_id
     where o.status = 'pending' and (o.locked_until is null or o.locked_until < now())
@@ -436,6 +448,7 @@ export async function runOutbox() {
   for (const r of rows) {
     const res = await attemptWrite(r.idem_key, r.tenant, r.awb, Date.now() + 25_000)
     if (res.kind === 'pending' && r.attempts + 1 < MAX_WRITE_ATTEMPTS) continue
+    if (res.kind === 'failed' && res.error.code === 'REPLACED') continue // the customer chose something else meanwhile
     const final = res.kind === 'pending' ? { kind: 'failed' as const, error: new TmsError(0, 'GAVE_UP', 'retries exhausted', false) } : res
     if (res.kind === 'pending') await sql`update outbox set status = 'failed', error = 'GAVE_UP' where idem_key = ${r.idem_key}`
     await finishLater(r.conversation_id, { type: r.action, ...r.payload } as Action, final)

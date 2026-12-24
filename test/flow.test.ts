@@ -175,11 +175,43 @@ describe('conversation flow', () => {
     expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
   })
 
+  it.each([
+    ['another slot', 'tomorrow morning', 'thursday evening', { date: '2026-12-24', slot: 'evening' }],
+    ['a slot after a return', 'cancel it', 'I want it, thursday evening', { date: '2026-12-24', slot: 'evening' }],
+  ])('a write that still waits is dropped when the customer agrees to %s', async (_, first, second, body) => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say(first)
+    fake.faults.push(...Array(6).fill('500'))
+    await c.say('yes')
+    await c.say(second)
+    await c.say('yes')
+    await sql`update outbox set locked_until = null`
+    await runOutbox()
+    await runOutbox()
+    expect(fake.writes.map((w) => [w.action, w.body])).toEqual([['reattempt', body]])
+    expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
+  })
+
+  it('a write in flight when the customer changes the slot goes first, and is not sent again after the new one', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('tomorrow morning')
+    fake.faults.push(...Array(6).fill('500'))
+    await c.say('yes')
+    await sql`update outbox set locked_until = now() + interval '40 seconds'` // the worker is sending it
+    await c.say('thursday evening')
+    expect(await c.say('yes')).toEqual([expect.stringContaining("We're finalising this")])
+    expect(fake.writes).toEqual([])
+    await sql`update outbox set locked_until = null` // that attempt failed
+    await runOutbox()
+    await runOutbox()
+    expect(fake.writes.map((w) => w.body)).toEqual([{ date: '2026-12-24', slot: 'evening' }])
+  })
+
   it('a 422 from the TMS hands over to a human instead of claiming success', async () => {
     const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
     await c.say('tomorrow evening')
-    // The engine never proposes a bad date, so corrupt the pending proposal to see the TMS refuse it.
-    await sql`update conversations set state = jsonb_set(state, '{pending,0,date}', '"2026-12-31"') where id = ${c.id}`
+    // The engine never proposes a bad slot, and looks at the date again on the yes, so corrupt the slot to see the TMS refuse it.
+    await sql`update conversations set state = jsonb_set(state, '{pending,0,slot}', '"night"') where id = ${c.id}`
     await c.say('yes')
     expect(fake.writes).toHaveLength(0)
     expect(await status(c.id)).toMatchObject({ status: 'needs_human' })
