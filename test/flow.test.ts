@@ -1,5 +1,5 @@
 // Whole conversations through the eval hooks, against Postgres (ndr_test) and the fake TMS.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setup } from './support.ts'
 import { app, resetLimits } from '../src/server.ts'
 import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers, scheduled, startBackground, stopBackground } from '../src/conversation.ts'
@@ -630,6 +630,22 @@ describe('timers and feed watch', () => {
     resetFeed() // a restart: memory is gone, the database is not
     await checkFeed(1)
     expect((await sql`select awb from conversations where tenant = 'pilot' order by created_at, awb`).map((r) => r.awb)).toEqual([first.awb, second.awb])
+  })
+
+  it('says once in the log that the cap is reached, and again only after there was room', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const said = () => log.mock.calls.filter(([m]) => String(m).includes('PILOT_CAP')).length
+      const [first] = [0, 1].map(() => fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' }))
+      await checkFeed(1)
+      for (let i = 0; i < 3; i++) await checkFeed(1)
+      expect(said()).toBe(1)
+      await sql`update conversations set status = 'resolved' where awb = ${first.awb}`
+      await checkFeed(1) // room for one: the second NDR opens
+      fake.seed({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+      for (let i = 0; i < 2; i++) expect(await checkFeed(1)).toBe('cap')
+      expect(said()).toBe(2)
+    } finally { log.mockRestore() }
   })
 
   it('the pilot cap counts open chats, not every chat ever opened', async () => {

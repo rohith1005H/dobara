@@ -677,10 +677,10 @@ export async function startDemo(reasonCode: string, language: string, customerNa
 // also the outbound traffic that keeps a free host from putting the app to sleep (see README); there is no other ping.
 // Every call is "background": it leaves a third of each minute free for chats, and the check gives up rather than
 // wait more than a few seconds for room.
-const feed = { page: 1, seen: undefined as Set<string> | undefined }
-export const resetFeed = () => Object.assign(feed, { page: 1, seen: undefined })
+const feed = { page: 1, seen: undefined as Set<string> | undefined, full: false }
+export const resetFeed = () => Object.assign(feed, { page: 1, seen: undefined, full: false })
 const PER_PAGE = 50
-export async function checkFeed(cap = Number(process.env.PILOT_CAP ?? 60)): Promise<'off' | 'busy' | 'same' | 'cap' | 'read'> {
+export async function checkFeed(cap = Number(process.env.PILOT_CAP ?? 5)): Promise<'off' | 'busy' | 'same' | 'cap' | 'read'> {
   const key = process.env.TMS_API_KEY
   if (!key) return 'off'
   const t = tms(key)
@@ -696,7 +696,12 @@ export async function checkFeed(cap = Number(process.env.PILOT_CAP ?? 60)): Prom
 
   const [{ count }] = await sql`select count(*)::int from conversations
     where tenant = 'pilot' and status in ('awaiting_customer', 'active', 'needs_human', 'human')` // open chats
-  if (count >= cap) return 'cap' // nothing is marked seen, so these NDRs are looked at again next time
+  if (count >= cap) { // nothing is marked seen, so these NDRs are looked at again next time
+    if (!feed.full) console.log(`feed watch: ${count} chats are open (PILOT_CAP is ${cap}), so new NDRs get no chat until one is closed`)
+    feed.full = true
+    return 'cap'
+  }
+  feed.full = false
   feed.seen ??= new Set((await sql`select ndr_id from ndrs where tenant = 'pilot'`).map((r) => r.ndr_id as string))
   const slow = { background: true, deadline: Date.now() + 10 * 60_000 }
   let from = feed.page
