@@ -294,10 +294,9 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
       writeFailed ||= status === 'needs_human'
       if (status !== 'resolved') break
     }
-    // An address alone does not bring the courier back (the TMS keeps status NDR), so ask for a slot. Not booked unless they give one.
-    if (st.done.includes('address') && d.commit?.some((a) => a.type === 'address') && !d.commit.some((a) => a.type === 'reattempt') && status === 'resolved') {
-      says.push({ key: 'ask_day_slot' })
-      st.asked = 'day'
+    if (d.commit && status === 'resolved' && needsDay(st)) {
+      says.push(askDay(st))
+      status = 'active'
     }
 
     status = keepForDesk(st, status)
@@ -331,6 +330,10 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
 
 // A customer who asked for a person stays with the desk until it takes over or closes the chat, booked or not.
 const keepForDesk = (st: State, status: Status): Status => (st.person !== undefined && ['active', 'resolved'].includes(status) ? 'needs_human' : status)
+
+// A new address or online payment alone does not bring the courier back (the TMS keeps status NDR), so we ask for a day.
+const needsDay = (st: State) => !st.booked && !st.done.includes('rto')
+const askDay = (st: State): Say => { st.asked = 'day'; return { key: 'ask_day_slot' } }
 
 // What a finished write means for the customer. Used right after the write and by the worker.
 type WriteResult = { kind: 'ok'; shipment: Shipment } | { kind: 'pending' } | { kind: 'failed'; error: TmsError }
@@ -447,13 +450,21 @@ async function finishLater(id: string, action: Action, r: Exclude<WriteResult, {
     const after = afterWrite(c, st, action, r)
     if (action.type === 'opt-out') return
     const quiet = c.status === 'opted_out' || (await isOptedOut(c.tenant, c))
+    // No day yet: ask for one, unless another write is on its way, a question is open, or the desk is talking to them.
+    const [next] = await sql`select 1 from outbox where conversation_id = ${id} and status = 'pending' and action <> 'opt-out' limit 1`
+    if (after.status === 'resolved' && needsDay(st) && !next) {
+      if (!st.pending && c.status !== 'human') after.say.push(askDay(st))
+      after.status = 'active'
+    }
     const { texts } = quiet ? { texts: [] } : await sendAgent(c, c.language, after.say, now)
     const status = quiet ? c.status : c.status === 'human' ? 'human' : keepForDesk(st, after.status)
+    const waiting = status === 'active'
     const outcome = after.outcome && (after.outcome === 'rto' || !RESCUED.includes(c.outcome ?? '')) ? after.outcome : c.outcome
     await tx`update conversations set state = ${sql.json(st as any)}, status = ${status}, outcome = ${outcome},
       address = ${sql.json((after.patch?.address ?? c.address) as any)}, payment_mode = ${after.patch?.payment_mode ?? c.payment_mode},
       last_message = ${texts.at(-1) ?? c.last_message}, last_message_at = ${texts.length ? now : c.last_message_at},
-      resolved_at = ${status === 'resolved' ? c.resolved_at ?? now : c.resolved_at} where id = ${id}`
+      waiting_since = ${waiting ? now : c.waiting_since}, resolved_at = ${status === 'resolved' ? c.resolved_at ?? now : c.resolved_at} where id = ${id}`
+    if (waiting) remindLater(c.tenant, now)
     if (status === 'needs_human' && after.status === 'needs_human') {
       // GAVE_UP: the TMS never answered after every retry. The desk can requeue it (retry-write).
       const reason = r.kind === 'failed' && r.error.code === 'GAVE_UP' ? 'write_gave_up' : 'write_failed'

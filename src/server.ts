@@ -191,8 +191,8 @@ app.get('/api/metrics', async (c) => {
     select c.*,
       exists (select 1 from events e where e.conversation_id = c.id and e.type in ('message_out', 'reminder')) as was_contacted,
       exists (select 1 from events e where e.conversation_id = c.id and e.type = 'message_in') as has_replied,
-      (select min(o.updated_at) from outbox o where o.conversation_id = c.id and o.status = 'done'
-        and o.action in ('reattempt', 'address', 'payment-mode')) as rescued_at,
+      -- Rescued = the TMS booked a courier visit. A new address or online payment alone brings nobody.
+      (select min(o.updated_at) from outbox o where o.conversation_id = c.id and o.status = 'done' and o.action = 'reattempt') as rescued_at,
       coalesce((n.data->>'attempted_at')::timestamptz, c.created_at) as attempted_at
     from conversations c left join ndrs n on n.tenant = c.tenant and n.ndr_id = c.ndr_id
     where c.tenant not like 'eval:%' and c.created_at >= ${since}`

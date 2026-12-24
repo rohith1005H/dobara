@@ -89,6 +89,26 @@ describe('conversation flow', () => {
     expect(fake.writes.map((w) => w.action)).toEqual(['address'])
   })
 
+  it.each([
+    ['a new address', { reason_code: 'ADDRESS_ISSUE' }, 'Flat 4, MG Road, near City Mall, 400021', 'address'],
+    ['online payment', { reason_code: 'COD_NOT_READY' }, 'pay online', 'payment-mode'],
+  ])('%s alone brings no courier: the chat stays open and asks for a day, also when the write lands late', async (_, seed, ask, action) => {
+    for (const late of [false, true]) {
+      const c = await start(seed)
+      await c.say(ask)
+      if (late) fake.faults.push(...Array(6).fill('500'))
+      await c.say('yes')
+      await sql`update outbox set locked_until = null`
+      await runOutbox()
+      const [row] = await sql`select status, last_message, waiting_since, state from conversations where id = ${c.id}`
+      expect(row).toMatchObject({ status: 'active', last_message: expect.stringContaining('When should the courier come?'), waiting_since: NOW })
+      await c.say('tomorrow evening')
+      await c.say('yes')
+      expect(fake.writes.filter((w) => w.awb === c.awb).map((w) => w.action)).toEqual([action, 'reattempt'])
+      expect(await status(c.id)).toMatchObject({ status: 'resolved' })
+    }
+  })
+
   it('sends nothing after an opt-out, records it in the TMS, and the desk cannot message', async () => {
     const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
     expect(await c.say('STOP')).toHaveLength(1) // the one acknowledgement
@@ -443,9 +463,24 @@ describe('metrics', () => {
     expect(m.byReason).toEqual([{ reason: 'CUSTOMER_NOT_REACHABLE', contacted: 2, rescued: 1 }])
 
     // A crash after the write rolls the chat row back but keeps the write and the event log: still a reply, never 1 of 0.
-    await sql`update conversations set last_customer_at = null where id = ${pilot.id}`
+    await sql`update conversations set state = ${sql.json(newState() as any)}, status = 'active' where id = ${pilot.id}`
     const after: any = await (await app.request('/api/metrics?range=all', { headers: { cookie } })).json()
     expect(after).toMatchObject({ replied: 1, rescued: 1 })
+  })
+
+  it('a new address or online payment is a rescue only once a courier visit is booked', async () => {
+    const cookie = await login()
+    const metrics = async () => (await app.request('/api/metrics?range=all', { headers: { cookie } })).json()
+    const ids: string[] = []
+    for (const [reason_code, ask] of [['ADDRESS_ISSUE', 'Flat 4, MG Road, near City Mall, 400021'], ['COD_NOT_READY', 'pay online']]) {
+      const c = (await startConversation('demo', fake.seed({ reason_code })))!.conversation
+      for (const t of [ask, 'yes']) await handleCustomerMessage(c.id, t)
+      ids.push(c.id)
+    }
+    expect(fake.writes.map((w) => w.action)).toEqual(['address', 'payment-mode'])
+    expect(await metrics()).toMatchObject({ replied: 2, rescued: 0 })
+    for (const t of ['tomorrow evening', 'yes']) await handleCustomerMessage(ids[0], t)
+    expect(await metrics()).toMatchObject({ replied: 2, rescued: 1 })
   })
 })
 
