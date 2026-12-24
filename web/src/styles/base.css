@@ -113,6 +113,8 @@ label { font-weight: 650; }
 .chip:hover { background: var(--wash); }
 .chip input { position: absolute; opacity: 0; pointer-events: none; }
 .chip:has(input:checked) { background: var(--block); color: var(--block-fg); box-shadow: none; }
+.chip:has([type='checkbox'])::before { content: ''; display: grid; place-items: center; width: 17px; height: 17px; margin-right: 9px; border: 2px solid currentColor; font-size: 15px; line-height: 1; }      /* several can be on: a box with a tick */
+.chip:has([type='checkbox']:checked)::before { content: '✓'; content: '✓' / ''; }      /* the empty half: not read aloud */
 .chip:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
 
 .segmented { display: inline-flex; gap: 4px; }
@@ -171,4 +173,8 @@ main:focus { outline: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+@media (forced-colors: active) {      /* Windows high contrast paints every background the same: draw edges instead */
+  input, textarea, select, .btn, .chip, .choice, .segmented :is(button, label), .bubble, .send, .front-box, .reader, .door { border: 1px solid !important; }
+  :is(.chip, .choice, .segmented label):has(input:checked), [aria-pressed='true'], .row[aria-current], .topbar [aria-current='page'] { border: 4px solid Highlight !important; }
 }

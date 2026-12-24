@@ -12,6 +12,7 @@ import {
   bus, clock, handleCustomerMessage, humanMessage, requeueWrites, resolveByHuman, setHuman, startDemo, startEval, HttpError, type Row,
 } from './conversation.ts'
 import { LANGS } from './lang.ts'
+import { istToday, validDays, validSlots } from './understand.ts'
 
 const SESSION_SECRET = process.env.SESSION_SECRET || randomBytes(32).toString('hex') // random = sessions end on restart
 const SESSION_HOURS = 12
@@ -127,10 +128,13 @@ app.get('/api/health/db', async (c) => { // for uptime monitoring
 
 // --- conversations -----------------------------------------------------------------------
 const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null)
-const summary = (r: Row) => ({
+// A chat that needs a person also carries when it was handed over, and why.
+type Listed = Row & { handed_at?: Date; handed_why?: string }
+const summary = (r: Listed) => ({
   id: r.id, awb: r.awb, brand: r.brand, customerName: r.customer_name, city: r.city, reasonCode: r.reason_code,
   language: r.language, status: r.status, outcome: r.outcome, lastMessage: r.last_message, lastMessageAt: iso(r.last_message_at),
   createdAt: iso(r.created_at), resolvedAt: iso(r.resolved_at),
+  ...(r.handed_at && { waitingSince: iso(r.handed_at), waitingWhy: r.handed_why }),
 })
 const chatUrl = (r: Row) => `${process.env.PUBLIC_URL ?? ''}/chat/${r.chat_token}`
 
@@ -141,18 +145,27 @@ app.get('/api/conversations', async (c) => {
     try { after = JSON.parse(Buffer.from(q.cursor, 'base64url').toString()) } catch { /* checked next */ }
     if (!Array.isArray(after) || typeof after[1] !== 'string' || !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(after[0]) || Number.isNaN(Date.parse(after[0]))) throw fail(400, 'BAD_CURSOR', 'Bad cursor')
   }
+  // Every word of a search must be somewhere in the row: "asha verma" also finds Asha Rani Verma.
+  const words = (q.q ?? '').split(/\s+/).filter(Boolean).map((w) => `%${w}%`)
+  // The newest first, but among those who need a person, whoever has waited longest.
+  const waiting = q.status === 'needs_human'
+  const key = waiting ? sql`coalesce(handed_at, created_at)` : sql`created_at`
   const rows = (await sql`
-    select * from conversations where true
+    select * from conversations left join lateral (
+      select date_trunc('milliseconds', at) as handed_at, data->>'reason' as handed_why from events
+      where conversation_id = conversations.id and type = 'handoff' order by events.id desc limit 1
+    ) handed on status = 'needs_human'
+    where true
     ${q.status ? sql`and status = ${q.status}` : sql``}
     ${q.reason ? sql`and reason_code = ${q.reason}` : sql``}
     ${q.brand ? sql`and brand = ${q.brand}` : sql``}
     ${q.language ? sql`and language = ${q.language}` : sql``}
-    ${q.q ? sql`and (awb ilike ${'%' + q.q + '%'} or customer_name ilike ${'%' + q.q + '%'} or city ilike ${'%' + q.q + '%'})` : sql``}
-    ${after ? sql`and (created_at, id) < (${after[0]}::timestamptz, ${after[1]})` : sql``}
-    order by created_at desc, id desc limit 51`) as unknown as Row[]
+    ${words.length ? sql`and concat_ws(' ', awb, customer_name, city, brand) ilike all (${words}::text[])` : sql``}
+    ${after ? sql`and (${key}, id) ${waiting ? sql`>` : sql`<`} (${after[0]}::timestamptz, ${after[1]})` : sql``}
+    order by ${waiting ? sql`${key}, id` : sql`${key} desc, id desc`} limit 51`) as unknown as Listed[]
   const page = rows.slice(0, 50)
   const last = page.at(-1)
-  const nextCursor = rows.length > 50 && last ? Buffer.from(JSON.stringify([iso(last.created_at), last.id])).toString('base64url') : null
+  const nextCursor = rows.length > 50 && last ? Buffer.from(JSON.stringify([iso((waiting && last.handed_at) || last.created_at), last.id])).toString('base64url') : null
   return c.json({ items: page.map(summary), nextCursor })
 })
 
@@ -167,7 +180,7 @@ app.get('/api/conversations/:id', async (c) => {
     ...summary(r),
     customerPhoneMasked: 'XXXXXX' + r.phone.slice(-4),
     address: { line1: r.address.line1, ...(r.address.landmark && { landmark: r.address.landmark }), city: r.address.city, pincode: r.address.pincode },
-    codAmount: r.cod_amount, paymentMode: r.payment_mode, items: r.items, chatUrl: chatUrl(r),
+    codAmount: r.cod_amount, paymentMode: r.payment_mode, items: r.items, chatUrl: chatUrl(r), booked: r.state.booked ?? null,
     timeline: events.map((e) => ({ id: String(e.id), type: e.type, at: iso(e.at), actor: e.actor, ...(e.text && { text: e.text }), ...(e.data && { data: e.data }) })),
   })
 })
@@ -282,15 +295,31 @@ app.get('/api/stream', (c) => streamSSE(c, async (stream) => {
 }))
 
 // --- the customer's chat (the random token is the only key) -------------------------------------
+// What the bot's last message asks for, so that the chat can offer buttons that answer it, whatever its wording is.
+// The first question depends on why the delivery failed; for all others the engine notes what it asked (state.asked).
+const FIRST_QUESTION: Record<string, string> = {
+  CUSTOMER_NOT_REACHABLE: 'day', FUTURE_DELIVERY_REQUESTED: 'day', ADDRESS_ISSUE: 'line1', COD_NOT_READY: 'pay_or_day', CUSTOMER_REFUSED: 'still_want',
+}
+function openQuestion(r: Row, template = '') {
+  const { asked, draft } = r.state, now = clock.now()
+  const first = FIRST_QUESTION[r.reason_code]
+  const what = /^(open|q)_/.test(template) ? first : asked ?? (/^(off_topic|reminder)$/.test(template) ? first : undefined)
+  if (what === 'slot' && draft.date) return { what, slots: validSlots(draft.date, now) }
+  if (what === 'day' || what === 'pay_or_day') return { what, day: validDays(now).find((d) => d !== istToday(now)) }
+  return what ? { what } : null
+}
 async function chatView(token: string) {
   const [[r], msgs] = await Promise.all([
     sql<Row[]>`select * from conversations where chat_token = ${token}`,
-    sql`select id, actor, text, at from events where conversation_id = (select id from conversations where chat_token = ${token})
+    sql`select id, actor, text, at, data->>'template' as template from events where conversation_id = (select id from conversations where chat_token = ${token})
       and text is not null and actor in ('agent', 'customer', 'human') order by id`,
   ])
   if (!r) throw fail(404, 'NOT_FOUND', 'No such chat')
+  const last = msgs.at(-1)
+  const asks = last?.actor === 'agent' && ['awaiting_customer', 'active', 'needs_human'].includes(r.status) ? openQuestion(r, last.template) : null
   return {
-    brand: r.brand, customerFirstName: r.customer_name.split(' ')[0], status: r.status,
+    brand: r.brand, customerFirstName: r.customer_name.split(' ')[0], language: r.language, status: r.status, asks,
+    waitsForTeam: ['needs_human', 'human'].includes(r.status) && !asks && last?.actor !== 'human',
     messages: msgs.map((m) => ({ id: String(m.id), from: m.actor, text: m.text, at: iso(m.at) })),
   }
 }
@@ -346,6 +375,8 @@ const FIRST: Record<string, string[]> = {
 }
 // Signed out, every address of the desk is the sign-in page, with its form already in it (door.html, see web/vite.config.ts).
 // A browser may keep the page as long as a session lasts, so that a later visit starts at once; web/src/main.tsx then looks for a newer one.
+// That request (sec-fetch-dest: empty, the page is not being opened) gets no Link: some browsers would load the data again and hand out that copy,
+// by then old, at the next refresh.
 // It keeps it for this very session cookie only: signed in or out, the same address is another page. The sign-in form it may keep for /login alone:
 // Safari files an answer under the cookie of the moment it arrives, so whoever signs in quickly could later be handed a form kept for the desk.
 const page = (name: string) => serveStatic({ path: `./web/dist/${name}.html`, precompressed: true })
@@ -356,7 +387,7 @@ app.get('*', compress(), async (c, next) => {
   c.header('Vary', 'Cookie')
   if (signedOut || path === '/login') return door(c, next)
   const first = chat ? [path] : url.includes('?') ? [] : FIRST[path] ?? []
-  if (first.length) c.header('Link', first.map((u) => `</api${u}>; rel=preload; as=fetch; crossorigin`).join(', '))
+  if (first.length && c.req.header('sec-fetch-dest') !== 'empty') c.header('Link', first.map((u) => `</api${u}>; rel=preload; as=fetch; crossorigin`).join(', '))
   return index(c, next)
 })
 app.get('*', (c) => c.text('The web app is not built. Run: pnpm build:web', 404, { 'Cache-Control': 'no-store' }))

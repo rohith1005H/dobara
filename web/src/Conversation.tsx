@@ -1,7 +1,7 @@
 // One conversation on a paper label: who, what, the talk so far, and what the desk can do.
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import {
-  api, fmtTime, rupees, scriptLang, useFetch, LANGS, OUTCOMES, REASONS, STATUSES,
+  api, fmtTime, rupees, scriptLang, useDraft, useFetch, useStayAtEnd, LANGS, OUTCOMES, REASONS, STATUSES,
   type ConversationDetail, type ConversationSummary, type Outcome, type TimelineEvent,
 } from './api.ts'
 import { describeEvent, describeTry, groupTimeline, isWriteFail, isWriteOk, writeGaveUp, type Write } from './events.ts'
@@ -20,13 +20,11 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
   const { data: c, error, reload } = useFetch<ConversationDetail>('/conversations/' + encodeURIComponent(id), version)
   const [busy, setBusy] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [reply, setReply] = useState('')
+  const [reply, setReply] = useDraft('desk:' + id)
   const [outcome, setOutcome] = useState('')
   const talk = useRef<HTMLOListElement>(null)
-  const count = c?.timeline.length ?? 0
-  useEffect(() => {
-    talk.current?.scrollTo({ top: talk.current.scrollHeight })
-  }, [count])
+  const jumpToEnd = useStayAtEnd(talk, c?.timeline.length ?? 0)
+  const justTaken = useRef(false)      // the reply box that appears then gets the cursor
 
   const act = async (label: string, path: string, body?: unknown) => {
     setBusy(label)
@@ -52,8 +50,8 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
         {error ? (
           <div className="convo-state" role="alert">
             <h2>{error.status === 404 ? 'Not found' : 'Didn’t load'}</h2>
-            {error.status !== 404 && <p>{error.message}</p>}
-            {error.status !== 404 && <button className="btn" onClick={reload}>Try again</button>}
+            <p>{error.status === 404 ? 'There is no delivery at this address. The link may be wrong.' : error.message}</p>
+            {error.status !== 404 ? <button className="btn" onClick={reload}>Try again</button> : onBack && <button className="btn" onClick={onBack}>All deliveries</button>}
           </div>
         ) : (
           <div className="convo-state" aria-busy="true" aria-label="Loading">
@@ -71,6 +69,10 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
   const first = c.customerName.split(' ')[0]
   const items = groupTimeline(c.timeline)
   const lastCustomer = c.timeline.findLast((e) => e.actor === 'customer' && isMessage(e))?.id
+  const tooLong = reply.trim().length > 1000
+  // What came out of it. A booked visit says when, also after a new address or online payment.
+  const visit = c.booked && c.outcome !== 'rto' && `New slot: ${day(c.booked.date)}, ${c.booked.slot}`
+  const result = [c.outcome && c.outcome !== c.status && !(visit && c.outcome === 'reattempt') && (OUTCOMES[c.outcome] ?? c.outcome), visit].filter(Boolean)
   const item = c.items.map((i) => (i.qty > 1 ? `${i.name} × ${i.qty}` : i.name)).join(', ')
 
   return (
@@ -83,17 +85,17 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
           {item && <>{item} from {c.brand}, </>}{rupees(c.codAmount)} {PAYMENT[c.paymentMode] ?? c.paymentMode.toLowerCase().replace(/_/g, ' ')}
         </p>
         <p className="convo-facts">
-          <StatusBadge status={c.status} /> · {REASONS[c.reasonCode] ?? c.reasonCode} · <span lang={c.language === 'hinglish' ? 'en' : c.language}>{LANGS[c.language] ?? c.language}</span>
-          {c.outcome && c.outcome !== c.status && <> · {OUTCOMES[c.outcome] ?? c.outcome}</>}
+          <StatusBadge status={c.status} /> · Failed because: {REASONS[c.reasonCode] ?? c.reasonCode} · <span lang={c.language === 'hinglish' ? 'en' : c.language}>{LANGS[c.language] ?? c.language}</span>
+          {result.map((r) => <Fragment key={String(r)}> · {r}</Fragment>)}
         </p>
         <p className="convo-facts">
-          {c.address.line1}{c.address.landmark && `, near ${c.address.landmark}`}, {c.address.city} {c.address.pincode} · <span className="mono">{c.awb}</span> · <a href={new URL(c.chatUrl, location.origin).href} target="_blank" rel="noreferrer">Customer’s chat</a>
+          {c.address.line1}{c.address.landmark && `, near ${c.address.landmark}`}, {c.address.city} {c.address.pincode} · <span className="mono">{c.awb}</span> · Phone <span className="mono">{c.customerPhoneMasked}</span> (in full in the TMS) · <a href={new URL(c.chatUrl, location.origin).href} target="_blank" rel="noreferrer">Customer’s chat</a>
         </p>
       </header>
 
       {writeGaveUp(c.timeline) && (
         <div className="convo-stuck" role="alert">
-          <p>The courier’s system never saved this change.</p>
+          <p>The TMS never saved this change.</p>
           <button className="btn" disabled={!!busy} onClick={() => act('retry', 'retry-write')}>{busy === 'retry' ? 'Sending…' : 'Send again'}</button>
         </div>
       )}
@@ -114,17 +116,21 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
 
       {actionError && <p className="inline-error" role="alert">{actionError}</p>}
 
+      {isHuman && tooLong && <p className="inline-error" role="alert">Too long. 1,000 characters at most.</p>}
       {isHuman && (
         <form
           className="convo-reply"
           onSubmit={async (e) => {
             e.preventDefault()
-            if (reply.trim() && (await act('send', 'messages', { text: reply.trim() }))) setReply('')
+            if (busy || tooLong || !reply.trim()) return
+            jumpToEnd()
+            if (await act('send', 'messages', { text: reply.trim() })) setReply('')
           }}
         >
           <label className="sr-only" htmlFor="reply">Reply to {first}</label>
           <textarea
             id="reply"
+            ref={(box) => { if (box && justTaken.current) { justTaken.current = false; box.focus() } }}
             rows={2}
             value={reply}
             placeholder={`Reply to ${first}`}
@@ -136,7 +142,7 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
               }
             }}
           />
-          <button className="btn" disabled={!!busy || !reply.trim()}>{busy === 'send' ? 'Sending…' : 'Send'}</button>
+          <button className="btn" disabled={!!busy || tooLong || !reply.trim()}>{busy === 'send' ? 'Sending…' : 'Send'}</button>
         </form>
       )}
       {c.status === 'opted_out' && <p className="convo-note">Asked us to stop. No more messages.</p>}
@@ -144,7 +150,7 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
       {c.status !== 'opted_out' && (
         <div className="convo-actions">
           {!isHuman && (
-            <button className="btn" disabled={!!busy} onClick={() => act('takeover', 'takeover')}>{busy === 'takeover' ? 'Taking over…' : 'Take over'}</button>
+            <button className="btn" disabled={!!busy} onClick={async () => { justTaken.current = await act('takeover', 'takeover') }}>{busy === 'takeover' ? 'Taking over…' : 'Take over'}</button>
           )}
           {isHuman && (
             <button className="btn ghost" disabled={!!busy} onClick={() => act('release', 'release')}>{busy === 'release' ? 'Handing back…' : 'Hand back'}</button>
@@ -181,24 +187,16 @@ function Said({ e, first, latest }: { e: TimelineEvent; first: string; latest: b
   )
 }
 
-const show = (v: unknown) => (typeof v === 'object' ? JSON.stringify(v) : String(v))
 function EventLine({ e }: { e: TimelineEvent }) {
   const { title, text, tone } = describeEvent(e)
-  const data = Object.entries(e.data ?? {}).filter(([, v]) => v != null && v !== '')
   return (
     <li className={'ev ' + (tone ?? '')}>
       <time dateTime={e.at}>{fmtTime(e.at)}</time> {title}{text && <>. <span lang={scriptLang(text)}>{text}</span></>}
-      {data.length > 0 && (
-        <details>
-          <summary>Data</summary>
-          <dl>{data.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{show(v)}</dd></div>)}</dl>
-        </details>
-      )}
     </li>
   )
 }
 
-// One change in TMS with every try under it. Every try carries the same key, so TMS can never apply it twice.
+// One change in the TMS with every try under it. Every try carries the same key, so the TMS can never apply it twice.
 function WriteLine({ w }: { w: Write }) {
   const word = w.state === 'ok' ? 'saved' : w.state === 'bad' ? 'not saved' : 'saving…'
   return (

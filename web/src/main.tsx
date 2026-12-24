@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot, hydrateRoot } from 'react-dom/client'
-import { api, signIn } from './api.ts'
+import { api, forgetDrafts, signIn } from './api.ts'
 import { Link, navigate, useUrl } from './router.tsx'
 import { Console } from './Console.tsx'
 import { Chat } from './Chat.tsx'
@@ -59,7 +59,7 @@ function Desk({ path, url }: { path: string; url: URL }) {
         <nav aria-label="Main">
           {NAV.map(([href, label]) => <Link key={href} href={href} aria-current={path === href ? 'page' : undefined}>{label}</Link>)}
         </nav>
-        <button className="sign-out" onClick={() => api('/logout', { method: 'POST' }).finally(() => navigate('/login'))}>Sign out</button>
+        <button className="sign-out" onClick={() => { forgetDrafts(); api('/logout', { method: 'POST' }).finally(() => navigate('/login')) }}>Sign out</button>
       </header>
       {!online && <p className="offline" role="status">You’re offline. What you see may be old.</p>}
       {!ready && !error && !playing && <p className="empty" role="status">Loading</p>}
@@ -70,7 +70,7 @@ function Desk({ path, url }: { path: string; url: URL }) {
         ) : path === '/' ? (
           <Console url={url} />
         ) : path === '/demo' ? (
-          <Demo />
+          <Demo id={url.searchParams.get('c')} />
         ) : path === '/settings' ? (
           <Settings />
         ) : (
@@ -89,15 +89,17 @@ const app = (
     </CrashGuard>
   </StrictMode>
 )
-// The page may be one that this browser kept from an earlier visit (see src/server.ts). It is there at once, and only now we ask for the newest, which
-// replaces it for the next visit. If that names other files, there has been an update: start over with it, unless somebody is busy with this one already.
+// The page may be one that this browser kept from an earlier visit (see src/server.ts). It is there at once, and only now we ask for the newest.
+// If that names other files, there has been an update: start over with it, or, if somebody is busy with this one already, keep the new one for the next visit.
 // kept() is in index.html. Of a kept page Chrome and Firefox say that 0 bytes came over the line, Safari 0 or 300. A page just loaded again never counts as
 // kept, so this cannot go round in circles.
 declare const kept: () => boolean
 if (kept())
-  fetch(location.href, { cache: 'no-cache', priority: 'low' }).then(async (r) => {
+  fetch(location.href, { cache: 'no-store', priority: 'low' }).then(async (r) => {
     const files = (r.ok && (await r.text()).match(/\/assets\/index-[\w-]+\.\w+/g)) || []
-    if (files.some((f) => !document.head.innerHTML.includes(f)) && !navigator.userActivation?.hasBeenActive) location.reload()
+    if (files.every((f) => document.head.innerHTML.includes(f))) return
+    if (navigator.userActivation?.hasBeenActive) void fetch(location.href, { cache: 'reload' })
+    else location.reload()
   }, () => {})
 // Whoever is signed out gets the page with the sign-in form already in it (see door in vite.config.ts), whatever the address was. React takes it over as it stands.
 if (root.firstElementChild) {

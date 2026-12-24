@@ -75,9 +75,10 @@
 .row-mid { font-size: calc(1 * var(--u)); }
 .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .when { flex-shrink: 0; }
-.row:hover, .row[aria-current] { background: var(--white); color: var(--ink); --fg: var(--ink); --fg-dim: var(--ink); --accent: var(--crimson); }
+.row:hover { background: var(--wash); }
+.row[aria-current] { background: var(--white); color: var(--ink); --fg: var(--ink); --fg-dim: var(--ink); --accent: var(--crimson); }
 .row:focus-visible { outline-offset: -3px; }
-.row:is(:hover, [aria-current]):focus-visible { outline-color: var(--ink); }
+.row[aria-current]:focus-visible { outline-color: var(--ink); }
 .arrived { animation: arrived 1.6s ease-out; }
 @keyframes arrived { from, 40% { background: var(--white); color: var(--ink); } }
 .skeleton-row { display: grid; gap: 8px; }
@@ -99,8 +100,26 @@
 .arriving > :not(.skip-show), .room:has(.arriving) .topbar { opacity: 0; }
 .turning .front-box { opacity: 0; }
 
-/* A phone held upright: the page scrolls, and the lens slides along with it (see scrolled() in host.ts). */
-@media (max-aspect-ratio: 4/5) {
+/* A turned phone or half a window: too narrow for the list beside the numbers. The menu gets the top line, and an open delivery the whole window. */
+@media (max-width: 1000px) and (not ((max-aspect-ratio: 4/5) or (max-width: 500px))) {
+  .room .topbar { right: calc(2.4 * var(--u)); }
+  .numbers { position: absolute; left: calc(3.8 * var(--u)); top: calc(3.75 * var(--u)); width: calc(100vw - 37.4 * var(--u)); }
+  .numbers-row, .caption-line, .numbers .banner { position: static; }
+  .numbers-row { flex-wrap: wrap; gap: 0 calc(0.6 * var(--u)); height: auto; }
+  .caption-line { margin-top: calc(0.3 * var(--u)); font-size: min(5 * var(--u), 148 * var(--u) / var(--chars), 2.85 * (100vw - 38 * var(--u)) / var(--chars)); }
+  .figure { left: calc(-0.4 * var(--u)); top: calc(8.4 * var(--u)); }
+  .list-pane { top: calc(3.75 * var(--u)); height: min(30.6 * var(--u), 100dvh - 4.75 * var(--u)); }
+  .reader { position: fixed; inset: 0; z-index: 3; width: auto; }
+}
+@media (max-width: 1000px) and (max-height: 600px) and (not ((max-aspect-ratio: 4/5) or (max-width: 500px))) {      /* and so low that the list stands in front of the boxes */
+  .list-pane { right: 0; bottom: 0; height: auto; padding: calc(0.4 * var(--u)) calc(2.4 * var(--u)) 0 calc(1 * var(--u)); width: calc(33.4 * var(--u)); background: var(--wine); }
+  .list-scroll { mask: none; }
+  .people h2 br { display: inline; }
+  .people h2 b { font-size: calc(4.2 * var(--u)); } .people h2 span { font-size: calc(1.4 * var(--u)); }
+}
+
+/* A phone held upright: the page scrolls, and the lens slides along with it (see scrolled() in host.ts). The same words as PHONE in chip.ts. */
+@media (max-aspect-ratio: 4/5), (max-width: 500px) {
   .desk.room { overflow: hidden auto; overscroll-behavior: contain; }
   .room main { position: static; display: block; }
   .console { position: relative; inset: auto; display: flow-root; }

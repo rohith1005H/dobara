@@ -1,4 +1,5 @@
 // The show: what the 2,000 boxes do, where the camera stands and where the sunlight ends. There is no HTML and no customer data in here.
+import { PHONE } from './chip.ts';
 import { N, STRIDE, halfSizes, sizeList, sizeOf } from './data.ts';
 import type { Landslide } from './landslide.ts';
 import { CELL, FAMILY, justified, textMask, type Mask } from './pack.ts';
@@ -61,7 +62,7 @@ const yawed = (deg: number, tip = 0) => {      // a rotation: first tip the lid 
 };
 
 /** A phone held upright has its own staging. */
-export const upright = () => innerWidth / innerHeight < 0.8;
+export const upright = () => matchMedia(PHONE).matches;
 
 const shapes = new Map<string, Mask>();
 function shapeOf(text: string, size: number, block = false) {

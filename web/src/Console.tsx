@@ -4,6 +4,7 @@ import { Link, navigate } from './router.tsx'
 import { Icon } from './icons.tsx'
 import { Numbers, type LiveMode } from './Metrics.tsx'
 import { ConversationView, StatusBadge } from './Conversation.tsx'
+import { WAITS } from './events.ts'
 import { onFrame, showPeople, skip, useSwarm } from './swarm/host.ts'
 import { onto } from './swarm/onto.ts'
 
@@ -46,10 +47,16 @@ export function Console({ url }: { url: URL }) {
     return () => removeEventListener('keydown', onKey)
   })
 
-  // The keyboard and the screen reader follow into an opened conversation, except from the list, where j and k go on.
+  // The keyboard and the screen reader follow into an opened conversation and return to where it was opened. Only j and k stay in the list.
   const reader = useRef<HTMLDivElement>(null)
+  const openedFrom = useRef<HTMLElement | null>(null)
+  const stepping = useRef(false)
   useEffect(() => {
-    if (selected && !document.activeElement?.closest('.list-pane')) reader.current?.focus({ preventScroll: true })
+    if (selected && !stepping.current) {
+      openedFrom.current = document.activeElement as HTMLElement
+      reader.current?.focus({ preventScroll: true })
+    } else if (!selected) openedFrom.current?.focus({ preventScroll: true })
+    stepping.current = false
   }, [selected])
 
   return (
@@ -57,7 +64,7 @@ export function Console({ url }: { url: URL }) {
       <title>Dobara console</title>
       <Numbers range={params.get('range') || 'all'} version={live.version} live={live.mode} onRange={(r) => set({ range: r === 'all' ? null : r })} />
       <People version={live.version} hrefFor={hrefFor} onMore={(status) => set({ status, c: null }, true)} />
-      <ConversationList params={params} version={live.version} set={set} hrefFor={hrefFor} />
+      <ConversationList params={params} version={live.version} set={set} hrefFor={hrefFor} onStep={(id) => { stepping.current = true; set({ c: id }) }} />
       {selected && (
         <div className="reader" ref={reader} tabIndex={-1} key={selected}>
           <ConversationView id={selected} version={live.version} onChanged={live.refresh} onBack={() => set({ c: null }, true)} />
@@ -69,14 +76,20 @@ export function Console({ url }: { url: URL }) {
   )
 }
 
+// What a waiting person is waiting for and since when: that is what the desk chooses by.
+const waitsFor = (c: ConversationSummary) =>
+  c.status === 'human' ? STATUSES.human : [WAITS[c.waitingWhy ?? ''] ?? STATUSES.needs_human, ago(c.waitingSince ?? null)].filter(Boolean).join(', ')
+
 // Who needs a person, then who the desk already has. The first five stand at the front as white boxes with their names printed on them; the links here lie
 // exactly on those labels. Without 3D the same links are plain white cards.
 function People({ version, hrefFor, onMore }: { version: number; hrefFor: (id: string) => string; onMore: (status: string) => void }) {
   const waiting = useFetch<Page>('/conversations?status=needs_human', version)
   const taken = useFetch<Page>('/conversations?status=human', version)
   const all = [...(waiting.data?.items ?? []), ...(taken.data?.items ?? [])]
-  const front = all.slice(0, 5).map((c) => ({ id: c.id, name: c.customerName, why: REASONS[c.reasonCode] ?? c.reasonCode }))
-  const more = all.length - front.length, open = waiting.data?.nextCursor || taken.data?.nextCursor ? '+' : ''
+  const front = all.slice(0, 5).map((c) => ({ id: c.id, name: c.customerName, why: waitsFor(c) }))
+  // One page holds 50. If there are more, the count is a round "50+".
+  const open = waiting.data?.nextCursor || taken.data?.nextCursor ? '+' : ''
+  const total = open ? all.length - (all.length % 50) : all.length, more = total - front.length
   const loaded = !!waiting.data && !!taken.data
 
   const key = JSON.stringify(front)
@@ -94,7 +107,7 @@ function People({ version, hrefFor, onMore }: { version: number; hrefFor: (id: s
   if (!all.length) return null
   return (
     <section className="people" aria-labelledby="people-title" ref={boxes}>
-      <h2 id="people-title" style={{ '--chars': `${all.length}${open}`.length } as React.CSSProperties}><b>{all.length}{open}</b> <span>for the <br />desk</span></h2>
+      <h2 id="people-title" style={{ '--chars': `${total}${open}`.length } as React.CSSProperties}><b>{total}{open}</b> <span>for the <br />desk</span></h2>
       {(more > 0 || open) && <button className="link people-more" onClick={() => onMore((waiting.data?.items.length ?? 0) > 5 || !taken.data?.items.length ? 'needs_human' : 'human')}>{more}{open} more</button>}
       {front.map((p) => (
         <Link key={p.id} href={hrefFor(p.id)} className="front-box" data-id={p.id}>
@@ -159,7 +172,7 @@ const TABS = [[null, 'All'], ['needs_human', 'Needs a person'], ['human', 'Desk 
 const FILTER_KEYS = ['status', 'reason', 'brand', 'language', 'q'] as const
 type Page = { items: ConversationSummary[]; nextCursor: string | null }
 
-function ConversationList({ params, version, set, hrefFor }: { params: URLSearchParams; version: number; set: SetParams; hrefFor: (id: string) => string }) {
+function ConversationList({ params, version, set, hrefFor, onStep }: { params: URLSearchParams; version: number; set: SetParams; hrefFor: (id: string) => string; onStep: (id: string) => void }) {
   const query = new URLSearchParams()
   for (const k of FILTER_KEYS) if (params.get(k)) query.set(k, params.get(k)!)
   const path = '/conversations?' + query.toString()
@@ -168,11 +181,25 @@ function ConversationList({ params, version, set, hrefFor }: { params: URLSearch
   const selected = params.get('c')
   const status = params.get('status')
 
-  // Extra pages from "Load more". Known limit: any live update reloads page one and drops
-  // these, so a deep scroll resets; fine for a 60-chat pilot, keep cursors per page if it grows.
+  // Extra pages from "Show more". When a live update brings a new first page, as many rows as were open behind it are loaded again.
+  // The old rows stay until then, so the list does not jump under the reader.
   const [more, setMore] = useState<{ items: ConversationSummary[]; cursor: string | null; busy?: boolean; error?: string } | null>(null)
-  useEffect(() => setMore(null), [path, version])
-  const items = [...(list.data?.items ?? []), ...(more?.items ?? [])]
+  useEffect(() => setMore(null), [path])
+  useEffect(() => {
+    if (!more || more.busy || !list.data) return
+    const again = async (cursor: string | null) => {
+      const rows: ConversationSummary[] = []
+      while (cursor && rows.length < more.items.length) {
+        const page: Page = await api(path + '&cursor=' + encodeURIComponent(cursor))
+        rows.push(...page.items)
+        cursor = page.nextCursor
+      }
+      setMore((now) => (now === more ? { items: rows, cursor } : now))      // unless something else was loaded meanwhile
+    }
+    again(list.data.nextCursor).catch(() => {})
+  }, [list.data])
+  const first = new Set(list.data?.items.map((c) => c.id))
+  const items = [...(list.data?.items ?? []), ...(more?.items ?? []).filter((c) => !first.has(c.id))]
   const cursor = more ? more.cursor : list.data?.nextCursor
 
   // Rows that were not in the previous load of the same filters slide in, so a new NDR is noticed.
@@ -193,12 +220,14 @@ function ConversationList({ params, version, set, hrefFor }: { params: URLSearch
     }
   }
 
-  // Search box: typed text updates the URL after a short pause.
+  // Search box: typed text updates the URL after a short pause. A new search looks everywhere, not only in the open tab;
+  // a tab or filter pressed afterwards narrows it.
   const [q, setQ] = useState(params.get('q') ?? '')
   const search = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const t = setTimeout(() => {
-      if (q.trim() !== (new URLSearchParams(location.search).get('q') ?? '')) set({ q: q.trim() || null })
+      const now = new URLSearchParams(location.search).get('q') ?? ''
+      if (q.trim() !== now) set({ ...(!now && { status: null, reason: null, brand: null, language: null }), q: q.trim() || null })
     }, 300)
     return () => clearTimeout(t)
   }, [q])
@@ -216,7 +245,7 @@ function ConversationList({ params, version, set, hrefFor }: { params: URLSearch
         const i = items.findIndex((c) => c.id === selected)
         const next = items[e.key === 'j' ? i + 1 : Math.max(0, i - 1)]
         if (next) {
-          set({ c: next.id })
+          onStep(next.id)
           document.getElementById('row-' + next.id)?.scrollIntoView({ block: 'nearest' })
         }
       }
@@ -297,8 +326,8 @@ function ConversationList({ params, version, set, hrefFor }: { params: URLSearch
                 <StatusBadge status={c.status} />
               </span>
               <span className="row-mid">
-                <span className="clip">{REASONS[c.reasonCode] ?? c.reasonCode}, {c.brand}, {c.city}</span>
-                <time className="when" dateTime={c.lastMessageAt ?? c.createdAt}>{ago(c.lastMessageAt ?? c.createdAt)}</time>
+                <span className="clip">{WAITS[c.waitingWhy ?? ''] ?? REASONS[c.reasonCode] ?? c.reasonCode}, {c.brand}, {c.city}</span>
+                <time className="when" dateTime={c.waitingSince ?? c.lastMessageAt ?? c.createdAt}>{ago(c.waitingSince ?? c.lastMessageAt ?? c.createdAt)}</time>
               </span>
             </Link>
           </li>
