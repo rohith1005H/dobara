@@ -6,9 +6,10 @@ import tall from './opening-tall.avif'
 import wide from './opening-wide.avif'
 import tallEnd from './end-tall.webp'
 import wideEnd from './end-wide.webp'
+import { PHONE } from './chip.ts'
 import { calm } from './host.ts'
 
-const upright = matchMedia('(max-aspect-ratio: 4/5)').matches
+const upright = matchMedia(PHONE).matches
 
 export function Film() {
   const [failed, setFailed] = useState(false)

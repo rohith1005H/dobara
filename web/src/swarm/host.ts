@@ -3,7 +3,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { Show } from './theatre.ts'
 import { asked, facts, note, parts } from './begin.ts'
-import { chip } from './chip.ts'
+import { chip, PHONE } from './chip.ts'
 
 export type Person = { id: string; name: string; why: string }
 type Room = 'door' | 'desk' | null
@@ -45,6 +45,7 @@ export function useRoom(next: Room) {
 function arrive() {
   if (wanted && !started) { started = true; void start() }
   if (!theatre || !canvas) return
+  restage()
   canvas.hidden = !wanted
   if (!wanted) { theatre.stop(); stopIdle(); if (view.playing) tell({ playing: false }); return }
   const { show } = theatre, from = room; room = wanted
@@ -95,8 +96,15 @@ async function start() {
     if (gaveUp()) return
     theatre = built
     tell({ mode: 'boxes' }); arrive()
-    matchMedia('(max-aspect-ratio: 4/5)').addEventListener('change', () => location.reload())      // turning a phone changes the whole staging
+    for (const e of ['resize', 'focusout']) addEventListener(e, restage)
   } catch (e) { flat(e) }
+}
+/** Turning a phone changes the whole staging, so the page starts again. Never while somebody types or has written something: then it waits until
+ *  they have left the field empty, or for the next page. */
+function restage() {
+  if (!theatre || !wanted || theatre.show.tall === matchMedia(PHONE).matches) return
+  const writing = document.activeElement?.matches('input, textarea') || [...document.querySelectorAll<HTMLInputElement>('[type=password], textarea')].some((e) => e.value)
+  if (!writing) location.reload()
 }
 const gaveUp = () => view.mode === 'flat'
 function flat(why: unknown) {

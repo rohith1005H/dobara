@@ -2,7 +2,7 @@
    of both on any laptop: 16 px at 1440 x 900. */
 :root { --u: clamp(11.3px, min(1.1111vw, 1.7778vh), 30px); --photo: url(../swarm/boxes.webp);
   --start: url(../swarm/start-wide.webp); --end: url(../swarm/end-wide.webp); --still: var(--start); }
-@media (max-aspect-ratio: 4/5) { :root { --u: 4.1vw; --start: url(../swarm/start-tall.webp); --end: url(../swarm/end-tall.webp); } }      /* 16 px at 390 px wide */
+@media (max-aspect-ratio: 4/5), (max-width: 500px) { :root { --u: 4.1vw; --start: url(../swarm/start-tall.webp); --end: url(../swarm/end-tall.webp); } }      /* 16 px at 390 px wide */
 .swarm { position: fixed; inset: 0; width: 100%; height: 100%; transition: opacity 0.2s linear; }
 .swarm.dark, .turning .swarm { opacity: 0; }
 /* While the boxes load: the very picture they will start with. */
@@ -40,7 +40,7 @@ body:has(.login:not(.flat))::before { content: ''; position: fixed; inset: 0; ba
 .film { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
 source + .film { background: var(--still) 50% 0 / cover; }      /* until the recording has loaded: its first picture */
 
-@media (max-aspect-ratio: 4/5) {
+@media (max-aspect-ratio: 4/5), (max-width: 500px) {
   .door { right: 50%; translate: 50%; bottom: max(calc(0.7 * var(--u)), env(safe-area-inset-bottom)); font-size: calc(0.95 * var(--u)); }
   .door-row input { font-size: max(16px, 1em) !important; }      /* below 16 px a phone zooms in on the field */
   .login.flat { background: var(--crimson); }

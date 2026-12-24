@@ -3,6 +3,7 @@ import { api } from './api.ts'
 import { navigate } from './router.tsx'
 import { skip, standing, useSwarm } from './swarm/host.ts'
 import { Film } from './swarm/Film.tsx'
+import { PHONE } from './swarm/chip.ts'
 
 // What Dobara does, in the language the word behind the form is in.
 const LINES = [
@@ -24,7 +25,7 @@ export function Login({ next }: { next: string }) {
 
   return (
     <main className={'login ' + mode + (standing ? ' standing' : '')} onKeyDown={(e) => e.key === 'Escape' && skip()}>
-      <title>Sign in to Dobara</title>
+      <title>Dobara</title>
       <h1>Dobara</h1>
       {mode === 'flat' ? <Film /> : <div className="reach" />}
       <form
@@ -35,7 +36,7 @@ export function Login({ next }: { next: string }) {
         onSubmit={async (e) => {
           e.preventDefault()
           if (busy) return
-          const password = new FormData(e.currentTarget).get('password')
+          const password = String(new FormData(e.currentTarget).get('password')).trim()      // a copied one often brings a space along
           if (!password) return setError('Type the desk password first.')
           setBusy(true)
           setError(null)
@@ -58,7 +59,7 @@ export function Login({ next }: { next: string }) {
             name="password"
             type="password"
             autoComplete="current-password"
-            autoFocus={!matchMedia('(max-aspect-ratio: 4/5)').matches}
+            autoFocus={!matchMedia(PHONE).matches}
             required
             onChange={() => setError(null)}
             aria-invalid={!!error}

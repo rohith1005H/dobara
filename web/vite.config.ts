@@ -4,7 +4,7 @@ import { brotliCompress } from 'node:zlib'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { createServer, defineConfig, type Plugin } from 'vite'
-import { chip } from './src/swarm/chip.ts'
+import { chip, PHONE } from './src/swarm/chip.ts'
 
 // The physics package carries its WebAssembly as text inside the script. swarm/begin.ts loads the same file from the same package on
 // its own instead: half the download, compiled while it arrives.
@@ -39,7 +39,7 @@ const door = (): Plugin => ({
       const early = `<script>{
         const main = document.querySelector('.login'), form = main.querySelector('form')
         try { if (sessionStorage.getItem('dobara.opening-seen') !== null && !new URLSearchParams(location.search).has('why')) main.classList.add('standing') } catch {}
-        if (!matchMedia('(max-aspect-ratio: 4/5)').matches) form.password.focus()
+        if (!matchMedia('${PHONE}').matches) form.password.focus()
         form.onsubmit = () => { form.dataset.sent = 1; return false }
         requestAnimationFrame(() => setTimeout(() => {
           try { (${chip})() } catch { return }
