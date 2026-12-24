@@ -41,14 +41,18 @@ output guard also checks each reply for words like "refund" or "free", ignoring 
 it blocks a reply, the open proposal is dropped and the desk is called: nothing can be confirmed unless the
 customer was shown it.
 
-**A write needs a yes.** A booking, an address or a return is repeated back, then written only after a yes the
-rules can read. Saying the same thing again is not a yes: the bot asks for a plain YES or NO, then calls the
-desk (`propose()` in `src/engine.ts`). Three things to know:
+**A write needs a clear yes.** A booking, an address or a return is repeated back. It is written only after a message
+that is nothing but a clear yes. `onlyYes()` in `src/understand.ts` takes out the yes words, polite words, and the day,
+address or wish that was named. If anything is left, or there is a "?", it is not a clear yes. "Not sure" and
+"yes but ..." are asked again. So is the same request without a yes; after three unclear answers the desk gets the chat.
+Four things to know:
 
-- "Yes, cancel it" and "cancel kar do" ("go ahead and cancel") contain a yes, so sent a second time they confirm.
+- "Yes, cancel it" and "cancel kar do" ("go ahead and cancel") hold a yes and nothing else new, so sent after our
+  question they confirm.
+- "ha" and "haan haan" are a yes. "ha ha ha" is laughter and is not.
 - Online payment asked for twice counts as agreed, because nothing is paid until the customer uses the link.
 - STOP has no confirmation step. It is written at once. When it is unclear ("don't send", or STOP next to a
-  request) the bot asks first.
+  request for the order) the bot asks first, or serves the request ("stop it, I want my order").
 
 The full table of what the customer says and what happens is in [docs/SPEC.md](docs/SPEC.md).
 
@@ -63,6 +67,8 @@ The TMS can apply a write and lose the answer. So:
 3. Not confirmed in time? The customer reads "we're finalising this". The worker goes on with the same row and
    key, also after a restart. The TMS replays the first result for a key, so nothing is applied twice.
 4. After 30 rounds the chat goes to the desk, which has a **Send again** button. It uses the same key.
+5. A newer booking or return of the same chat replaces an older one that has not gone out. Otherwise a late retry would
+   undo the customer's last choice. If the old one is being sent at that moment, the new one waits and goes after it.
 
 "Done" is said only after the TMS confirmed, with the day the TMS returned.
 
@@ -75,13 +81,15 @@ processes. The lock transactions have their own small pool, so they never wait f
 ## Background work
 
 Nothing polls the database. At startup the app finishes pending writes and overdue reminders. After that each job
-wakes when the next one is due.
+wakes when the next one is due. One exception: while the feed watch is at its cap, each check asks the database once
+how many chats are open.
 
 **Feed watch** (on when `TMS_API_KEY` is set). Every 4 minutes one TMS call reads the last known page of open
 NDRs, since the feed lists the oldest first. If nothing is new, that is all. Otherwise it reads the pages that can
-hold new NDRs and opens chats for those attempted in the last 48 hours, with at most `PILOT_CAP` (60) open at once.
-Four minutes keeps first contact inside the 30-minute goal. The call also keeps the host awake: Railway can put a
-service without outbound traffic to sleep.
+hold new NDRs and opens chats for those attempted in the last 48 hours, with at most `PILOT_CAP` (5) open at once.
+Chats that wait for the desk count too. At the cap, new failed deliveries get no chat until one is closed, and the log
+says so once. Four minutes keeps first contact inside the 30-minute goal. The call also keeps the host awake: Railway
+can put a service without outbound traffic to sleep.
 
 **Reminders.** One after 60 minutes of silence, only between 9:00 and 21:00 IST. After 60 more minutes the desk
 gets the chat. Eval chats get neither.
@@ -91,21 +99,23 @@ Railway, set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30`. A write that is killed an
 
 ## The optional model
 
-Without `LLM_*` settings there is no model. The live demo has one: NVIDIA's hosted trial API, no fallback provider.
+Without `LLM_*` settings there is no model. The live demo is set to one on NVIDIA's hosted trial API. NVIDIA stopped
+serving it to our account on 24 December 2026, so at the moment every call fails and the rules answer alone.
 A model is asked only when the rules found nothing at all in a message (`rulesUnsure()`), and never while an address
-is being collected. It gets masked text, the delivery problem and our last question. Its answer is checked field by field and merged with the rules (`merge()`):
+is being collected. It gets masked text, the delivery problem and our last question. Its answer is checked field by
+field and merged with the rules (`merge()`):
 
 - **A model answer alone writes nothing.** Its "yes" gets "reply just YES or NO". Its "stop" gets "reply STOP and we
   will". Its "abuse" is ignored, because abuse closes the chat.
 - It cannot bring back a day or slot the customer ruled out, and it never supplies an address.
 - One deadline (4 s) covers the main and the fallback provider. A 429 or three failures in a row rest a provider
-  for 5 minutes. At most 300 calls a day. After any failure the rules' result is used.
+  for 5 minutes. At most 300 messages a day go to a model. After any failure the rules' result is used.
 
 `readers` in `/api/metrics` shows how many messages each reader handled. Tested by hand on 23 Dec 2026 with
 NVIDIA's trial API (`nemotron-3-ultra-550b-a55b`): of 82 made-up messages the rules could not read, 72 were read
 right, 6 got a wrong day, and none was misread as a yes, a return or a stop. The prompt had been adjusted on 64 of
-them; of the 18 new ones, 14 were right. That API is for testing and evaluation only. A rollout would use a provider
-with a production contract, or no model (see the [README](README.md#the-ai-model-and-privacy)).
+them; of the 18 new ones, 14 were right. The list is not in this repo. That API is for testing and evaluation only. A
+rollout would use a provider with a production contract, or no model (see the [README](README.md#the-ai-model-and-privacy)).
 
 ## Data
 
@@ -129,11 +139,14 @@ Eval chats are left out. Demo chats count, so a demo moves the numbers.
 |---|---|
 | `contacted` | Chats where at least one message was sent |
 | `replied` | Chats where the customer wrote at least once |
-| `rescued` | Chats with a re-attempt, address or online-payment write the TMS confirmed, that did not end in a return. Closing a chat by hand is not a rescue |
-| `rescuedPct` | rescued ÷ contacted |
-| `medianResolveMinutes` | Over rescued chats: failed attempt to the first confirming write |
+| `rescued` | Chats where the TMS booked a courier visit, and that did not end in a return. A new address or online payment alone does not count, because no courier comes. Closing a chat by hand does not count either |
+| `rescuedPct` | rescued ÷ contacted (everyone we messaged) |
+| `medianResolveMinutes` | Over rescued chats: failed attempt to the first booked visit |
 | `costPerRescueInr` | Model spend ÷ rescued. Message fees are not included |
 | `needsHuman`, `optedOut` | Chats in that status now |
+
+The desk leads with another share: rescued out of those who **replied**. Nobody can rescue a delivery whose customer
+never answers. How many were messaged stands beside it, because no link is sent yet and most feed chats get no reply.
 
 ## The web app
 
@@ -157,24 +170,38 @@ the boxes were there after 3.3 s on a first visit (commit `dfac185`, before the 
   the rate limit and the reminder claims in Postgres.
 - **STOP is per phone for the pilot, per shipment for demo and eval.** Sandbox NDRs share one phone (checked by
   hand, 22 Dec 2026), so one STOP would silence every later test.
-- **An address fix does not bring the courier back** (checked by hand, 22 Dec 2026). So the bot asks for a day after it.
+- **An address fix does not bring the courier back** (checked by hand, 22 Dec 2026). Nor does online payment. So after
+  either one the bot asks for a day.
+- **Only STOP ends the chat page.** After "Done" the customer can still change the day or cancel. "Thanks" just repeats
+  what is booked.
+- **We keep the order's own city.** An address in another one goes to the desk. We compare the city name and the first two
+  digits of the pincode for about 30 large cities (`CITY_PIN` in `src/lang.ts`). Other cities are not checked.
 - **The TMS accepts a re-attempt after a return** (same check). The engine refuses it.
 - **After an abusive chat is closed, a calm message is answered.** Refusing someone who wants the parcel helps nobody.
+- **An insult next to a request serves the request.** "Idiots, come tomorrow evening" is asked to confirm tomorrow
+  evening. This needs a day, a slot, an address or online payment in the message; an insult alone closes the chat.
 - **A customer who asks for a person stays with the desk**, even if they then book, because we said a person will reply.
+- **The desk can talk, take over and close, but not write to the TMS.** "Close as" sets a label and nothing else. The one
+  exception is **Send again**, for a write the customer had already confirmed.
 
 ## What broke and how we fixed it
 
-All found in testing, before any real customer. Each has a test that would fail if it came back.
+All found before any real customer. Each has a test that would fail if it came back.
 
 1. **"Don't cancel", sent twice, returned the order.** The parser saw "cancel" and proposed a return; the engine took
    the repeat as agreement. Both evals were at 100%. Fixed twice: the parser now reads "don't cancel" as "I want it"
-   (`1c7b5bc`), and a repeated refusal is no longer a yes (`cd22000`). The second fix also covers misreadings we
-   have not found yet.
-2. **A new booking could replay an old one.** After a crash the sequence number repeated, so a new slot reused the old
+   (`1c7b5bc`), and a repeated refusal is no longer a yes (`cd22000`). We thought that this closed the whole class of
+   bug. It did not.
+2. **"Not sure" returned the order.** `cancel it`, then `not sure`, and the parcel went back to the seller. The parser
+   looked for a yes word anywhere, and "not sure" has "sure" in it. A review on 24 December caught it, on the live demo,
+   with 92 messages like it. Now a message must be nothing but a clear yes (`e4ffee3`). The tests hold those messages and
+   100 more of the same kind. This does not cover every possible misreading: an odd message made only of words we take
+   for a yes would still write.
+3. **A new booking could replay an old one.** After a crash the sequence number repeated, so a new slot reused the old
    key and the customer was told the old day. The key now includes a hash of the payload (`484ed7c`).
-3. **Ten messages at once hung the app.** Each held a database connection while waiting for a second one. The lock
+4. **Ten messages at once hung the app.** Each held a database connection while waiting for a second one. The lock
    transactions now have their own pool (`395f6d4`).
-4. **STOP was ignored while the desk had the chat.** It is now read there too, and blocks the desk (`7ced03c`).
+5. **STOP was ignored while the desk had the chat.** It is now read there too, and blocks the desk (`7ced03c`).
 
 ## Adding a language
 

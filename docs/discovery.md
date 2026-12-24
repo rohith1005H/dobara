@@ -29,12 +29,13 @@ Sources: Dellivery's client brief, the kick-off call transcript, and the sandbox
 |---|---|---|---|
 | RTO rate, pilot brands | Returned ÷ dispatched (**Assumption:** this denominator) | 31% | Below 24% |
 | Re-attempt success | Delivered ÷ re-attempts booked by the pilot | Not given | Above 70% |
-| Time to resolve (median) | Failed attempt to the TMS confirming the fix (**Assumption**) | Not given | Under 2 hours |
+| Time to resolve (median) | Failed attempt to the TMS booking the new visit (**Assumption**) | Not given | Under 2 hours |
 | Cost per rescue | Model spend ÷ rescued shipments. Messaging fees not counted yet (**Assumption**) | Not measured | ₹10 or less |
 | First contact | Failed attempt to the first message | After the return is marked | Within 30 minutes |
 | Reach | Customers who reply ÷ customers contacted | About 35% by phone | Not set |
 
-A rescue is a new slot, an address fix or a switch to online payment that the TMS confirmed.
+A rescue is a courier visit that the TMS booked, and that did not end in a return. A new address or online payment alone
+is not one: the courier does not come back until a day is booked.
 
 ## Scope
 
@@ -49,7 +50,8 @@ idempotency key. A live desk with takeover, and metrics.
 - **The webhook.** It drops events, so we read the feed every 4 minutes.
 - **Sending the link by WhatsApp or SMS.** No provider is named in the sources. This is the biggest gap before a
   real pilot.
-- **A chat for every NDR.** 30 requests a minute cannot carry it. We keep at most 60 pilot chats open (a setting).
+- **A chat for every NDR.** 30 requests a minute cannot carry it. We keep at most 5 pilot chats open (a setting),
+  also because no link is sent yet, so nobody can answer them.
 - **Exchanges.** The TMS has no action for them. The desk gets them.
 
 ## Risks
@@ -58,7 +60,7 @@ idempotency key. A live desk with takeover, and metrics.
 |---|---|
 | A retry books a courier twice | The write and its key are saved first; every retry uses the same key |
 | The TMS is slow, or its answer is lost | Retry, then a background worker finishes. We say "done" only after the TMS confirms |
-| The bot misreads a customer and returns a wanted order | Every booking, address and return is repeated back and needs a yes. A refusal said again is not enough |
+| The bot misreads a customer and returns a wanted order | Every booking, address and return is repeated back and needs a message that is nothing but a clear yes. A refusal said again, "not sure" or "yes, but ..." is not enough. Some misreadings will remain, so every return is read by hand in week 1 |
 | Personal data reaches an AI provider | Mask first; never send messages while an address is being collected; run without a model if needed. The demo uses NVIDIA's trial API with made-up customers only; real ones need a provider with a production contract, or no model |
 | The bot promises something forbidden | Fixed templates, and a check for promise words |
 | A customer who said STOP is messaged again | Opt-out is stored and checked before every message, for the desk too |

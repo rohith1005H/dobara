@@ -1,6 +1,6 @@
 // pnpm eval: replays eval/sample_conversations.jsonl through the eval hooks against the in-process
 // fake TMS, on its own database, with a fixed clock. Scores outcomes, fields and write safety.
-// pnpm eval:heldout runs eval/heldout.jsonl the same way (hand-written, never used for tuning).
+// pnpm eval:heldout runs eval/heldout.jsonl the same way. The parser was improved until it passed, so it is not unseen.
 import { readFileSync } from 'node:fs'
 
 process.env.DATABASE_URL = process.env.EVAL_DATABASE_URL ?? 'postgres://ndr:ndr@localhost:5433/ndr_eval'
