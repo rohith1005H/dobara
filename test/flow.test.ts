@@ -274,7 +274,7 @@ describe('free model providers', () => {
     const bodies = fakeModel({ 'workers.test': 429 })
     await withModel(async () => {
       const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
-      await c.say('hmm, what is this')
+      await c.say('hmm, tell me something')
       expect(bodies.map((b) => b.host)).toEqual(['workers.test', 'groq.test'])
       expect(await lastParse()).toMatchObject({ source: 'llm', reader: 'groq.test openai/gpt-oss-120b' })
       expect(JSON.parse(bodies[1].body)).toMatchObject({ reasoning_effort: 'low', response_format: { type: 'json_schema' } })
@@ -1159,5 +1159,30 @@ describe('a write the worker gave up on', () => {
     expect(fake.writes.map((w) => w.key)).toEqual([idem_key])
     expect(await status(c.id)).toEqual({ status: 'resolved', outcome: 'reattempt' })
     expect((await app.request(path, { method: 'POST', headers: { cookie } })).status).toBe(409)
+  })
+})
+
+describe('what the customer reads', () => {
+  it.each([
+    ['who are you', 'This is Plum delivery support. Your order: Kurta. To pay on delivery: ₹499.'],
+    ['my address is correct', 'The address we have is: 108, Civil Lines'],
+    ['tomorrow night', 'Please confirm: delivery on Wed 23 Dec, evening (4–8).'],
+    ['Flat 4, MG Road, behind the temple, 400021', 'new address Flat 4, MG Road, behind the temple, Mumbai 400021.'],
+    ['Flat 4, MG Road, near City Mall, 560001', '560001 is not a Mumbai pincode.'],
+    ['27 dec', "We don't deliver on Sundays."],
+    ['asdf', "Sorry, I didn't understand that."],
+  ])('%s -> %s', async (text, want) => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE', city: 'Mumbai', brand: 'Plum' })
+    if (text === '27 dec') clock.now = () => new Date('2026-12-24T03:30:00Z')
+    try { expect((await c.say(text)).join('\n')).toContain(want) } finally { clock.now = () => NOW }
+  })
+  it('a booked day said again keeps the chat sorted, so no reminder follows', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('kal shaam')
+    await c.say('haan')
+    await c.say('kal shaam na?')
+    expect(await status(c.id)).toMatchObject({ status: 'resolved' })
+    await runTimers(new Date(NOW.getTime() + 61 * 60_000), { includeEval: true })
+    expect(await sql`select 1 from events where conversation_id = ${c.id} and type = 'reminder'`).toHaveLength(0)
   })
 })

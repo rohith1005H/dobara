@@ -71,7 +71,7 @@ type FromModel = { intents: string[]; day?: DayExpr; slot?: Slot; language: Lang
 // is worth one of the few free calls. Whatever the rules did find is used as it is, without the model.
 export function rulesUnsure(p: Parsed) {
   return !(p.optOut || p.maybeOptOut || p.abuse || p.human || p.discount || p.refuse || p.refuseReason || p.payOnline || p.wantIt || p.yes || p.no
-    || p.day || p.slot || p.negatedTime || p.desk || p.choice || Object.keys(p.address).length)
+    || p.day || p.slot || p.negatedTime || p.desk || p.choice || p.change || p.complaint || p.asksAbout || p.sameAddress || p.note || Object.keys(p.address).length)
 }
 
 export async function llmParse(masked: string, ctx: { reason: string; asked?: string }): Promise<LlmOut> {

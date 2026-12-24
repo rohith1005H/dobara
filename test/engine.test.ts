@@ -17,7 +17,7 @@ function run(turns: string[], o: { reason?: string; now?: Date; state?: State } 
   for (const t of turns) {
     const conv: Conv = { reason: o.reason ?? 'CUSTOMER_NOT_REACHABLE', paymentMode: 'COD', city: 'Mumbai', allowed: ['reattempt', 'address_update', 'prepaid', 'rto'], state }
     const asked = ['line1', 'landmark', 'pincode'].includes(state.asked ?? '') ? state.asked : undefined
-    const d = decide(conv, parseRules(t, { city: 'Mumbai', brand: 'Plum', name: 'Kavya Sharma', asked, now }), now)
+    const d = decide(conv, parseRules(t, { city: 'Mumbai', brand: 'Plum', name: 'Kavya Sharma', asked, question: state.asked, now }), now)
     out.push(d)
     state = d.state
   }
@@ -122,7 +122,7 @@ describe('other turns', () => {
   it('an address is collected one part at a time and the bad pincode is rejected', () => {
     const ds = run(['the address is wrong', 'Flat 9, Rose Villa, Hill Road', 'opposite the post office', '40002', '400050', 'yes'], { reason: 'ADDRESS_ISSUE' })
     expect(ds.slice(0, 5).map((d) => keys(d)[0])).toEqual(['ask_line1', 'ask_landmark', 'ask_pincode', 'bad_pincode', 'confirm'])
-    expect(ds[5].commit).toEqual([{ type: 'address', line1: 'Flat 9, Rose Villa, Hill Road', landmark: 'the post office', city: 'Mumbai', pincode: '400050' }])
+    expect(ds[5].commit).toEqual([{ type: 'address', line1: 'Flat 9, Rose Villa, Hill Road', landmark: 'opposite the post office', city: 'Mumbai', pincode: '400050' }])
   })
   it('off-topic text is steered back without a write', () => {
     const [d] = run(['What is the cricket score today?'])
@@ -494,7 +494,7 @@ describe('Telugu', () => {
     for (const t of ['సెల్లర్‌కు పంపండి', 'విక్రేతకు పంపండి']) expect(te(t), t).toMatchObject({ refuse: true, wantIt: false })
   })
   it('every Telugu template fills in', () => {
-    for (const [k, v] of Object.entries(LANGS.te.t)) expect(v, k).not.toMatch(/\{(?!name|brand|awb|days|amount|greet|question|date|slots|pincode|alt|last|slot|summary|address|line1|landmark|city|link|ops)\w+\}/)
+    for (const [k, v] of Object.entries(LANGS.te.t)) expect(v, k).not.toMatch(/\{(?!name|brand|awb|days|amount|due|item|greet|question|date|slots|pincode|alt|last|slot|summary|address|line1|landmark|city|link|ops)\w+\}/)
   })
 })
 
@@ -565,7 +565,7 @@ describe('a customer who asks for a person', () => {
 
   it('opt-out and abuse still win', () => {
     expect(run(['stop messaging me, I want to talk to a human'])[0]).toMatchObject({ status: 'opted_out', commit: [{ type: 'opt-out' }] })
-    expect(run(['useless bot, connect me to your manager'])[0]).toMatchObject({ status: 'closed', outcome: 'refused_abuse' })
+    expect(run(['you idiot bot, connect me to your manager'])[0]).toMatchObject({ status: 'closed', outcome: 'refused_abuse' })
     expect(run(['connect me to an agent', 'STOP'])[1].status).toBe('opted_out')
   })
   it('a day and slot in the same message are kept and confirmed, not booked; the chat stays with the desk to the end', () => {
@@ -748,7 +748,7 @@ describe('common messages that got the generic reply', () => {
     'order nahi mila abhi tak', 'order nahi mila', 'abhi tak nahi mila', 'parcel nahi aaya', 'delivery nahi hui', 'ऑर्डर नहीं मिला', 'डिलीवरी नहीं हुई', 'ஆர்டர் இன்னும் வரவில்லை', 'பார்சல் கிடைக்கல', 'order innum varala',
     'ఆర్డర్ ఇంకా రాలేదు', 'నాకు అందలేదు', 'డెలివరీ కాలేదు', 'order inka raledu', 'delivery avvaledu',
     'कोई नहीं आया', 'घर पर नहीं हूँ', 'யாரும் வரல', 'வீட்டில இல்ல', 'yaarum varala', 'ఎవరూ రాలేదు', 'ఇంట్లో లేను', 'evaru raledu']
-  const anyDay = ['anytime', 'jaldi bhejo', 'please send it fast', 'where is my order', 'order kab aayega', 'mera order kaha hai', 'when will it come', 'ऑर्डर कब आएगा', 'जल्दी भेजो', 'ஆர்டர் எப்போ வரும்', 'order eppo varum', 'ఆర్డర్ ఎప్పుడు వస్తుంది', 'ఎప్పుడైనా']
+  const anyDay = ['where is my order', 'order kab aayega', 'mera order kaha hai', 'when will it come', 'ऑर्डर कब आएगा', 'ஆர்டர் எப்போ வரும்', 'order eppo varum', 'ఆర్డర్ ఎప్పుడు వస్తుంది']
   it.each([...missed, ...anyDay])('they want it, we ask for a day: %s', (t) => {
     for (const reason of ['CUSTOMER_REFUSED', 'CUSTOMER_NOT_REACHABLE']) {
       const ds = run([t, t, t, t], { reason })
@@ -766,8 +766,8 @@ describe('common messages that got the generic reply', () => {
     expect(keys(run(['kal shaam', 'ghar pe nahi hu'])[1])).toEqual(['ask_change'])
     expect(keys(run(['Where is the nearest bus stop?'])[0])).toEqual(['off_topic'])
   })
-  it('asked for the slot, "anytime" gets the slot question; once booked, "when will it come" gets the booking', () => {
-    expect(keys(run(['tomorrow', 'anytime'])[1])).toEqual(['ask_slot'])
+  it('"anytime" proposes the first free slot; once booked, "when will it come" gets the booking', () => {
+    expect(run(['tomorrow', 'anytime'])[1]).toMatchObject({ say: [{ key: 'confirm' }], state: { pending: [{ type: 'reattempt', date: '2026-12-23', slot: 'morning' }] } })
     expect(keys(run(['when will it come'], { state: { ...newState(), done: ['reattempt'], booked: { date: '2026-12-23', slot: 'evening' } } })[0])).toEqual(['already_booked'])
   })
   it.each(['mil gaya', 'order mil gaya', 'already delivered', 'it was delivered', 'i already received it', 'received', 'i have received my order', 'order received', 'मिल गया', 'ஆர்டர் வந்துடுச்சு', 'ఆర్డర్ వచ్చేసింది'])('already has it: the desk looks, told once: %s', (t) => {
@@ -834,8 +834,16 @@ it('a late yes to a slot that has started is offered the next one, not booked', 
 })
 
 describe('an address in another city goes to the desk', () => {
-  it.each(['New address: Flat 4, MG Road, near City Mall, 560038', 'Flat 4, MG Road, Bangalore, near City Mall, 400021'])('%s', (t) => {
-    expect(run([t])[0]).toMatchObject({ status: 'needs_human', say: [{ key: 'not_allowed' }] })
+  it('another city by name', () => {
+    expect(run(['Flat 4, MG Road, Bangalore, near City Mall, 400021'])[0]).toMatchObject({ status: 'needs_human', say: [{ key: 'not_allowed' }] })
+  })
+  it('a pincode of another city is asked about once: it may be a wrong digit', () => {
+    const [d1, wrong] = run(['New address: Flat 4, MG Road, near City Mall, 560038', '560038'])
+    expect(d1).toMatchObject({ say: [{ key: 'other_city', vars: { pincode: '560038', city: 'Mumbai' } }], state: { asked: 'pincode' } })
+    expect(d1.status).toBeUndefined()
+    expect(wrong).toMatchObject({ status: 'needs_human', say: [{ key: 'not_allowed' }] })
+    expect(run(['New address: Flat 4, MG Road, near City Mall, 560038', '400038'])[1].state.pending)
+      .toEqual([{ type: 'address', line1: 'Flat 4, MG Road', landmark: 'City Mall', city: 'Mumbai', pincode: '400038' }])
   })
   it('a road named after a city is fine', () => expect(keys(run(['Flat 4, Pune Road, near City Mall, 400021'])[0])).toEqual(['confirm']))
 })
@@ -878,4 +886,101 @@ describe('a yes confirms only the question the customer saw last', () => {
   it('a question about stopping is not answered by a yes to something else', () => {
     expect(run(['mat bhejo', 'cricket score?', 'yes']).at(-1)!.commit).toBeUndefined()
   })
+})
+
+// Found by testing the chat like a customer. Each row: what they write (" > " between messages), and what the bot says to the
+// last one: the templates, then in <> what a yes would now do.
+describe('the way customers write', () => {
+  const BOOKED: State = { ...newState(), done: ['reattempt'], booked: { date: '2026-12-23', slot: 'evening' } }
+  function answer(text: string, o: Parameters<typeof run>[1] = {}) {
+    const d = run(text.split(' > '), o).at(-1)!
+    expect(d.commit).toBeUndefined()
+    const what = d.state.pending?.map((a) => (a.type === 'reattempt' ? `${a.date.slice(8)} ${a.slot}` : a.type === 'address' ? `${a.line1} | ${a.landmark} | ${a.pincode}` : a.type)).join(' + ')
+    return keys(d).join(' ') + (what ? ` <${what}>` : '') + (d.status ? ` ${d.status}` : '')
+  }
+  const table = (name: string, o: Parameters<typeof answer>[1], rows: [string, string[]][]) =>
+    it.each(rows.flatMap(([want, texts]) => texts.map((t) => [t, want])))(`${name}: %s -> %s`, (t, want) => expect(answer(t, o)).toBe(want))
+
+  table('after a booking', { state: BOOKED }, [
+    ['ask_day_slot', ['change the day', "I can't tomorrow", 'kal nahi', 'din badalna hai', 'reschedule', 'postpone it', 'kisi aur din', 'రేపు వద్దు', 'రేపు కుదరదు', 'రోజు మార్చాలి', 'कल नहीं', 'दिन बदलना है']],
+    ['ask_change resolved', ['wrong day', 'no']],
+    ['already_booked resolved', ['tomorrow evening right?', 'kal shaam na?', 'సరే రేపు సాయంత్రం', 'thanks', 'when will it come']],
+  ])
+  table('the booked day is over', { state: BOOKED, now: new Date('2026-12-24T05:30:00Z') }, [
+    ['sorry ask_day_slot', ['hello, where is it?', 'why did nobody come', 'nobody came yesterday']],
+    [' resolved', ['thanks', 'ok']],
+  ])
+  table('something else than what we proposed', {}, [
+    ['ask_change', ['tomorrow evening > change', 'tomorrow evening > మార్చండి', 'tomorrow evening > no']],
+    ['ask_day_slot', ['tomorrow evening > another day', 'tomorrow evening > dusra din', 'tomorrow evening > వేరే రోజు', 'tomorrow evening > no > the day', 'tomorrow evening > no > din']],
+    ['ask_slot', ['tomorrow evening > different time', 'tomorrow evening > no > the time', 'tomorrow evening > no > samay']],
+    ['ask_line1', ['tomorrow evening > no > address']],
+    ['confirm <23 morning>', ['tomorrow evening > no > 10 am']],
+  ])
+  table('hours', {}, [
+    ['confirm <23 evening>', ['tomorrow 4-6 pm', 'kal 4-6', 'kal shaam 5-7', 'రేపు 4-6', 'kal 4 se 6 baje', 'tomorrow > 4-6', 'tomorrow > 5', 'tomorrow > 4 to 6', 'tomorrow > 4 se 6']],
+    ['confirm <23 morning>', ['tomorrow 10-12', 'kal 11-1', 'tomorrow > 10-12', 'tomorrow > 11']],
+    ['confirm <23 afternoon>', ['tomorrow between 2 and 4']],
+    ['confirm <25 evening>', ['25/12 evening', '25-12 evening']], // still a date
+  ])
+  table('anytime is the first free slot, and needs a yes', {}, [
+    ['confirm <22 afternoon>', ['anytime', 'asap', 'jaldi bhejo', 'please send it fast', 'जल्दी भेजो', 'ఎప్పుడైనా', 'now']],
+    ['confirm <23 morning>', ['tomorrow > anytime', 'tomorrow > kabhi bhi', 'tomorrow > ఎప్పుడైనా']],
+  ])
+  table('short answers', {}, [
+    ['ask_slot', ['today', 'aaj', '25', '25 ko', 'ఈరోజే కావాలి', 'రేపే రండి', 'இன்னைக்கே வேணும்', '2 days later', 'do din baad']],
+    ['confirm <25 evening>', ['25 evening', '25 shaam', '25 సాయంత్రం']],
+    ['ask_day_slot', ['not today', 'not tomorrow']],
+    ['confirm <23 morning>', ['hmm > hmm > one', 'hmm > hmm > first', 'hmm > hmm > 1 please']],
+    ['confirm <23 afternoon>', ['hmm > hmm > 2nd', 'hmm > hmm > dusra']],
+    ['too_far ask_slot', ['next week', 'agle hafte', 'వచ్చే వారం', 'i am out of station till sunday']],
+  ])
+  table('refused', { reason: 'CUSTOMER_REFUSED' }, [
+    ['ask_day_slot', ['no, i want it', 'nahi bhai chahiye', 'send it back > no, i want it']],
+    ['q_CUSTOMER_REFUSED', ['no one called me', 'no idea', 'no money that day', 'kisi ne call nahi kiya', 'mujhe pata nahi tha', 'samajh nahi aaya', 'किसी ने कॉल नहीं किया', 'no hurry']],
+    ['confirm <rto>', ['no', 'nahi', 'no thanks', 'వద్దు', "this isn't mine", 'it was damaged', 'திருப்பி எடுத்துட்டு போங்க']],
+  ])
+  table('return or not', {}, [
+    ['ask_day_slot', ["i don't want it now", 'abhi nahi chahiye', 'अभी नहीं चाहिए', 'ఇప్పుడు వద్దు', 'இப்ப வேண்டாம்', 'క్యాన్సిల్ వద్దు', 'పంపండి']],
+    ['confirm <rto>', ['వాపస్ పంపండి', 'vapas pampandi', 'tirigi pampandi', 'వెనక్కి తీసుకెళ్ళండి', 'అక్కర్లేదు', 'nahi chahiye']],
+  ])
+  table('the address', {}, [
+    ['ask_line1', ['my address is wrong', 'wrong address', 'change my address', 'I have shifted to a new house', 'address galat hai', 'pata badalna hai', 'पता गलत है', 'అడ్రస్ తప్పు', 'అడ్రస్ మారింది', 'முகவரி தவறு',
+      'new address 9876543210, near hanuman temple']], // a phone number is no house number
+    ['our_address ask_day_slot', ['my address is correct', 'what address do you have?', 'same address', 'పాత అడ్రస్ కరెక్ట్']],
+    ['confirm <Flat 2, ground floor, Marine Drive | blood bank | 400013>', ['Flat 2, ground floor, Marine Drive, near blood bank, 400013']],
+    ['confirm <Flat 4, Shyam Nagar | mandir ke peeche | 400013>', ['Flat 4, Shyam Nagar, mandir ke peeche, 400013']],
+    ['confirm <House 8, Sandhya Apartments, Lower Parel | behind the temple | 400013>', ['House 8, Sandhya Apartments, Lower Parel, behind the temple, 400013']],
+    ['confirm <Mondal house, 12 River View | opposite bus stop | 400013>', ['Mondal house, 12 River View, opposite bus stop, 400013']],
+    ['confirm <Flat 3, MG Road | sbi bank | 400013>', ['Flat 3, MG Road, near sbi bank mumbai, Mumbai 400013']],
+    ['confirm <Flat 2, MG Road | blood bank | 400013>', ['Flat 2, MG Road, 400013 > near blood bank']],
+    ['confirm <Flat 2, MG Road |  | 400013>', ['Flat 2, MG Road, 400013 > skip', 'Flat 2, MG Road, 400013 > none', 'Flat 2, MG Road, 400013 > no landmark']],
+  ])
+  table('anger about the service', {}, [
+    ['sorry ask_day_slot', ['your courier is useless, nobody came', 'this is nonsense, nobody came']],
+    ['sorry q_CUSTOMER_NOT_REACHABLE', ['pathetic service', 'your courier is a liar', 'bakwas service', 'చెత్త సర్వీస్', 'దొంగ కంపెనీ', 'बेकार सर्विस', 'மோசமான சர்வீஸ்']],
+    ['abuse closed', ['you are useless', 'fuck you']],
+  ])
+  table('questions and explanations', {}, [
+    ['about q_CUSTOMER_NOT_REACHABLE', ['who are you', 'hello', 'how much do I pay', 'what is this order', 'is this a fraud', 'who gave you my number', 'kaun ho tum', 'kitna dena hai', 'ఎవరు మీరు', 'ఇది మోసం కాదు కదా', 'நீங்க யாரு', 'आप कौन हैं']],
+    ['ask_day_slot', ['my phone was off', 'I was in office', 'what time will he come', 'ఊళ్ళో లేను']],
+    ['sorry human needs_human', ['wrong number', 'this is not my order', 'courier asked for extra money', 'courier was rude', 'galat number', 'రాంగ్ నంబర్']],
+    ['no_note confirm <23 morning>', ['tomorrow morning give it to the security guard', 'tomorrow morning, call before coming']],
+    ['no_note ask_day_slot', ['keep it at the door', 'guard ko de dena']],
+  ])
+  table('cash not ready', { reason: 'COD_NOT_READY' }, [
+    ['ask_day_slot', ['cash is ready now', 'i have cash', 'paise ready hai', 'cash de dunga', 'पैसे तैयार हैं', 'క్యాష్ రెడీగా ఉంది', 'பணம் ரெடி', 'new day', 'naya din', 'కొత్త రోజు', 'online > cash is ready']],
+    ['confirm <payment-mode>', ['online']],
+    ['about human needs_human', ['already paid by gpay', 'it is prepaid', 'online pay kar diya tha', 'ఆన్‌లైన్‌లో కట్టేశాను', 'maine pay kar diya']],
+  ])
+  it('"I already paid" on an order that is prepaid', () => {
+    const conv: Conv = { reason: 'CUSTOMER_NOT_REACHABLE', paymentMode: 'Prepaid', city: 'Mumbai', allowed: ['reattempt'], state: newState() }
+    expect(keys(decide(conv, parse('i already paid'), TUE_9AM))).toEqual(['already_prepaid', 'q_CUSTOMER_NOT_REACHABLE'])
+  })
+  it('a second complaint does not close the chat either, and the third gets the desk', () => {
+    const ds = run(['pathetic service', 'worst company', 'useless courier'])
+    expect(ds.map((d) => d.status)).toEqual([undefined, undefined, 'needs_human'])
+  })
+  it.each(['s', 'ss', 'hn', 'pakka'])('"%s" is a yes', (t) => expect(run(['tomorrow evening', t])[1].commit).toHaveLength(1))
+  it('after "anytime" only a yes books', () => expect(run(['anytime', 'yes'])[1].commit).toEqual([{ type: 'reattempt', date: '2026-12-22', slot: 'afternoon' }]))
 })

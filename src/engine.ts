@@ -14,12 +14,13 @@ export type Action =
 export type Say = {
   key: TemplateKey
   vars?: { date?: string; slot?: Slot; alt?: { date: string; slot?: Slot }; last?: string; pincode?: string
-    address?: Address; link?: string; slots?: Slot[]; summary?: Action[] }
+    address?: Address; link?: string; slots?: Slot[]; city?: string; summary?: Action[] }
 }
 // choice_*: after two unclear answers we offer numbered options (see simpler()).
-export type Asked = 'day' | 'slot' | 'line1' | 'landmark' | 'pincode' | 'confirm' | 'opt_out' | 'choice_slot' | 'choice_cod' | 'choice_cr'
+export type Asked = 'day' | 'slot' | 'line1' | 'landmark' | 'pincode' | 'confirm' | 'change' | 'opt_out' | 'choice_slot' | 'choice_cod' | 'choice_cr'
 export type State = {
   asked?: Asked
+  otherPin?: string // a pincode of another city: asked about once, the second time the desk gets it
   fails?: number // unclear answers in a row to the same question; 2 = offer simple choices, 3 = hand to the desk
   draft: { date?: string; slot?: Slot; line1?: string; landmark?: string; pincode?: string; prepaid?: boolean }
   pending?: Action[] // proposal waiting for the customer's yes
@@ -67,23 +68,32 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     Object.assign(st, { pending: undefined, asked: undefined, draft: {} })
     return reply([{ key: 'done_optout' }], { commit: [{ type: 'opt-out' }], status: 'opted_out', outcome: 'opted_out' })
   }
-  // An insult next to something we can do ("idiots, come tomorrow evening"): do that.
-  if (m.abuse && !(m.day || m.slot || m.address.line1 || m.address.pincode || m.payOnline)) {
+  // An insult next to something we can do ("idiots, come tomorrow evening", "idiots, nobody came"): do that.
+  if (m.abuse && !(m.day || m.slot || m.address.line1 || m.address.pincode || m.payOnline || m.wantIt)) {
     Object.assign(st, { pending: undefined, asked: undefined, draft: {} })
     return reply([{ key: 'abuse' }], { status: 'closed', outcome: 'refused_abuse' })
   }
 
   let moved = false // they named a day or slot we cannot do, so what we propose is not what they said
-  const say: Say[] = m.discount ? [{ key: 'no_promise' }] : []
+  // Said first, before the question or the confirmation.
+  const say: Say[] = []
+  if (m.discount) say.push({ key: 'no_promise' })
+  if (m.complaint || m.desk === 'trouble') say.push({ key: 'sorry' })
+  if (m.asksAbout || (m.desk === 'paid' && c.paymentMode === 'COD')) say.push({ key: 'about' })
+  if (m.desk === 'paid' && c.paymentMode !== 'COD') say.push({ key: 'already_prepaid' })
+  if (m.sameAddress && !st.pending) say.push({ key: 'our_address' })
+  if (m.note) say.push({ key: 'no_note' })
+  // "Wrong number", "the courier was rude", "I already paid" while our record says cash: like a request for a person.
+  const human = m.human || m.desk === 'trouble' || (m.desk === 'paid' && c.paymentMode === 'COD')
   // "Don't send" to a proposal is a no to it.
   const dont = Boolean(m.maybeOptOut && m.dontSend && st.pending)
-  if (!m.human && ((m.maybeOptOut && !dont) || stopAnswer)) return ask('opt_out', { key: 'ask_opt_out' })
+  if (!human && ((m.maybeOptOut && !dont) || stopAnswer)) return ask('opt_out', { key: 'ask_opt_out' })
   // It was already delivered, or they want an exchange: nothing we can write, the desk takes it.
   if (m.desk === 'received') { st.person ??= m.desk; return handOver() }
-  if (m.desk) return notAllowed()
+  if (m.desk === 'exchange') return notAllowed()
   // "kal nahi", "I'm not at home" or "wait" while a proposal waits is a no.
   const no = m.no || dont || Boolean((m.negatedTime || m.missed || m.hold) && st.pending)
-  let wantIt = m.wantIt, refuse = m.refuse
+  let wantIt = m.wantIt || (m.sameAddress && !st.pending), refuse = m.refuse
 
   // An answer to numbered options ("2") becomes what that option stands for.
   if (m.choice && st.asked === 'choice_slot' && m.choice <= 3) d.slot = SLOTS[m.choice - 1]
@@ -92,13 +102,18 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
 
   // Gather what this message adds. A bare "today" in a question ("cricket score today?") is not a booking.
   let news = Boolean(m.choice && st.asked === 'choice_slot' && m.choice <= 3) || Boolean(m.choice && st.asked === 'choice_cod' && m.choice === 1)
-  const dayCounts = m.day && (m.slot || wantIt || st.asked === 'day' || st.asked === 'slot' || st.asked === 'confirm' || st.asked === 'choice_slot'
+  const dayCounts = m.day && (m.slot || wantIt || m.plain || st.asked === 'day' || st.asked === 'slot' || st.asked === 'confirm' || st.asked === 'choice_slot'
     || !(m.day.kind === 'offset' && m.day.days === 0))
   if (dayCounts) { d.date = resolveDay(m.day!, now); news = true }
   if (m.slot) { d.slot = m.slot; news = true }
+  // "Anytime", "asap": the first slot that is free, on the day or at the time they named before.
+  if (m.anyTime && !human && (!st.booked || st.asked)) {
+    const first = validDays(now).filter((x) => !d.date || x === d.date).flatMap((date) => validSlots(date, now).map((slot) => ({ date, slot }))).find((x) => !d.slot || x.slot === d.slot)
+    if (first) { Object.assign(d, first); news = true }
+  }
   const a = m.address
   if (a.line1) { d.line1 = correctLine1(d.line1, a.line1); news = true }
-  if (st.asked === 'landmark' && no && !m.human && !a.line1 && !a.pincode) { d.landmark = ''; news = true } // "no landmark"
+  if (st.asked === 'landmark' && no && !human && !a.line1 && !a.pincode) { d.landmark = ''; news = true } // "no landmark"
   else if (a.landmark) { d.landmark = a.landmark; news = true }
   if (a.pincode) { d.pincode = a.pincode; news = true }
   if (a.badPincode) { delete d.pincode; news = true }
@@ -108,13 +123,14 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
 
   // The customer does not want the order: confirm once, then return it. No arguing.
   // Judged on this message alone, so "cancel it" also works while another proposal waits.
-  // In a refused chat a plain "no", or a reason ("it was damaged", "already bought it"), means a return too.
-  const refuses = (refuse || ((no || m.refuseReason) && !m.human && !st.pending && st.asked !== 'opt_out' && c.reason === 'CUSTOMER_REFUSED' && !st.done.length))
+  // In a refused chat a "no" with nothing else in it, or a reason ("it was damaged", "already bought it"), means a return
+  // too. "No, I want it" and "no one called me" do not.
+  const refuses = (refuse || (((m.plainNo && !wantIt) || m.refuseReason) && !human && !st.pending && st.asked !== 'opt_out' && c.reason === 'CUSTOMER_REFUSED' && !st.done.length))
     && !dayCounts && !m.slot && !a.line1 && !a.pincode && !a.badPincode && !m.payOnline
   // They ask for a person: the desk gets the chat and we say so. What else the message carries (a day, an address, a
   // return) is still read and confirmed below. A yes next to it ("haan, aur kisi se baat karao") is asked for once more
   // instead of booking. Nothing new since the last time: hand over without going round again.
-  if (m.human) {
+  if (human) {
     const wish = [d.date, d.slot, d.line1, d.landmark, d.pincode, d.prepaid, refuses].join('|')
     const again = st.person === wish, agrees = m.yes && st.pending && !news && !refuses
     st.person = wish
@@ -128,8 +144,8 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     st.draft = {}
     return propose([{ type: 'rto' }])
   }
-  // "I'll take it" while a return waits for a yes: a change of mind, never a yes to the return.
-  if (wantIt && st.pending?.some((x) => x.type === 'rto') && !news) {
+  // "I'll take it" while a return waits for a yes, or "cash is ready" while online payment does: a change of mind, never a yes.
+  if (wantIt && st.pending?.some((x) => x.type === 'rto' || (x.type === 'payment-mode' && m.cash)) && !news) {
     Object.assign(st, { pending: undefined, asked: 'day', draft: {} })
     return reply([...say, { key: 'ask_day_slot' }])
   }
@@ -140,27 +156,46 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
       Object.assign(st, { pending: undefined, asked: undefined, draft: {}, seq: st.seq + 1 })
       return reply(say, { commit })
     }
+    const settled: Partial<Decision> = st.person === undefined ? { status: 'resolved' } : {}
+    if (st.done.includes('rto')) return reply([...say, { key: 'rto_already' }], settled)
+    // They want something changed and do not say to what: ask for exactly that and keep the rest.
+    if (m.change === 'address') {
+      if (!c.allowed.includes('address_update')) return notAllowed()
+      delete d.line1; delete d.landmark; delete d.pincode
+      return ask('line1', { key: 'ask_line1' })
+    }
+    if (m.change === 'time') {
+      delete d.slot
+      const date = d.date ?? st.booked?.date, slots = date ? validSlots(date, now) : []
+      if (slots.length) { d.date = date; return ask('slot', { key: 'ask_slot', vars: { date, slots } }) }
+    }
+    if (m.change === 'day' || m.change === 'time') { delete d.date; return ask('day', { key: 'ask_day_slot' }) }
     // "No" keeps what we know, so "no, 11 am" or a following "11 am is better" keeps the day.
-    if (st.pending && no) {
-      Object.assign(st, { pending: undefined, asked: undefined })
+    if (st.pending && (no || m.change)) {
+      Object.assign(st, { pending: undefined, asked: 'change' })
       return reply([...say, { key: 'ask_change' }])
     }
     // A yes with something else in it ("yes but ..."), or one only the model read, writes nothing: ask for a plain one.
     if (st.pending) return stuck({ key: m.yes ? 'confirm_simple' : 'confirm', vars: { summary: st.pending } })
+    const idle = !st.asked || st.asked === 'change'
+    // The day we booked is over and they write again: it did not come. A "thanks" needs no answer.
+    if (idle && st.booked && checkSlot(st.booked.date, undefined, now) === 'past_day') {
+      if (m.plain && !wantIt && !no) return reply(say, settled)
+      delete st.booked
+      if (!say.length) say.push({ key: 'sorry' })
+      wantIt = true
+    }
     // "Thanks", "ok" or "when will it come?" after a write: say what is done. There is nothing left to ask.
-    const settled: Partial<Decision> = st.person === undefined ? { status: 'resolved' } : {}
-    if (st.done.includes('rto')) return reply([...say, { key: 'rto_already' }], settled)
-    if (st.booked && !st.asked && !m.missed && !no) return reply([...say, { key: 'already_booked', vars: st.booked }], settled)
-    if (st.booked && !st.asked && no) return reply([...say, { key: 'ask_change' }], settled)
-    if (wantIt || (m.yes && c.reason === 'CUSTOMER_REFUSED' && !st.done.length)) {
+    if (st.booked && idle && !m.missed && !m.negatedTime && !m.cash && !no && !m.change) return reply([...say, { key: 'already_booked', vars: st.booked }], settled)
+    if (st.booked && idle && (no || m.change)) { st.asked = 'change'; return reply([...say, { key: 'ask_change' }], settled) }
+    if (wantIt || m.negatedTime || (m.yes && c.reason === 'CUSTOMER_REFUSED' && !st.done.length)) {
       if (st.asked === 'day' || st.asked === 'slot' || st.asked === 'choice_slot') return stuck(question()) // "anytime" again
       st.asked = 'day'
       return reply([...say, { key: 'ask_day_slot' }])
     }
+    if (m.discount) return reply(say)
     // A bare yes/no with nothing pending writes nothing: ask the open question again.
-    if (m.yes || no) return stuck(question())
-    if (say.length) return reply(say)
-    return stuck({ key: 'off_topic' })
+    return stuck(m.yes || no || say.length ? question() : { key: 'off_topic' })
   }
 
   if (st.done.includes('rto')) return reply([...say, { key: 'rto_already' }], st.person === undefined ? { status: 'resolved' } : {})
@@ -169,10 +204,17 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
   const wantsAddress = d.line1 !== undefined || d.landmark !== undefined || d.pincode !== undefined || a.badPincode
   if (wantsAddress) {
     if (!c.allowed.includes('address_update')) return notAllowed()
-    // We save the order's own city, so an address in another one goes to the desk.
+    // We save the order's own city, so an address in another one goes to the desk. One wrong digit is enough for a pincode
+    // of another city, so that is asked about first.
     const pin = (city: string) => CITY_PIN[city.trim().toLowerCase()]
     const here = pin(c.city)
-    if (here && ((d.pincode && !d.pincode.startsWith(here)) || d.line1?.split(',').some((part) => (pin(part) ?? here) !== here))) return notAllowed()
+    if (here && d.line1?.split(',').some((part) => (pin(part) ?? here) !== here)) return notAllowed()
+    if (here && d.pincode && !d.pincode.startsWith(here)) {
+      if (st.otherPin === d.pincode) return notAllowed()
+      const pincode = st.otherPin = d.pincode
+      delete d.pincode
+      return ask('pincode', { key: 'other_city', vars: { pincode, city: c.city } })
+    }
     if (a.badPincode) return ask('pincode', { key: 'bad_pincode', vars: { pincode: a.badPincode } })
     if (a.pincode && m.pincodeStatus && m.pincodeStatus !== 'ok') {
       delete d.pincode
@@ -198,8 +240,8 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     }
     if (!d.slot) return ask('slot', { key: 'ask_slot', vars: { date: d.date, slots: validSlots(d.date, now) } })
     if (st.booked?.date === d.date && st.booked.slot === d.slot && !wantsAddress && !d.prepaid) {
-      st.draft = {}
-      return reply([...say, { key: 'already_booked', vars: st.booked }])
+      Object.assign(st, { asked: undefined, draft: {} })
+      return reply([...say, { key: 'already_booked', vars: st.booked }], st.person === undefined ? { status: 'resolved' } : {})
     }
   }
 
@@ -223,18 +265,18 @@ export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, n
     // for twice is agreed: nothing is paid until they use the link. The stored proposal is what we commit, so the
     // payload hash in the idempotency key is the same as for a plain "yes" (jsonb changes the order of its keys).
     if (st.asked === 'confirm' && !moved && isDeepStrictEqual(st.pending, actions)) {
-      if (!m.human && (m.plainYes || (!m.yes && !no && !m.guessed && actions.every((x) => x.type === 'payment-mode')))) {
+      if (!human && (m.plainYes || (!m.yes && !no && !m.guessed && actions.every((x) => x.type === 'payment-mode')))) {
         const commit = st.pending
         Object.assign(st, { pending: undefined, asked: undefined, draft: {}, seq: st.seq + 1 })
         return reply(say, { commit })
       }
-      if (!m.human) {
+      if (!human) {
         fails = Math.max(fails, 1) // the full question was asked already
         if (fails >= 2) st.handed = actions
         return stuck({ key: 'confirm', vars: { summary: actions } })
       }
     }
-    if (!m.yes && !m.human && isDeepStrictEqual(st.handed, actions)) { st.fails = fails; return reply(say, { status: 'needs_human', handoff: 'unclear' }) }
+    if (!m.yes && !human && isDeepStrictEqual(st.handed, actions)) { st.fails = fails; return reply(say, { status: 'needs_human', handoff: 'unclear' }) }
     delete st.handed
     st.pending = actions
     st.asked = 'confirm'

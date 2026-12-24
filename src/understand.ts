@@ -6,6 +6,7 @@ export type DayExpr = (
   | { kind: 'offset'; days: number }
   | { kind: 'weekday'; day: number } // 0 = Sunday
   | { kind: 'date'; month: number; date: number } // month 1-12
+  | { kind: 'nextWeek' } // its Monday
 ) & { after?: boolean } // "after friday", "kal ke baad": the day after it
 export type AddressParts = { line1?: string; landmark?: string; pincode?: string; badPincode?: string }
 export type Parsed = {
@@ -13,6 +14,7 @@ export type Parsed = {
   refuse: boolean; payOnline: boolean; wantIt: boolean; no: boolean
   yes: boolean // a yes word somewhere in the message ("ok wait", "yes but ..."): enough to ask again, never to write
   plain: boolean // nothing in the message but what we read below and polite words (see onlyYes): "thanks", "today please"
+  plainNo: boolean // nothing but a no
   plainYes: boolean // plain, with a yes in it: the only thing that lets the engine write what it proposed
   hold: boolean // "wait", "let me think"
   day?: DayExpr; slot?: Slot
@@ -22,7 +24,13 @@ export type Parsed = {
   human: boolean // asks for a person on our side
   maybeOptOut?: boolean // "don't send" and no word of what, or only the model read a "stop": we ask instead of opting out
   missed?: boolean // "nobody came", "not at home"
-  desk?: 'received' | 'exchange' // "it was already delivered", "I want an exchange": only the desk can help
+  desk?: 'received' | 'exchange' | 'paid' | 'trouble' // "already delivered", "I want an exchange", "already paid", "wrong number": only the desk can help
+  anyTime?: boolean // "anytime", "asap": the first free slot
+  complaint?: boolean // "useless service": sorry, and the question again
+  cash?: boolean // "cash is ready"
+  change?: 'day' | 'time' | 'address' | 'any' // what they want changed, without saying to what
+  asksAbout?: boolean; sameAddress?: boolean // "who are you?", "which address do you have?"
+  note?: boolean // "give it to the guard", "call before coming": a message for the courier, which we cannot pass on
   dontSend?: boolean // "don't send" and nothing more: with the order named it is a refusal, without it a maybeOptOut
   guessed?: boolean // set by merge() in llm.ts: the rules found nothing, so all of this is the model's reading
   address: AddressParts
@@ -60,11 +68,11 @@ function union(pick: (w: W) => string[], packs = all) {
   return groups.length ? new RegExp(`${START}(?:${groups.map((g) => `(?:${g.words.join('|')})${g.stem ? '' : END}`).join('|')})`, 'giu') : /$^/gu
 }
 const R = {
-  yes: union((w) => w.yes), no: union((w) => w.no), yesOrPolite: union((w) => [...w.yes, ...w.polite]), hold: union((w) => w.hold),
+  noOrPolite: union((w) => [...w.no, ...w.polite]), yes: union((w) => w.yes), no: union((w) => w.no), yesOrPolite: union((w) => [...w.yes, ...w.polite]), hold: union((w) => w.hold),
   timeCue: union((w) => [...w.beforeCue, ...w.byCue, ...w.afterCue, ...w.atCue]), past: union((w) => w.past),
   optOutStrong: union((w) => w.optOutStrong), optOutWeak: union((w) => w.optOutWeak),
   msgNoun: union((w) => w.msgNoun), stopVerb: union((w) => w.stopVerb), notStop: union((w) => w.notStop),
-  sendNeg: union((w) => w.sendNeg), dontDeliver: union((w) => [...w.sendNeg, ...w.comeNeg]), dayRef: union((w) => w.dayRef), dontReturn: union((w) => w.dontReturn), returnAsked: union((w) => w.returnAsked),
+  sendNeg: union((w) => w.sendNeg), dontDeliver: union((w) => [...w.sendNeg, ...w.comeNeg]), dayRef: union((w) => [...w.dayRef, ...w.now]), dontReturn: union((w) => w.dontReturn), returnAsked: union((w) => w.returnAsked),
   missed: union((w) => w.missed), anyDay: union((w) => w.anyDay), received: union((w) => w.received), exchange: union((w) => w.exchange),
   orderNoun: union((w) => w.orderNoun),
   abuse: union((w) => w.abuse), discount: union((w) => w.discount), refuse: union((w) => w.refuse),
@@ -74,6 +82,10 @@ const R = {
   negPre: union((w) => w.negPre), negPost: union((w) => w.negPost), unsure: union((w) => w.unsure),
   promise: union((w) => w.promise), busyWord: union((w) => w.busyWord), dropOff: union((w) => w.dropOff),
   refuseReason: union((w) => w.refuseReason),
+  anyTime: union((w) => w.anyTime), complaint: union((w) => w.complaint), aimed: union((w) => w.aimed), trouble: union((w) => w.trouble), paid: union((w) => w.paid),
+  cash: union((w) => w.cash), asksAbout: union((w) => w.asksAbout), change: union((w) => w.change), other: union((w) => w.other), dayWord: union((w) => w.dayWord),
+  timeWord: union((w) => w.timeWord), newDay: union((w) => w.newDay), addressOff: union((w) => w.addressOff), moved: union((w) => w.moved), sameAddress: union((w) => w.sameAddress),
+  besideWord: union((w) => w.besideWord),
   human: union((w) => w.human), callMe: union((w) => w.callMe), callCue: union((w) => w.callCue), botWord: union((w) => w.botWord),
 }
 const has = (re: RegExp, s: string) => { re.lastIndex = 0; return re.test(s) }
@@ -106,9 +118,11 @@ export function normalize(text: string) {
 // "Shanti" would become "shani" (Saturday) and "sakta" would become "sasta" (cheap). Known romanised words
 // are never changed: "chesta" (Telugu, "I'll do it") must not become "chetta" (rubbish). "mangal" (Tuesday) is left
 // out too: "manga", "mangai" and "mangao" are everyday forms of "ordered". The long "mangalvaar" is still matched.
-const VOCAB = [...new Set(all.flatMap(({ words: { polite, hold, ...words } }) => Object.values(words).flat(2) as string[])
+// A typo is never read as an insult, a complaint or something only the desk can solve. The address is never touched (parseRules).
+const VOCAB = [...new Set(all.flatMap(({ words: { polite, hold, abuse, complaint, trouble, paid, asksAbout, ...words } }) => Object.values(words).flat(2) as string[])
   .filter((s) => /^[a-z]{6,}$/.test(s) && s !== 'mangal'))]
-const KNOWN = new Set([...HINGLISH_MARKERS, ...TAMIL_MARKERS, ...TELUGU_MARKERS, ...ENGLISH_MARKERS])
+const EVERYDAY = 'ground round blood drive driver river officers prepared parel mondal peeche shukriya'.split(' ') // one letter away from a word we look for
+const KNOWN = new Set([...EVERYDAY, ...HINGLISH_MARKERS, ...TAMIL_MARKERS, ...TELUGU_MARKERS, ...ENGLISH_MARKERS])
 function distance(a: string, b: string) { // Damerau-Levenshtein (optimal string alignment)
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)])
   for (let j = 1; j <= b.length; j++) d[0][j] = j
@@ -137,7 +151,7 @@ export function fixTypos(text: string) {
 // --- dates (IST) ----------------------------------------------------------------------
 const IST_MS = 330 * 60_000
 export const SLOT_START: Record<Slot, number> = { morning: 9, afternoon: 12, evening: 16 }
-const SLOT_END: Record<Slot, number> = { morning: 12, afternoon: 16, evening: 20 }
+export const SLOT_END: Record<Slot, number> = { morning: 12, afternoon: 16, evening: 20 }
 export const SLOTS: Slot[] = ['morning', 'afternoon', 'evening']
 
 export function istToday(now: Date) { return new Date(now.getTime() + IST_MS).toISOString().slice(0, 10) }
@@ -150,6 +164,7 @@ export function resolveDay({ after, ...e }: DayExpr, now: Date): string {
   if (after) return addDays(resolveDay(e, now), 1)
   const today = istToday(now)
   if (e.kind === 'offset') return addDays(today, e.days)
+  if (e.kind === 'nextWeek') return addDays(today, (8 - weekday(today)) % 7 || 7)
   if (e.kind === 'weekday') return addDays(today, (e.day - weekday(today) + 7) % 7)
   // A date without a year is the one closest to today: "2 Jan" in late December is next year,
   // "31 Dec" on 1 January is yesterday (so it is answered as passed, not as too far ahead).
@@ -214,9 +229,11 @@ const DAY_RE: [RegExp, (m: RegExpExecArray) => DayExpr | undefined][] = [
   ...[0, 1, 2, 3, 4, 5, 6].map((d) => [union((w) => w.weekdays[d]), () => ({ kind: 'weekday', day: d })] as [RegExp, () => DayExpr]),
   [new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?(${MONTH_ALT})`, 'giu'), (m) => dateOf(m[1], monthIndex(m[2]))],
   [new RegExp(`(?<![\\p{L}])(${MONTH_ALT})\\.?\\s*(\\d{1,2})(?!\\d)`, 'giu'), (m) => dateOf(m[2], monthIndex(m[1]))],
-  [/(?<![\d/.-])(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?(?![\d/.-])/g, (m) => dateOf(m[1], Number(m[2]))],
+  // Not "4-6" or "10-12": with a dash and both up to 12 they are hours (RANGE_RE).
+  [/(?<![\d/.-])(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?(?![\d/.-])/g, (m) => (!m[3] && m[0].includes('-') && Number(m[1]) <= 12 ? undefined : dateOf(m[1], Number(m[2])))],
   // Not "3rd floor", "2nd cross" or "3rd time".
   [new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|\\s*(?:${DATE_WORD}))(?![\\p{L}\\p{M}]|\\s*(?:floor|cross|main|street|lane|block|phase|stage|sector|avenue|building|gate|time|attempt|manzil)\\b)`, 'giu'), (m) => dateOf(m[1], 0)],
+  [union((w) => w.nextWeek), () => ({ kind: 'nextWeek' })],
   // Named days: "christmas" = 25 Dec, "naya saal" = 1 Jan.
   ...[...new Set(all.flatMap((l) => Object.keys(l.words.holidays)))].map((md) => [union((w) => w.holidays[md] ?? []),
     () => ({ kind: 'date', month: Number(md.slice(0, 2)), date: Number(md.slice(3)) })] as [RegExp, () => DayExpr]),
@@ -238,7 +255,10 @@ const TIME_RE = /(?<!\d)(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?|baje|bje|
 // Not "2 గంటల్లో" (in two hours).
 const TA_TIME_RE = /(?<!\d)(\d{1,2})(?:[:.](\d{2}))?\s*(?:மணி|గంట(?!ల్లో|లో)|(?:mani|gantal?)(?![a-z]*lo\b))/giu
 // A bare number is a time only next to a cue ("after 6", "11 se pehle"); never "2 days" or "12th".
-const BARE_RE = /(?<![\d:./-])(\d{1,2})(?:[:.](\d{2}))?(?![\d:./%]|\s*(?:days?|din|दिन|hours?|hrs?|ghante|घंटे|mins?|minutes?|rs|₹|st|nd|rd|th|baar)(?![\p{L}])|\s*(?:நாள|மணி ?நேர|రోజు|గంటల్లో))/giu
+const NOT_HOURS = String.raw`(?![\d:./%-]|\s*(?:days?|din|दिन|hours?|hrs?|ghante|घंटे|mins?|minutes?|rs|₹|st|nd|rd|th|baar)(?![\p{L}])|\s*(?:நாள|மணி ?நேர|రోజు|గంటల్లో))`
+const BARE_RE = new RegExp(String.raw`(?<![\d:./-])(\d{1,2})(?:[:.](\d{2}))?` + NOT_HOURS.replace('%-]', '%]'), 'giu')
+// "4-6 pm", "10 to 12", "4 se 6 baje", "between 2 and 4": the first hour names the slot.
+const RANGE_RE = new RegExp(String.raw`(?<![\d:./-])(?:between\s+)?(\d{1,2})(?:[:.]\d{2})?\s*([ap]\.?m\b\.?|baje|बजे)?\s*(?:[-–—]|to|till|until|se|से|(?<=between\s.*)and|నుండి|నుంచి|nundi|nunchi|முதல்|mudhal)\s*(\d{1,2})(?:[:.]\d{2})?(?!\d)\s*([ap]\.?m\b\.?)?` + NOT_HOURS, 'giu')
 const cueFirst = all.filter((l) => l.cueFirst), cueAfter = all.filter((l) => !l.cueFirst)
 const atEnd = (re: RegExp) => new RegExp(`(?:${re.source})\\s*$`, 'iu')
 const CUE = {
@@ -248,6 +268,7 @@ const CUE = {
 }
 // "Friday ke baad", "நாளைக்கு அப்புறம்": right behind the day. "Kal baad mein" is "tomorrow, later".
 const AFTER_DAY = new RegExp(`^[\\p{L}\\p{M}]*\\s*(?:${CUE.postAfter.source})(?!\\s+(?:me|mein|में)(?![\\p{L}\\p{M}]))`, 'iu')
+const TILL_DAY = new RegExp(`^[\\p{L}\\p{M}]*\\s*(?:${CUE.postBy.source})`, 'iu')
 const pmIfSmall = (h: number) => (h >= 1 && h <= 7 ? h + 12 : h) // nobody books a 5 am delivery
 function hourSlot(h: number): Slot | undefined {
   if (h >= 7 && h < 12) return 'morning'
@@ -294,6 +315,14 @@ function slotMentions(text: string): Mention<Slot>[] {
     const v = c === 'before' || c === 'by' ? slotBefore(h) : hourSlot(h)
     if (v) out.push({ ...m, value: v })
   }
+  for (const m of mentions(text, RANGE_RE, (x) => x)) {
+    const from = Number(m.value[1]), to = Number(m.value[3]), half = (m.value[2] ?? m.value[4] ?? '').toLowerCase()
+    if (from < 1 || from > 12 || to < 1 || to > 12) continue
+    // "4-6 pm" starts at 4 pm, but "10-12 pm" and "11-1 pm" start in the morning.
+    const h = half.startsWith('a') ? from % 12 : half.startsWith('p') && (m.value[2] || (from < to && to < 12)) ? (from % 12) + 12 : hour(text, m, from)
+    const v = hourSlot(h)
+    if (v) out.push({ ...m, value: v })
+  }
   for (const m of mentions(text, TIME_RE, (x) => x)) {
     const n = Number(m.value[1]), suffix = m.value[3].toLowerCase()
     clock(m, suffix.startsWith('a') ? n % 12 : suffix.startsWith('p') ? (n % 12) + 12 : hour(text, m, n))
@@ -320,7 +349,7 @@ function hour(text: string, m: { start: number }, n: number) {
 // positions in the text do not move. "bhej do" and "the one before" stay words: "do", "ek", "one" and "ஒரு"
 // count only before an hour word.
 const HOUR_WORDS = all.flatMap((l) => l.words.hours.flatMap((ws, i) => ws.map((w) => ({ n: i + 1, re: new RegExp(rx(w, l.suffixes), 'giu') }))))
-const HOUR_MARK = /^\s*(?:baje|bje|बजे|o'?clock|[ap]\.?m\b|மணி|గంట|mani|ganta)/iu
+const HOUR_MARK = /^\s*(?:baje|bje|बजे|o'?clock|[ap]\.?m\b|மணி|గంట|mani|ganta|(?:days?|din)\b|दिन|நாள்|రోజు)/iu // and days: "do din baad"
 const POST_CUE = new RegExp(`^\\s*(?:${[CUE.postBefore, CUE.postBy, CUE.postAfter].map((re) => re.source).join('|')})`, 'iu')
 const ONLY_BEFORE_HOUR = new Set(['one', 'ek', 'do', 'ஒரு'])
 function spellHours(text: string) {
@@ -344,7 +373,9 @@ function spellHours(text: string) {
 function scanTime(text: string, now: Date, missed: Mention<null>[] = []) {
   const slots = longest(slotMentions(text))
   // "after friday", "friday ke baad". Not "2 din ke baad" (the count has it already), nor "till 6 in office, repu tarvata" (after 6).
+  // And "out of town till sunday": free the day after.
   const isAfter = (m: Mention<DayExpr>) => CUE.preAfter.test(text.slice(0, m.start))
+    || ((CUE.preBy.test(text.slice(0, m.start)) || TILL_DAY.test(text.slice(m.end))) && has(R.busyWord, clauseAt(text, m.start)))
     || (AFTER_DAY.test(text.slice(m.end)) && !(m.value.kind === 'offset' && /\d/.test(text[m.start])) && !slots.some((x) => x.end <= m.start))
   const days = longest(DAY_RE.flatMap(([re, f]) => mentions(text, re, f)))
     .map((m) => (isAfter(m) ? { ...m, value: { ...m.value, after: true } } : m))
@@ -396,7 +427,7 @@ function saysOnly(text: string, x: { start: number; end: number }) {
 // A clear yes: every word is a yes, a polite word, or something we have read as a fact (the address, the day and slot,
 // "cancel it", "bring it"); the engine compares those facts with what it proposed. One word more ("ok wait", "not sure",
 // "yes but ...") or a question mark, and it is not clear. Tamil and Telugu also ask by ending a word in "aa" ("சரிதானா").
-function onlyYes(text: string, spans: { start: number; end: number }[]) {
+function onlyYes(text: string, spans: { start: number; end: number }[], yes = R.yesOrPolite) {
   const cut = (re: RegExp, s: string) => s.replace(re, (m) => ' '.repeat(m.length)).replace(/(?<= )(?:(?![\u0BBE\u0C3E])\p{M})+/gu, (m) => ' '.repeat(m.length))
   let t = text
   for (const { start, end } of spans) {
@@ -407,7 +438,7 @@ function onlyYes(text: string, spans: { start: number; end: number }[]) {
   // Twice below: an ending like "ங்க" only stands alone once the word in front of it is gone.
   const facts = cut(R.payOnline, cut(R.wantIt, cut(R.refuse, t)))
   const parcel = (w: string) => facts !== t && (FILLER.test(w) || has(R.orderNoun, w)) // "cancel my order", "bring the parcel"
-  return cut(R.yesOrPolite, cut(R.yesOrPolite, facts)).split(/\s+/).every((w) => !/[\p{L}\p{N}\p{Extended_Pictographic}?\u0BBE\u0C3E]/u.test(w) || parcel(w.replace(/[.,!]+$/, '')))
+  return cut(yes, cut(yes, cut(R.cash, facts))).split(/\s+/).every((w) => !/[\p{L}\p{N}\p{Extended_Pictographic}?\u0BBE\u0C3E]/u.test(w) || parcel(w.replace(/[.,!]+$/, '')))
 }
 
 // --- address --------------------------------------------------------------------------
@@ -428,6 +459,7 @@ let TIME_WORDS: RegExp // set below, after the time regexes exist
 // message has a pincode, a house number or the word "address". Otherwise "the bus stop is near my house" is not an address.
 export function parseAddress(text: string, city: string, asked?: string): { parts: AddressParts; span?: [number, number] } {
   const parts: AddressParts = {}
+  text = text.replace(/(?<!\d)(?:\+?91[ -]?)?[6-9]\d{4} ?\d{5}(?!\d)/g, (m) => ' '.repeat(m.length)) // a phone number is no house number
   let rest = text
   let spanStart = Infinity, spanEnd = -1
   const mark = (s: number, e: number) => { spanStart = Math.min(spanStart, s); spanEnd = Math.max(spanEnd, e) }
@@ -457,9 +489,9 @@ export function parseAddress(text: string, city: string, asked?: string): { part
   if (before) {
     const after = rest.slice(before.index + before[0].length)
     let name = after.split(/[,.।\n]| and | aur | pin| deliver/i)[0]
-    const time = name.search(TIME_WORDS) // "near church tomorrow evening": the time at the end is not part of the name
-    if (time > 0 && !blankAll(new RegExp(TIME_WORDS.source, 'giu'), name.slice(time)).trim()) name = name.slice(0, time)
-    lm = { start: before.index, end: before.index + before[0].length + name.length, name }
+    const time = timeFrom(name) // "near church tomorrow evening": the time at the end is not part of the name
+    if (time > 0) name = name.slice(0, time)
+    lm = { start: before.index, end: before.index + before[0].length + name.length, name: has(R.besideWord, before[0]) ? before[0] + name : name }
   } else if (context) {
     R.nearAfter.lastIndex = 0
     const post = R.nearAfter.exec(rest)
@@ -468,11 +500,11 @@ export function parseAddress(text: string, city: string, asked?: string): { part
       const cut = Math.max(head.lastIndexOf(','), head.lastIndexOf('.'), head.lastIndexOf('।'))
       let end = post.index + post[0].length
       while (end < rest.length && /[\p{L}\p{M}]/u.test(rest[end])) end++ // the rest of a suffixed word ("அருகில்")
-      lm = { start: cut + 1, end, name: head.slice(cut + 1) }
+      lm = { start: cut + 1, end, name: has(R.besideWord, post[0]) ? rest.slice(cut + 1, end) : head.slice(cut + 1) }
     }
   }
   if (lm) {
-    const name = cleanup(lm.name)
+    const name = withoutCity(cleanup(lm.name), city)
     // "near my house" names no landmark: leave it, and ask for one later if needed.
     if (name && !has(R.selfPlace, name)) { parts.landmark = name; mark(lm.start, lm.end) }
     blankOut(lm.start, lm.end)
@@ -493,22 +525,27 @@ export function parseAddress(text: string, city: string, asked?: string): { part
         // Drop the lead-in: "The address is wrong. It is Flat 302" -> "Flat 302".
         const cut = Math.max(s.lastIndexOf(':'), lastSentenceBreak(s))
         if (cut >= 0) { at += cut + 1; s = s.slice(cut + 1) }
+      }
+      const time = timeFrom(s) // "MG Road tomorrow evening": the street, then the time
+      if (time > 0) s = s.slice(0, time)
+      if (!started) {
         const m = START_RE.exec(s)
-        if (!m || (TIME_WORDS.test(s) && asked !== 'line1')) continue
-        // "Plot no 45", "ప్లాట్ నెం 45": a line that starts at "no"/"నెం" keeps the word before it.
-        const word = NUMBER_WORD.test(m[0]) ? /[\p{L}\p{M}.]+\s*$/u.exec(s.slice(0, m.index)) : null
-        const from = word ? word.index : m.index
+        if (!m || (aboutTime(s) && asked !== 'line1')) continue
+        // "Plot no 45", "ప్లాట్ నెం 45": a line that starts at "no"/"నెం" keeps the word before it. So does "Rose house".
+        const word = NUMBER_WORD.test(m[0]) || /^(?:house|building|tower|apartment)$/i.test(m[0]) ? /[\p{L}\p{M}.]+\s*$/u.exec(s.slice(0, m.index)) : null
+        const from = word && !/^(?:my|our|the|a|new|old|this|mera|naya)\s*$/i.test(word[0]) ? word.index : m.index
         at += from; s = s.slice(from); started = true
-      } else if (TIME_WORDS.test(s) || lastSentenceBreak(s) >= 0) {
+      } else if (time === 0 || aboutTime(s) || lastSentenceBreak(s) >= 0) {
         const cut = lastSentenceBreak(s)
         const head = cut > 0 ? cleanup(s.slice(0, cut)) : ''
-        if (head && !TIME_WORDS.test(head)) { line.push(head); mark(at, at + cut) }
+        if (head && !aboutTime(head)) { line.push(head); mark(at, at + cut) }
         break
       }
       const clean = cleanup(s)
       if (!clean || clean.toLowerCase() === city.toLowerCase()) continue
       line.push(clean)
       mark(at, at + s.length)
+      if (time > 0) break
     }
     if (line.length) parts.line1 = line.join(', ')
     // Asked for the house line, a reply with a number, a street word or a few words counts as it ("Rose Villa, Hill Road").
@@ -517,7 +554,7 @@ export function parseAddress(text: string, city: string, asked?: string): { part
     }
   }
   if (asked === 'landmark' && !parts.landmark && !parts.line1 && cleanup(rest) && !parts.pincode && answers(rest) && !has(R.selfPlace, rest)) {
-    parts.landmark = cleanup(rest); mark(0, text.length)
+    parts.landmark = withoutCity(cleanup(rest), city); mark(0, text.length)
   }
   return { parts, span: spanEnd >= 0 ? [spanStart, spanEnd] : undefined }
 }
@@ -530,8 +567,21 @@ export function correctLine1(old: string | undefined, line1: string) {
 }
 // A reply that could be an address part: not a question, "I don't know", a yes/no or a time.
 function answers(s: string) {
-  return /\p{L}/u.test(s) && !s.includes('?') && !has(R.unsure, s) && !has(R.no, s) && !has(R.yes, s) && !TIME_WORDS.test(s)
+  return /\p{L}/u.test(s) && !s.includes('?') && !has(R.unsure, s) && !has(R.no, s) && !has(R.yes, s) && !aboutTime(s) && timeFrom(s) !== 0
 }
+// "Shyam Nagar" and "Sun City" hold a time word but name a place.
+const PLACE = new RegExp(`(?:${R.streetWord.source})|\\b(?:house|villa|residency|nivas|niwas|bhaw?van|bhawan|heights|complex|plaza|city|view|garden|mandir|temple|masjid|church|theatre)\\b`, 'iu')
+const aboutTime = (s: string) => TIME_WORDS.test(s) && !PLACE.test(s)
+// Where the words at the end are only a day and a time (typos too: "tommorow evning"). -1 = nowhere.
+function timeFrom(s: string) {
+  const words = [...s.matchAll(/\S+/g)], fixed = fixTypos(s).match(/\S+/g) ?? []
+  const at = words.findIndex((_, i) => {
+    const end = fixed.slice(i).join(' ')
+    return TIME_WORDS.test(end) && !/[\p{L}\p{N}]/u.test([new RegExp(TIME_WORDS.source, 'giu'), R.timeCue, R.wantIt, R.yesOrPolite].reduce((t, re) => blankAll(re, t), end))
+  })
+  return at < 0 ? -1 : words[at].index
+}
+const withoutCity = (name: string, city: string) => name.replace(new RegExp(`(?<=\\S)[\\s,]+${escapeRe(city)}$`, 'iu'), '') // the city is saved apart
 function lastSentenceBreak(s: string) {
   const m = [...s.matchAll(/[.।!?](?=\s|$)/g)].filter((x) => !/(?:no|nr|opp|h|st|rd)$/i.test(s.slice(0, x.index)))
   return m.length ? m.at(-1)!.index : -1
@@ -602,50 +652,62 @@ export function detectLanguage(text: string): Lang | null {
   return null
 }
 
-export type Context = { city: string; brand: string; name: string; asked?: string; now: Date }
+export type Context = { city: string; brand: string; name: string; asked?: string; question?: string; now: Date } // asked: the address part we want; question: what we asked last (engine.ts, Asked)
+const ADDRESS = '\uFFFC' // stands where the address was
 export function parseRules(raw: string, ctx: Context): Parsed {
   // Brand and customer name are blanked first: "Bewakoof" is a brand here, not an insult, and "Shyam" is a name, not evening.
-  let text = blank(normalize(raw).replace(LAUGHTER, 'lol '), ctx.brand)
-  for (const w of ctx.name.split(/\s+/).filter((x) => x.length >= 3)) text = blank(text, w)
-  text = fixTypos(text)
+  let typed = blank(normalize(raw).replace(LAUGHTER, 'lol '), ctx.brand)
+  for (const w of ctx.name.split(/\s+/).filter((x) => x.length >= 3)) typed = blank(typed, w)
+  typed = typed.replace(/\bgood (?:morning|afternoon|evening|night)\b/gi, 'hello')
+  let text = fixTypos(typed)
   const asksFor = humanLevel(text)
   // "Don't cancel", "I never refused it" and "why was it cancelled?" are no refusal, no "no" and no "don't send".
-  const keeps = has(R.dontReturn, text), missed = has(R.missed, text), anyDay = has(R.anyDay, text)
-  const about = keeps || missed || anyDay || [R.returnAsked, R.received, R.exchange].some((re) => has(re, text))
+  const keeps = has(R.dontReturn, text), missed = has(R.missed, text), anyTime = has(R.anyTime, text), anyDay = anyTime || has(R.anyDay, text)
+  const about = keeps || missed || anyDay || (ctx.asked !== 'landmark' && has(R.sameAddress, text)) || [R.returnAsked, R.received, R.exchange].some((re) => has(re, text))
   // Nor are they the house line or landmark we asked for.
-  const { parts: address, span } = parseAddress(asksFor ? withoutRequest(text) : text, ctx.city, about ? undefined : ctx.asked)
-  // Dates and slots are read outside the address, so "Sector 21" or "12/4 MG Road" is not a date.
+  // The address is taken as it was typed, without typo fixes, and cut out: nothing in it is read as a day, an insult or a wish.
+  const { parts: address, span } = parseAddress(asksFor ? withoutRequest(typed) : typed, ctx.city, about ? undefined : ctx.asked ?? (has(R.addressCue, text) ? 'address' : undefined))
+  if (span) text = `${fixTypos(typed.slice(0, span[0]))} ${ADDRESS} ${fixTypos(typed.slice(span[1]))}`
+  const choice = choiceOf(text, ctx.question)
+  if (choice && ctx.question?.startsWith('choice')) text = String(choice) // "2nd" is not a date here
+  text = shortAnswer(text, ctx)
   const acts = blankAll(R.returnAsked, blankAll(R.dontReturn, text))
-  const outside = span ? acts.slice(0, span[0]) + ' '.repeat(span[1] - span[0]) + acts.slice(span[1]) : acts
-  const time = scanTime(spellHours(blankAll(R.missed, outside)), ctx.now, mentions(outside, R.missed, () => null).concat(mentions(outside, R.past, () => null)))
+  const time = scanTime(spellHours(blankAll(R.missed, acts)), ctx.now, mentions(acts, R.missed, () => null).concat(mentions(acts, R.past, () => null)))
   // "நாளை வேண்டாம்" (not tomorrow) and "kal nahi" rule out a day; they are not a refusal or a "no".
   let intents = blankAll(R.missed, acts)
   for (const [s, e] of time.negSpans) intents = intents.slice(0, Math.max(0, s)) + ' '.repeat(Math.min(e, text.length) - Math.max(0, s)) + intents.slice(Math.min(e, text.length))
   // "I don't want a bot, I want a human" refuses the bot, not the order.
   if (asksFor) intents = intents.split(/(?<=[,.;!?।\n])/).map((c) => (has(R.botWord, c) ? ' '.repeat(c.length) : c)).join('')
   const reason = has(R.busyWord, text)
-  const asks = keeps || missed || anyDay || has(R.wantIt, blankAll(R.dontDeliver, acts))
+  const cash = has(R.cash, text), paid = has(R.paid, text)
+  const asks = keeps || missed || anyDay || cash || has(R.wantIt, blankAll(R.dontDeliver, acts))
   // "Order mat bhejo" with no day, reason or anything else refuses the order. "Not now" ("abhi") is no refusal.
   const dontSend = !time.mentioned && !reason && !asks && time.donts.some((x) => {
     const clause = clauseAt(acts, x.start)
     return has(R.orderNoun, clause) && !/abhi|अभी/i.test(clause) && saysOnly(acts, x)
   })
   const refuse = dontSend || has(R.refuse, intents)
-  const payOnline = has(R.payOnline, text)
-  const wantIt = !refuse && asks && (keeps || missed || anyDay || !has(R.unsure, text)) // "kya chahiye?" is a question, not "I want it"
+  const payOnline = !paid && !cash && has(R.payOnline, text)
+  const wantIt = !refuse && asks && (keeps || missed || anyDay || cash || !has(R.unsure, text)) // "kya chahiye?" is a question, not "I want it"
   const refuseReason = !keeps && has(R.refuseReason, text) // "it was late but I never refused it" gives no reason for a return
   const service = Boolean(time.day || time.slot || address.line1 || address.landmark || address.pincode || payOnline || wantIt || has(R.dropOff, text))
   const level = optOutLevel(acts, time.mentioned || reason || refuse || refuseReason, service, service || refuse || Boolean(asksFor),
     !refuse && has(R.wantIt, blankAll(R.dontDeliver, acts)))
   const no = !((keeps || missed) && !refuse) && has(R.no, intents) // "no, don't cancel" is no "no" to the order
   const yes = !no && has(R.yes, blankAll(R.unsure, intents)) // "not sure" is no yes
-  const plain = onlyYes(text, [...time.spans, ...(span ? [{ start: span[0], end: span[1] }] : [])])
-  const digit = /^\W*(?:option\s*)?([1-9])\W*$/iu.exec(text)
+  const plain = onlyYes(text, time.spans)
+  const insult = has(R.abuse, text) || (has(R.complaint, text) && has(R.aimed, text))
+  // "Call me asap" asks for a call, not for a visit.
+  const visit = Boolean(time.day || time.slot || address.line1 || address.landmark || address.pincode || payOnline || keeps || missed || cash || has(R.dropOff, text)
+    || (!refuse && has(R.wantIt, blankAll(R.dontDeliver, acts))))
+  const sameAddress = has(R.sameAddress, text)
+  const human = asksFor === 'strong' || (asksFor === 'weak' && !visit)
   return {
     strongOptOut: level === 'strong',
     optOut: level === 'strong' || level === 'weak',
     maybeOptOut: level === 'maybe' || level === 'dontSend',
-    abuse: has(R.abuse, text),
+    abuse: insult,
+    complaint: !insult && has(R.complaint, text),
     discount: has(R.discount, acts),
     refuse,
     dontSend: dontSend || level === 'dontSend',
@@ -653,23 +715,60 @@ export function parseRules(raw: string, ctx: Context): Parsed {
     wantIt,
     refuseReason,
     missed,
-    desk: has(R.received, text) ? 'received' : !refuse && has(R.exchange, text) ? 'exchange' : undefined,
-    human: asksFor === 'strong' || (asksFor === 'weak' && !service),
+    desk: has(R.received, text) ? 'received' : !refuse && has(R.exchange, text) ? 'exchange' : paid ? 'paid' : has(R.trouble, text) ? 'trouble' : undefined,
+    human,
+    anyTime: anyTime && wantIt && !human && !time.negSpans.length,
+    cash,
+    change: sameAddress ? undefined : changeOf(text, ctx.question),
+    asksAbout: has(R.asksAbout, text),
+    sameAddress,
+    note: !human && (has(R.dropOff, text) || text.split(CLAUSE).some((c) => has(R.callMe, c) && has(R.callCue, c))),
     yes,
     plain,
+    plainNo: no && onlyYes(text, [], R.noOrPolite),
     plainYes: yes && !keeps && !missed && !time.negSpans.length && plain,
     hold: has(R.hold, text),
     no,
     day: time.day,
     slot: time.slot,
     negatedTime: time.negSpans.length > 0 || (time.donts.length > 0 && reason && !time.mentioned), // "I'm out, don't send now"
-    choice: digit ? Number(digit[1]) : undefined,
+    choice,
     address,
-    masked: maskForModel(text, span, ctx.name),
-    language: detectLanguage(text),
+    masked: maskForModel(text, span && [text.indexOf(ADDRESS), text.indexOf(ADDRESS) + 1], ctx.name),
+    language: detectLanguage(typed),
   }
 }
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// An answer to numbered options: "2", "2 please", "option 2", "2nd", and after such a question "two" and "second" too.
+const ORDINALS = [/^(?:first|1st|pehl[aei]|pahl[aei])$/i, /^(?:second|2nd|d(?:u|oo)sr[aei])$/i, /^(?:third|3rd|te+sr[aei]|tisr[aei])$/i]
+function choiceOf(text: string, question = ''): number | undefined {
+  const [w, ...more] = (text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).filter((x) => !/^(?:option|number|no|the|please|pls)$/i.test(x))
+  if (!w || more.some((x) => !/^(?:one|wala|wali)$/i.test(x))) return undefined
+  if (/^[1-9]$/.test(w)) return Number(w)
+  if (!question.startsWith('choice')) return undefined
+  const n = ORDINALS.findIndex((re) => re.test(w)) + 1 || HOUR_WORDS.find((h) => new RegExp(`^${h.re.source}$`, 'iu').test(w))?.n
+  return n || undefined
+}
+// A bare number answers what we asked: an hour after "Which slot?" ("5"), else the date ("25", "25 morning"), if that day is near.
+function shortAnswer(text: string, { question, asked, now }: Context) {
+  const m = /^[^\p{L}\p{M}\d]*(\d{1,2})(?=[^\p{L}\p{M}\d]*$|\s+(\S+))/u.exec(text)
+  if (!m || asked || question?.startsWith('choice')) return text
+  const n = Number(m[1]), rest = text.slice(m[0].length)
+  if (question === 'slot' && !m[2] && n <= 12) return `${n} o'clock`
+  const near = [0, 1, 2, 3].some((d) => Number(addDays(istToday(now), d).slice(8)) === n)
+  return (n > 12 || near) && (!m[2] || SLOT_RE.some(([re]) => { re.lastIndex = 0; return /^\s*$/.test(rest.slice(0, re.exec(rest)?.index ?? -1)) && has(re, rest) })) ? `${m[0]}th${rest}` : text
+}
+// What they want changed. After "What would you like to change?" the noun alone says it ("the time").
+function changeOf(text: string, question?: string): Parsed['change'] {
+  const verb = has(R.change, text), other = has(R.other, text), wants = verb || other || question === 'change'
+  if (has(R.moved, text) || (has(R.addressCue, text) && (wants || has(R.addressOff, text)))) return 'address'
+  if (has(R.newDay, text) || (wants && has(R.dayWord, text))) return 'day'
+  if (wants && has(R.timeWord, text)) return 'time'
+  return verb ? 'any' : undefined
+}
+// For the desk's own words: "behind the temple" already says where, so no "near" goes in front of it.
+export const saysWhere = (landmark: string) => has(R.besideWord, landmark)
+
+function escapeRe(s: string) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
 const blank = (text: string, word: string) =>
   word ? text.replace(new RegExp(`(?<![\\p{L}])${escapeRe(word)}(?![\\p{L}])`, 'giu'), (m) => ' '.repeat(m.length)) : text
 

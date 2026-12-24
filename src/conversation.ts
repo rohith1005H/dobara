@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events'
 import { sql, lockSql, logEvent } from './db.ts'
 import { tms, TmsError, type Ndr, type Shipment, type WriteAction } from './tms.ts'
 import { closeOldQuestion, decide, newState, type Action, type Say, type State, type Status, type PincodeStatus } from './engine.ts'
-import { parseRules, validDays, validSlots, hasPromiseWords, type Parsed } from './understand.ts'
+import { parseRules, validDays, validSlots, hasPromiseWords, saysWhere, SLOT_START, SLOT_END, type Parsed } from './understand.ts'
 import { LANGS, CITY_LANG, type Lang, type Slot, type TemplateKey } from './lang.ts'
 import { llmEnabled, llmParse, llmResting, merge, rulesUnsure } from './llm.ts'
 
@@ -91,10 +91,11 @@ function render(c: Row, lang: Lang, tone: string, s: Say, now: Date): string {
   const slot = (x: Slot) => L.slots[x]
   const fill = (t: string, vars: Record<string, string | undefined>) => t.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '')
   const v = s.vars ?? {}
-  const address = v.address && fill(v.address.landmark ? L.t.addr : L.t.addr_nolm, { ...v.address })
+  const place = (a: Row['address']) => fill(!a.landmark ? L.t.addr_nolm : saysWhere(a.landmark) ? '{line1}, {landmark}, {city} {pincode}' : L.t.addr, { ...a })
+  const hours = (x: Slot) => `${slot(x)} (${[SLOT_START[x], SLOT_END[x]].map((h) => h % 12 || 12).join('–')})` // "evening (4–8)"
   const piece = (a: Action) =>
-    a.type === 'reattempt' ? fill(L.t.p_reattempt, { date: date(a.date), slot: slot(a.slot) })
-    : a.type === 'address' ? fill(L.t.p_address, { address: fill(a.landmark ? L.t.addr : L.t.addr_nolm, { ...a }) })
+    a.type === 'reattempt' ? fill(L.t.p_reattempt, { date: date(a.date), slot: hours(a.slot) })
+    : a.type === 'address' ? fill(L.t.p_address, { address: place(a) })
     : a.type === 'payment-mode' ? L.t.p_prepaid : L.t.p_rto
   const name = c.customer_name.split(' ')[0]
   const days = validDays(now).map(date).join(', ')
@@ -107,7 +108,8 @@ function render(c: Row, lang: Lang, tone: string, s: Say, now: Date): string {
     days, question,
     date: v.date && date(v.date), slot: v.slot && slot(v.slot), last: v.last && date(v.last),
     alt: v.alt && date(v.alt.date) + (v.alt.slot ? `, ${slot(v.alt.slot)}` : ''),
-    slots: v.slots?.map(slot).join(', '), pincode: v.pincode, link: v.link, address,
+    slots: v.slots?.map(slot).join(', '), pincode: v.pincode, city: v.city, link: v.link, address: v.address && place(v.address),
+    item: c.items.map((i) => (i.qty > 1 ? `${i.name} x${i.qty}` : i.name)).join(', '), due: String(c.payment_mode === 'COD' ? c.cod_amount : 0),
     summary: v.summary?.map(piece).join('; '),
   })
 }
@@ -124,10 +126,11 @@ async function sendAgent(c: Row, lang: Lang, says: Say[], now: Date, type = 'mes
   const brand = known ?? (await brandSettings(c.brand))
   const texts: string[] = []
   let blocked = false
-  for (const s of says) {
+  for (const say of says) {
+    const s = say.key === 'our_address' ? { ...say, vars: { address: { landmark: '', ...c.address } } } : say
     let text = render(c, lang, brand.tone, s, now)
-    // Checked without the customer's own address: "Free School Street" is theirs, not our promise.
-    if (hasPromiseWords(render(c, lang, brand.tone, withoutAddress(s), now))) {
+    // Checked without the customer's own address and the item: "Free School Street" and "Sugar Free Gum" are no promise of ours.
+    if (hasPromiseWords(render({ ...c, items: [] }, lang, brand.tone, withoutAddress(s), now))) {
       await logEvent(c.id, 'guard_blocked', 'system', null, { template: s.key })
       text = LANGS[lang].t.unsafe
       blocked = true
@@ -174,7 +177,7 @@ async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
   const st = c.state
   const asked = ['line1', 'landmark', 'pincode'].includes(st.asked ?? '') ? st.asked
     : c.reason_code === 'ADDRESS_ISSUE' && !st.done.includes('address') ? 'address' : undefined
-  const rules = parseRules(text, { city: c.city, brand: c.brand, name: c.customer_name, asked, now })
+  const rules = parseRules(text, { city: c.city, brand: c.brand, name: c.customer_name, asked, question: st.asked, now })
   const flags = (p: Parsed) => ({
     intents: (['optOut', 'maybeOptOut', 'abuse', 'human', 'discount', 'refuse', 'payOnline', 'wantIt', 'yes', 'no'] as const).filter((k) => p[k]),
     day: p.day, slot: p.slot, address: Object.keys(p.address), language: p.language,
