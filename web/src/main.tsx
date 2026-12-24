@@ -21,7 +21,7 @@ function App() {
   const url = useUrl()
   const path = url.pathname
   useRoom(path === '/login' ? 'door' : path === '/' ? 'desk' : null)
-  if (path.startsWith('/chat/')) return <Chat token={decodeURIComponent(path.slice('/chat/'.length))} />
+  if (path.startsWith('/chat/')) return <Chat token={path.slice('/chat/'.length)} />
   if (path === '/login') return <Login next={url.searchParams.get('next') || '/'} />
   return <Desk path={path} url={url} />
 }

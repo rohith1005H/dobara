@@ -18,7 +18,7 @@ export function Chat({ token }: { token: string }) {
   const [chat, setChat] = useState<ChatData | null>(null)
   const [loadError, setLoadError] = useState<ApiError | null>(null)
   const [draft, setDraft] = useState('')
-  // The message being sent right now. ponytail: one at a time, the server handles
+  // The message being sent right now. Known limit: one at a time, the server handles
   // one message per conversation anyway; queue them here if customers type in bursts.
   // Offline, the message waits here (and in localStorage, so a reload keeps it) and goes out when the phone is back online.
   const queueKey = 'dobara-queue:' + token
@@ -33,7 +33,8 @@ export function Chat({ token }: { token: string }) {
   const [askStop, setAskStop] = useState(false)
   const log = useRef<HTMLOListElement>(null)
 
-  const ended = chat?.status === 'resolved' || chat?.status === 'closed' || chat?.status === 'opted_out'
+  // Only STOP ends a chat. After "Done" (resolved) or abuse (closed) the server still answers, so the customer can still write.
+  const ended = chat?.status === 'opted_out'
 
   // Load now, then every 5 s while the chat is open, so replies from the desk show up.
   useEffect(() => {
@@ -138,11 +139,15 @@ export function Chat({ token }: { token: string }) {
     dayKey(iso) === today ? ui.today : dayKey(iso) === yesterday ? ui.yesterday
       : new Date(iso).toLocaleDateString(ui.locale, { timeZone: IST, day: 'numeric', month: 'long' })
 
-  // Quick replies only when it is the customer's turn. Slots only when the bot just asked about a time.
+  // Quick replies only when it is the customer's turn. Slots when the bot just asked about a time. Yes and No when it asks for
+  // the word itself ("Reply YES") or whether they still want the order, not under open questions such as "Which day?".
   const last = chat.messages[chat.messages.length - 1]
   const theirTurn = !ended && !sending && last && last.from !== 'customer'
-  const askedSlot = theirTurn && /morning|evening|slot|subah|shaam|सुबह|शाम|காலை|மாலை|ఉదయం|సాయంత్రం/i.test(last.text)
-  const quick = theirTurn ? [...(askedSlot ? ui.slots : []), ...ui.answers] : []
+  const asking = theirTurn && chat.status !== 'resolved' && chat.status !== 'closed'
+  const askedSlot = asking && /morning|evening|slot|subah|shaam|सुबह|शाम|காலை|மாலை|ఉదయం|సాయంత్రం/i.test(last.text)
+  const askedYesNo = asking && (last.text.toLowerCase().split(' ').includes(ui.answers[0].toLowerCase())
+    || /still want (it|this order)\?|abhi bhi chahiye\?|अब भी चाहिए\?|இன்னும் வேண்டுமா\?|ఇంకా కావాలా\?/i.test(last.text))
+  const quick = [...(askedSlot ? ui.slots : []), ...(askedYesNo ? ui.answers : [])]
 
   return (
     <div className="chat" lang={lang === 'hinglish' ? 'en' : lang}>
@@ -188,9 +193,9 @@ export function Chat({ token }: { token: string }) {
           </li>
         )}
         {ended && (
-          <li className={'chat-ended' + (chat.status === 'opted_out' ? ' opted-out' : '')} role="status">
-            <b>{chat.status === 'opted_out' ? ui.optedOut : ui.ended}</b>
-            <span>{chat.status === 'opted_out' ? ui.optedOutSub : ui.endedSub}</span>
+          <li className="chat-ended" role="status">
+            <b>{ui.optedOut}</b>
+            <span>{ui.optedOutSub}</span>
           </li>
         )}
       </ol>
@@ -204,7 +209,7 @@ export function Chat({ token }: { token: string }) {
               <button className="quick" onClick={() => setAskStop(false)}>{ui.cancel}</button>
             </div>
           ) : (
-            quick.length > 0 && (
+            theirTurn && (
               <div className="quick-row">
                 {quick.map((q) => (
                   <button key={q} className="quick" onClick={() => send(q)}>{q}</button>
