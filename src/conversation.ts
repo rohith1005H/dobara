@@ -97,11 +97,11 @@ function render(c: Row, lang: Lang, tone: string, s: Say, now: Date): string {
     : a.type === 'address' ? fill(L.t.p_address, { address: fill(a.landmark ? L.t.addr : L.t.addr_nolm, { ...a }) })
     : a.type === 'payment-mode' ? L.t.p_prepaid : L.t.p_rto
   const name = c.customer_name.split(' ')[0]
+  const days = validDays(now).map(date).join(', ')
   return fill(L.t[s.key], {
     greet: fill(L.t[tone === 'formal' ? 'greet_formal' : 'greet_friendly'], { name }),
     name, brand: c.brand, awb: c.awb, amount: String(c.cod_amount), ops: OPS_CONTACT,
-    days: validDays(now).map(date).join(', '),
-    question: L.t[`q_${c.reason_code}` as TemplateKey] ?? L.t.q_CUSTOMER_NOT_REACHABLE,
+    days, question: fill(L.t[openQuestion(c)], { days }),
     date: v.date && date(v.date), slot: v.slot && slot(v.slot), last: v.last && date(v.last),
     alt: v.alt && date(v.alt.date) + (v.alt.slot ? `, ${slot(v.alt.slot)}` : ''),
     slots: v.slots?.map(slot).join(', '), pincode: v.pincode, link: v.link, address,
@@ -245,7 +245,7 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
     if (c.status === 'opted_out' || optedOut) return [] // never message an opted-out customer again
     if (!text && c.status !== 'human') {
       // An empty message: ask the open question again (or the pending confirmation).
-      const say: Say = c.state.pending ? { key: 'confirm', vars: { summary: c.state.pending } } : { key: `q_${c.reason_code}` as TemplateKey }
+      const say: Say = c.state.pending ? { key: 'confirm', vars: { summary: c.state.pending } } : { key: openQuestion(c) }
       const { texts } = await sendAgent(c, c.language, [say], now)
       await tx`update conversations set last_message = ${texts[0]}, waiting_since = ${now} where id = ${id}`
       remindLater(c.tenant, now)
@@ -333,6 +333,8 @@ const keepForDesk = (st: State, status: Status): Status => (st.person !== undefi
 
 // A new address or online payment alone does not bring the courier back (the TMS keeps status NDR), so we ask for a day.
 const needsDay = (st: State) => !st.booked && !st.done.includes('rto')
+// What we still want to know, for the reminder, "I can only help with ..." and an empty message.
+const openQuestion = (c: Row) => (c.state.done.length && needsDay(c.state) ? 'ask_day_slot' : `q_${c.reason_code}`) as TemplateKey
 const askDay = (st: State): Say => { st.asked = 'day'; return { key: 'ask_day_slot' } }
 
 // What a finished write means for the customer. Used right after the write and by the worker.

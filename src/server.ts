@@ -337,6 +337,7 @@ app.use('/assets/*', compress(), serveStatic({
   onFound: (_path, c) => c.header('Cache-Control', 'public, max-age=31536000, immutable'),
 }))
 app.get('/assets/*', (c) => c.text('Not found', 404))
+app.get('/favicon.ico', (c) => c.text('Not found', 404)) // the icon is inside the page (web/index.html)
 // What each page asks the API first. Named in the answer that carries the page, so the browser fetches it while the scripts are still on
 // their way, and the page's own fetch() picks it up. Must be the very same addresses, or they are fetched twice.
 const FIRST: Record<string, string[]> = {

@@ -83,6 +83,9 @@ function blankAll(re: RegExp, s: string) {
 // Clause breaks: punctuation and "but". Negation and "stop + messages" only count inside one clause.
 const CLAUSE = /[,.;!?।\n]|\s(?:but|lekin|magar|लेकिन|मगर|ஆனா|ஆனால்|కానీ|kaani)\s/iu
 
+// "ha" is a yes, but three or more in a row are laughter. Read as "lol", which is no word we know.
+const LAUGHTER = /(?<![\p{L}\p{M}])(?:(?:ha+|हा|హా|ஹா)(?![\p{L}\p{M}])[\s,.!]*){3,}/giu
+
 // Digits in Devanagari, Tamil and Telugu script become ASCII, so "२८" and "28" parse the same. Zero-width joiners
 // only change how a word is drawn ("మెసేజ్‌లు"), so they are dropped.
 export function normalize(text: string) {
@@ -601,7 +604,7 @@ export function detectLanguage(text: string): Lang | null {
 export type Context = { city: string; brand: string; name: string; asked?: string; now: Date }
 export function parseRules(raw: string, ctx: Context): Parsed {
   // Brand and customer name are blanked first: "Bewakoof" is a brand here, not an insult, and "Shyam" is a name, not evening.
-  let text = blank(normalize(raw), ctx.brand)
+  let text = blank(normalize(raw).replace(LAUGHTER, 'lol '), ctx.brand)
   for (const w of ctx.name.split(/\s+/).filter((x) => x.length >= 3)) text = blank(text, w)
   text = fixTypos(text)
   const asksFor = humanLevel(text)

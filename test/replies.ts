@@ -16,6 +16,7 @@ export const UNCLEAR: Replies = {
     'haan bhejiye', 'haan dobara aao', 'हाँ रुको', 'ठीक है रुकिए', 'हाँ ले आओ', 'हाँ रख लूँगा', 'ठीक है सोचता हूँ', 'हाँ मैं घर पर हूँ',
     'हाँ दोबारा आओ', 'సరే ఆగండి', 'అవును ఉంచుకుంటాను', 'సరే ఆలోచిస్తాను', 'అవును ఇంట్లోనే ఉన్నాను', 'సరే మళ్ళీ రండి', 'సరే ఇంకోసారి రండి',
     'சரி இருங்க', 'சரி யோசிக்கிறேன்', 'ஆமா வீட்ல இருக்கேன்', 'sari wait pannunga',
+    'ha ha ha', 'Ha, ha, ha!', 'ha ha ha ha ok', 'haha', 'hahaha', 'lol', 'हा हा हा', 'హా హా హా',
   ],
   slot: [
     'yes?', 'ok wait', 'yes but I will not be at home', 'haan par main ghar pe nahi hu', 'ok but I changed my mind', 'not sure',
@@ -72,7 +73,7 @@ export const CLEAR: Replies = {
     'yes confirm it', "yes that's right", "that's fine", "it's ok", 'ok sir', 'haan bhai', 'theek hai bhaiya', 'yes go ahead', 'confirm',
     'confirmed', 'yes confirmed thank you', 'sure, no problem', 'ok tomorrow evening is fine', 'haan kal shaam theek hai',
     'haan kal shaam ko bhej do', 'yes please deliver', 'yes I agree', 'yes i confirm', 'okay done thanks', 'YES!!!', 'yes.', 'Yes yes', 'okk',
-    'k', 'haan haan', 'bilkul', 'chalega', 'హా', 'ఓకే అండి', 'కన్ఫర్మ్ చేయండి', 'சரி அனுப்புங்க', 'ok anna', 'yes works for me',
+    'k', 'ha', 'haan', 'haan haan', 'haan haan haan', 'bilkul', 'chalega', 'హా', 'ఓకే అండి', 'కన్ఫర్మ్ చేయండి', 'சரி அனுப்புங்க', 'ok anna', 'yes works for me',
     'yes, sounds good', 'perfect, thank you', 'yes 6 pm', 'yes tomorrow after 5', 'haan kal 6 baje', 'ok da', 'ஓகே',
     'ఓకే, రేపు సాయంత్రం రండి', 'yes that is correct', 'yes it is', 'haan wahi', 'yes bring it',
   ],

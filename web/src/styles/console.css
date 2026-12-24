@@ -22,7 +22,7 @@
 .caption-line { position: absolute; left: calc(3.8 * var(--u)); top: calc(7.35 * var(--u)); font-size: min(5 * var(--u), 148 * var(--u) / var(--chars)); line-height: 1; letter-spacing: -0.01em; white-space: nowrap; }
 .caption-line small { margin-left: 0.55em; font-size: 0.6em; }      /* 0.6 is also in --chars, so both fit on the line */
 .numbers .banner { position: absolute; left: calc(3.8 * var(--u)); top: calc(7.35 * var(--u)); }
-.figure { position: absolute; left: calc(3.4 * var(--u)); top: calc(12.2 * var(--u)); padding: 0.02em 0; font-size: calc(130 * var(--u) / var(--digits)); line-height: 0.74; }
+.figure { position: absolute; left: calc(3.4 * var(--u)); top: calc(12.2 * var(--u)); padding: 0.02em 0; font-size: calc(130 * var(--u) / var(--digits)); line-height: 0.74; pointer-events: none; }      /* its line box reaches over the periods */
 
 .sheet { position: fixed; inset: auto; left: calc(3.8 * var(--u)); top: calc(7.7 * var(--u)); width: min(28 * var(--u), 100vw - 2.4 * var(--u)); margin: 0; padding: calc(1.4 * var(--u)) calc(1.6 * var(--u)); border: 0; font-size: calc(1.1 * var(--u)); }
 .sheet dl { margin: 0; }

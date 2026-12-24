@@ -145,9 +145,11 @@ export function Chat({ token }: { token: string }) {
   const theirTurn = !ended && !sending && last && last.from !== 'customer'
   const asking = theirTurn && chat.status !== 'resolved' && chat.status !== 'closed'
   const askedSlot = asking && /morning|evening|slot|subah|shaam|सुबह|शाम|காலை|மாலை|ఉదయం|సాయంత్రం/i.test(last.text)
-  const askedYesNo = asking && (last.text.toLowerCase().split(' ').includes(ui.answers[0].toLowerCase())
-    || /still want (it|this order)\?|abhi bhi chahiye\?|अब भी चाहिए\?|இன்னும் வேண்டுமா\?|ఇంకా కావాలా\?/i.test(last.text))
-  const quick = [...(askedSlot ? ui.slots : []), ...(askedYesNo ? ui.answers : [])]
+  // The bot follows the customer's language, so its "Reply YES" may be in another one than the first message.
+  const says = asking && last.text.toLowerCase().split(' ')
+  const answers = says && Object.values(CHAT_UI).find((u) => says.includes(u.answers[0].toLowerCase()))?.answers
+  const stillWant = asking && (/still want (it|this order)\?|abhi bhi chahiye\?|अब भी चाहिए\?|இன்னும் வேண்டுமா\?|ఇంకా కావాలా\?/i.test(last.text))
+  const quick = [...(askedSlot ? ui.slots : []), ...(answers || (stillWant ? ui.answers : []))]
 
   return (
     <div className="chat" lang={lang === 'hinglish' ? 'en' : lang}>

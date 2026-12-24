@@ -228,6 +228,15 @@ describe('conversation flow', () => {
     expect(await status(c.id)).toEqual({ status: 'needs_human', outcome: 'no_reply' })
   })
 
+  it('after an address fix, "thanks", an empty message and the reminder ask for the day, not for the address again', async () => {
+    const c = (await startConversation('demo', fake.seed({ reason_code: 'ADDRESS_ISSUE' })))!.conversation
+    for (const t of ['Flat 4, MG Road, near City Mall, 400021', 'yes']) await handleCustomerMessage(c.id, t)
+    const replies = [...(await handleCustomerMessage(c.id, 'thanks')), ...(await handleCustomerMessage(c.id, ''))]
+    await runTimers(new Date(NOW.getTime() + 61 * 60_000))
+    const [reminder] = await sql`select text from events where conversation_id = ${c.id} and type = 'reminder'`
+    for (const t of [...replies, reminder.text]) expect(t).toContain('When should the courier come? We can deliver on Tue 22 Dec')
+  })
+
   it('the exact model request carries no phone, email, address or name', async () => {
     const bodies = fakeModel()
     await withModel(async () => {
@@ -902,6 +911,8 @@ describe('the pages', () => {
     expect(kept({ type: 'reload', transferSize: 300 })).toBe(false) // or a file that is missing for good would load it for ever
     expect(kept()).toBe(false)
   })
+
+  it('/favicon.ico is a 404, not the sign-in page', async () => expect((await app.request('/favicon.ico')).status).toBe(404))
 
   it('no cache on the way may keep what the API says', async () => {
     for (const path of ['/api/me', '/api/conversations', '/api/chat/some-token']) expect((await app.request(path)).headers.get('cache-control')).toBe('no-store')

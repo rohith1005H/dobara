@@ -40,9 +40,13 @@ export function groupTimeline(events: TimelineEvent[]): Item[] {
 }
 
 // True when the last hand-off was a write that ran out of tries and nobody has sent it again yet.
+// A newer booking or return replaces an older one, so then there is nothing left to send again.
+const isVisit = (e: TimelineEvent) => ['reattempt', 'rto'].includes(String(e.data?.action))
 export function writeGaveUp(events: TimelineEvent[]) {
-  const last = events.findLast((e) => e.type === 'handoff' || e.type === 'write_requeued')
+  const at = events.findLastIndex((e) => e.type === 'handoff' || e.type === 'write_requeued')
+  const last = events[at]
   return last?.type === 'handoff' && last.data?.reason === 'write_gave_up'
+    && !(isVisit(last) && events.slice(at).some((e) => isWrite(e) && isVisit(e)))
 }
 
 export function describeTry(e: TimelineEvent) {
