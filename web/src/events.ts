@@ -52,21 +52,26 @@ export function writeGaveUp(events: TimelineEvent[]) {
 export function describeTry(e: TimelineEvent) {
   if (isWriteOk(e)) return 'Saved'
   const code = httpStatus(e)
-  const why = code === 429 ? 'TMS was busy' : code ? `TMS answered with error ${code}` : 'No answer from TMS'
+  const why = code === 429 ? 'The TMS was busy' : code ? `The TMS answered with error ${code}` : 'No answer from the TMS'
   if (/later/.test(e.type)) return why + '; will try again soon'
   if (/failed/.test(e.type)) return e.data?.message ? `${why}: ${e.data.message}` : why
   if (/retry/.test(e.type)) return code ? why + '; trying again' : 'Trying again'
-  return 'Sent to TMS'
+  return 'Sent to the TMS'
 }
 
 // ---- Everything else that happened to the shipment.
+// Why a chat needs a person: a few words for the box and the row, a sentence for the timeline.
+export const WAITS: Record<string, string> = {
+  unclear: 'Not understood', asked: 'Asked for a person', not_allowed: 'Needs your decision', output_blocked: 'Reply held back',
+  write_failed: 'TMS didn’t save it', write_gave_up: 'TMS didn’t save it', no_reply: 'No reply',
+}
 const HANDOFF: Record<string, string> = {
   unclear: 'Couldn’t follow the customer after three tries',
   asked: 'The customer asked for a person',
   not_allowed: 'The brand doesn’t allow this without a person',
   output_blocked: 'A reply was held back by the safety check',
-  write_failed: 'The courier’s system didn’t save the change',
-  write_gave_up: 'The courier’s system never saved the change. Send it again',
+  write_failed: 'The TMS didn’t save the change',
+  write_gave_up: 'The TMS never saved the change. Send it again',
   no_reply: 'No reply after a reminder',
 }
 const WANTS: Record<string, string> = {
@@ -99,7 +104,7 @@ export function describeEvent(e: TimelineEvent): { title: string; text?: string;
   }
   if (e.type.includes('parse')) return { title: understood(d) }
   if (e.type === 'handoff') return { title: 'Handed to the desk', text: HANDOFF[String(d.reason)] ?? e.text, tone: 'warn' }
-  if (e.type === 'write_requeued') return { title: 'The desk sent it to TMS again' }
+  if (e.type === 'write_requeued') return { title: 'The desk sent it to the TMS again' }
   if (e.type === 'takeover') return { title: 'The desk took over' }
   if (e.type === 'release') return { title: 'Handed back to the bot' }
   if (e.type === 'resolved') return { title: 'Closed by the desk', text: OUTCOMES[d.outcome as Outcome] }

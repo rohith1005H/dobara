@@ -13,7 +13,7 @@ const PERIOD: Record<string, string> = { today: ' today', '7d': ' in 7 days' }
 export type LiveMode = 'connecting' | 'live' | 'polling'
 
 const count = (n: number) => n.toLocaleString('en-IN')
-const minutes = (n: number) => (n < 60 ? `${Math.round(n)} min` : `${Math.floor(n / 60)} h ${Math.round(n % 60)} min`)
+const minutes = (n: number) => (n < 1 ? 'under a minute' : n < 60 ? `${Math.round(n)} min` : `${Math.floor(n / 60)} h ${Math.round(n % 60)} min`)
 /** Whole percent. A share that is not nothing never reads as 0%. */
 const percent = (p: number) => (p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`)
 
@@ -36,7 +36,7 @@ export function Numbers({ range, version, live, onRange }: { range: string; vers
   return (
     <section className="numbers" aria-label="Rescued deliveries">
       <div className="numbers-row">
-        <b className="rate">{!m ? '' : m.replied ? percent((100 * m.rescued) / m.replied) : '–'}</b>
+        {!!m?.replied && <b className="rate">{percent((100 * m.rescued) / m.replied)}</b>}
         <div className="periods" role="group" aria-label="Period">
           {RANGES.map(([value, label]) => <button key={value} aria-pressed={range === value} onClick={() => onRange(value)}>{label}</button>)}
         </div>
@@ -53,7 +53,6 @@ export function Numbers({ range, version, live, onRange }: { range: string; vers
         {m && (
           <>
             <dl>
-              <Fact label="Failed deliveries" value={count(m.ndrs)} />
               <Fact label="Messaged" value={count(m.contacted)} />
               <Fact label="Replied" value={count(m.replied)} />
               <Fact label="Asked us to stop" value={count(m.optedOut)} />

@@ -27,12 +27,9 @@
 .convo-talk .ev summary { display: inline; cursor: pointer; text-decoration: underline; text-underline-offset: 0.2em; }
 .convo-talk .ev details[open] > :not(summary) { display: block; margin: 4px 0 0 14px; }
 .convo-talk .ev details ol { list-style: none; padding: 0; }
-.convo-talk .ev dl div { display: flex; gap: 8px; }
-.convo-talk .ev dt { font-weight: 700; }
-.convo-talk .ev dd { margin: 0; overflow-wrap: anywhere; }
 
 .convo-reply { display: flex; align-items: flex-end; gap: 12px; margin-top: 10px; }
-.convo-reply textarea { flex: 1; resize: none; min-height: 52px; font-size: 18px; }
+.convo-reply textarea { flex: 1; min-width: 0; resize: none; field-sizing: content; min-height: 66px; max-height: max(120px, 30dvh); font-size: 18px; }
 .convo-note { margin-top: 10px; color: var(--fg-dim); }
 .convo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 14px; }
 .convo-close { display: flex; align-items: center; gap: 8px; margin-left: auto; }
@@ -53,4 +50,8 @@
 @media (max-height: 800px) {
   .convo-head h2 { font-size: 36px; }
   .convo-talk { margin-top: 8px; }
+}
+@media (max-height: 500px) {      /* a turned phone, or one with its keyboard open: no room for a part that scrolls on its own */
+  .convo { display: block; overflow-y: auto; }
+  .convo-talk { overflow: visible; mask: none; }
 }
