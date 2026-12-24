@@ -866,3 +866,16 @@ describe('dates that are not what they look like', () => {
 })
 
 it('one English word does not make a Telugu message English', () => expect(parse('address marchali').language).toBe('te'))
+
+describe('a yes confirms only the question the customer saw last', () => {
+  const booked: State = { ...newState(), done: ['reattempt'], booked: { date: '2026-12-23', slot: 'evening' } }
+  it.each([
+    ['the booked slot named again', ['cancel it', 'tomorrow evening', 'ok'], booked],
+    ['online payment on a paid order', ['cancel it', 'pay online', 'ok'], { ...newState(), done: ['payment-mode'] } as State],
+  ])('%s closes the open return', (_, turns, state) => {
+    for (const d of run(turns, { state })) expect(d.commit).toBeUndefined()
+  })
+  it('a question about stopping is not answered by a yes to something else', () => {
+    expect(run(['mat bhejo', 'cricket score?', 'yes']).at(-1)!.commit).toBeUndefined()
+  })
+})

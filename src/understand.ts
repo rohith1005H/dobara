@@ -12,7 +12,8 @@ export type Parsed = {
   optOut: boolean; strongOptOut: boolean; abuse: boolean; discount: boolean
   refuse: boolean; payOnline: boolean; wantIt: boolean; no: boolean
   yes: boolean // a yes word somewhere in the message ("ok wait", "yes but ..."): enough to ask again, never to write
-  plainYes: boolean // nothing but a yes (see onlyYes): the only thing that lets the engine write what it proposed
+  plain: boolean // nothing in the message but what we read below and polite words (see onlyYes): "thanks", "today please"
+  plainYes: boolean // plain, with a yes in it: the only thing that lets the engine write what it proposed
   hold: boolean // "wait", "let me think"
   day?: DayExpr; slot?: Slot
   negatedTime?: boolean // "not tomorrow", "kal nahi": a day or slot was ruled out
@@ -638,6 +639,7 @@ export function parseRules(raw: string, ctx: Context): Parsed {
     !refuse && has(R.wantIt, blankAll(R.dontDeliver, acts)))
   const no = !((keeps || missed) && !refuse) && has(R.no, intents) // "no, don't cancel" is no "no" to the order
   const yes = !no && has(R.yes, blankAll(R.unsure, intents)) // "not sure" is no yes
+  const plain = onlyYes(text, [...time.spans, ...(span ? [{ start: span[0], end: span[1] }] : [])])
   const digit = /^\W*(?:option\s*)?([1-9])\W*$/iu.exec(text)
   return {
     strongOptOut: level === 'strong',
@@ -654,7 +656,8 @@ export function parseRules(raw: string, ctx: Context): Parsed {
     desk: has(R.received, text) ? 'received' : !refuse && has(R.exchange, text) ? 'exchange' : undefined,
     human: asksFor === 'strong' || (asksFor === 'weak' && !service),
     yes,
-    plainYes: yes && !keeps && !missed && !time.negSpans.length && onlyYes(text, [...time.spans, ...(span ? [{ start: span[0], end: span[1] }] : [])]),
+    plain,
+    plainYes: yes && !keeps && !missed && !time.negSpans.length && plain,
     hold: has(R.hold, text),
     no,
     day: time.day,

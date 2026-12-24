@@ -4,8 +4,8 @@ import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } f
 import { EventEmitter } from 'node:events'
 import { sql, lockSql, logEvent } from './db.ts'
 import { tms, TmsError, type Ndr, type Shipment, type WriteAction } from './tms.ts'
-import { decide, newState, type Action, type Say, type State, type Status, type PincodeStatus } from './engine.ts'
-import { parseRules, validDays, hasPromiseWords, type Parsed } from './understand.ts'
+import { closeOldQuestion, decide, newState, type Action, type Say, type State, type Status, type PincodeStatus } from './engine.ts'
+import { parseRules, validDays, validSlots, hasPromiseWords, type Parsed } from './understand.ts'
 import { LANGS, CITY_LANG, type Lang, type Slot, type TemplateKey } from './lang.ts'
 import { llmEnabled, llmParse, llmResting, merge, rulesUnsure } from './llm.ts'
 
@@ -22,7 +22,7 @@ export type Row = {
   id: string; tenant: string; ndr_id: string; awb: string; brand: string; customer_name: string; phone: string; city: string
   address: { line1: string; landmark?: string; city: string; pincode: string }; cod_amount: number; payment_mode: string
   items: { name: string; qty: number }[]; reason_code: string; language: Lang; status: Status; outcome: string | null
-  state: State & { beforeHuman?: Status }; chat_token: string; last_message: string | null; last_message_at: Date | null
+  state: State & { beforeHuman?: Status; deskClosed?: boolean }; chat_token: string; last_message: string | null; last_message_at: Date | null
   waiting_since: Date | null; reminder_at: Date | null; created_at: Date; resolved_at: Date | null
 }
 export class HttpError extends Error {
@@ -98,10 +98,13 @@ function render(c: Row, lang: Lang, tone: string, s: Say, now: Date): string {
     : a.type === 'payment-mode' ? L.t.p_prepaid : L.t.p_rto
   const name = c.customer_name.split(' ')[0]
   const days = validDays(now).map(date).join(', ')
+  // {question} is the question that is still open: a reminder, or "I can only help with ...", asks that one again.
+  const open = L.t[s.key].includes('{question}') ? openQuestion(c, now) : undefined
+  const question = open && render(c, lang, tone, { ...open, vars: { ...open.vars, ...v } }, now)
   return fill(L.t[s.key], {
     greet: fill(L.t[tone === 'formal' ? 'greet_formal' : 'greet_friendly'], { name }),
     name, brand: c.brand, awb: c.awb, amount: String(c.cod_amount), ops: OPS_CONTACT,
-    days, question: fill(L.t[openQuestion(c)], { days }),
+    days, question,
     date: v.date && date(v.date), slot: v.slot && slot(v.slot), last: v.last && date(v.last),
     alt: v.alt && date(v.alt.date) + (v.alt.slot ? `, ${slot(v.alt.slot)}` : ''),
     slots: v.slots?.map(slot).join(', '), pincode: v.pincode, link: v.link, address,
@@ -245,8 +248,7 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
     if (c.status === 'opted_out' || optedOut) return [] // never message an opted-out customer again
     if (!text && c.status !== 'human') {
       // An empty message: ask the open question again (or the pending confirmation).
-      const say: Say = c.state.pending ? { key: 'confirm', vars: { summary: c.state.pending } } : { key: openQuestion(c) }
-      const { texts } = await sendAgent(c, c.language, [say], now)
+      const { texts } = await sendAgent(c, c.language, [openQuestion(c, now)], now)
       await tx`update conversations set last_message = ${texts[0]}, waiting_since = ${now} where id = ${id}`
       remindLater(c.tenant, now)
       return texts
@@ -260,6 +262,10 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
       brand = await brandSettings(c.brand)
     } else [parsed, brand] = await Promise.all([understand(c, text, now), brandSettings(c.brand)])
 
+    // The desk closed this chat: "ok" and "thanks" need no answer and do not open it again. Anything else does.
+    if (c.state.deskClosed && parsed.plain && !parsed.no && !parsed.day && !parsed.slot && !parsed.wantIt && !parsed.payOnline && !parsed.refuse) return []
+    delete c.state.deskClosed
+
     const lang = parsed.language && brand.languages.includes(parsed.language) ? parsed.language : c.language
     if (parsed.address.pincode) parsed.pincodeStatus = await pincodeStatus(c, parsed.address.pincode, deadline)
 
@@ -272,10 +278,7 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
     let finalising = false // a write is still with the worker: we are not waiting for the customer
     const patch: Partial<Pick<Row, 'address' | 'payment_mode'>> = {}
 
-    if (d.status === 'opted_out') {
-      await sql`insert into opt_outs (tenant, subject) values (${c.tenant}, ${optSubject(c.tenant, c)}) on conflict do nothing`
-      await logEvent(id, 'opt_out', 'customer', null, { scope: c.tenant === 'pilot' ? 'phone' : 'awb' })
-    }
+    if (d.status === 'opted_out') await optOut(c, 'customer')
     for (const [i, action] of (d.commit ?? []).entries()) {
       const r = await runWrite(c, action, st.seq, deadline)
       if (action.type === 'opt-out') continue // honoured locally already; the worker retries the TMS call if needed
@@ -334,7 +337,14 @@ const keepForDesk = (st: State, status: Status): Status => (st.person !== undefi
 // A new address or online payment alone does not bring the courier back (the TMS keeps status NDR), so we ask for a day.
 const needsDay = (st: State) => !st.booked && !st.done.includes('rto')
 // What we still want to know, for the reminder, "I can only help with ..." and an empty message.
-const openQuestion = (c: Row) => (c.state.done.length && needsDay(c.state) ? 'ask_day_slot' : `q_${c.reason_code}`) as TemplateKey
+function openQuestion(c: Row, now: Date): Say {
+  const st = c.state
+  if (st.pending) return { key: 'confirm', vars: { summary: st.pending } }
+  if (st.asked === 'line1' || st.asked === 'landmark' || st.asked === 'pincode') return { key: `ask_${st.asked}` }
+  const slots = st.asked === 'slot' && st.draft.date ? validSlots(st.draft.date, now) : []
+  if (slots.length) return { key: 'ask_slot', vars: { date: st.draft.date, slots } }
+  return { key: (st.asked === 'day' || (st.done.length && needsDay(st)) ? 'ask_day_slot' : `q_${c.reason_code}`) as TemplateKey }
+}
 const askDay = (st: State): Say => { st.asked = 'day'; return { key: 'ask_day_slot' } }
 
 // What a finished write means for the customer. Used right after the write and by the worker.
@@ -342,6 +352,7 @@ type WriteResult = { kind: 'ok'; shipment: Shipment } | { kind: 'pending' } | { 
 function afterWrite(c: Row, st: State, action: Action, r: Exclude<WriteResult, { kind: 'pending' }>):
   { say: Say[]; status: Status; outcome?: string; patch?: Partial<Pick<Row, 'address' | 'payment_mode'>> } {
   if (r.kind === 'failed') {
+    st.pending = undefined // what waited for a yes came after this write, so it cannot go ahead alone
     if (action.type === 'address' && r.error.code === 'NOT_SERVICEABLE') {
       st.draft = { line1: action.line1, landmark: action.landmark }
       st.asked = 'pincode'
@@ -464,13 +475,22 @@ async function finishLater(id: string, action: Action, r: Exclude<WriteResult, {
     const st = c.state
     const after = afterWrite(c, st, action, r)
     if (action.type === 'opt-out') return
+    // After a crash the proposal may still be there although its yes was given: what is done needs no yes any more.
+    const left = st.pending?.filter((x) => !Object.entries(x).every(([k, v]) => action[k as keyof Action] === v))
+    st.pending = left?.length ? left : undefined
     const quiet = c.status === 'opted_out' || (await isOptedOut(c.tenant, c))
-    // No day yet: ask for one, unless another write is on its way, a question is open, or the desk is talking to them.
+    // No day yet: ask for one (or for the yes to it), unless another write is on its way or the desk is talking to them.
     const [next] = await sql`select 1 from outbox where conversation_id = ${id} and status = 'pending' and action <> 'opt-out' limit 1`
     if (after.status === 'resolved' && needsDay(st) && !next) {
-      if (!st.pending && c.status !== 'human') after.say.push(askDay(st))
+      if (c.status !== 'human') after.say.push(st.pending ? { key: 'confirm', vars: { summary: st.pending } } : askDay(st))
       after.status = 'active'
     }
+    // This message comes after the question they saw last, so that question is asked again. Not after a return.
+    else if (after.status === 'resolved' && st.pending && action.type !== 'rto') {
+      after.say.push({ key: 'confirm', vars: { summary: st.pending } })
+      after.status = 'active'
+    }
+    closeOldQuestion(st, after.say)
     const { texts } = quiet ? { texts: [] } : await sendAgent(c, c.language, after.say, now)
     const status = quiet ? c.status : c.status === 'human' ? 'human' : keepForDesk(st, after.status)
     const waiting = status === 'active'
@@ -521,7 +541,7 @@ export async function runTimers(now = clock.now(), o: { includeEval?: boolean } 
         and waiting_since < ${remindBefore} for no key update`) as unknown as Row[]
       if (!c) return
       if (await isOptedOut(c.tenant, c)) return void (await tx`update conversations set waiting_since = null where id = ${id}`)
-      const { texts } = await sendAgent(c, c.language, [{ key: 'reminder' }], now, 'reminder')
+      const { texts } = await sendAgent(c, c.language, [{ key: 'reminder', vars: openQuestion(c, now).vars }], now, 'reminder')
       await tx`update conversations set reminder_at = ${now}, waiting_since = ${now}, last_message = ${texts[0]}, last_message_at = ${now} where id = ${id}`
     }))
     bus.emit('conversation', id)
@@ -607,14 +627,17 @@ export const scheduled = () => ({ outbox: Number.isFinite(outboxWake.at) ? outbo
 
 // --- the desk ---------------------------------------------------------------------------
 // One statement each, so a message being handled at the same moment cannot have its state overwritten.
+// What is written, booked and done stays; the open question, what they had said so far and the counts go.
+const NO_QUESTION = (state: ReturnType<typeof sql>) => sql`${state} - '{pending,asked,fails,person,handed}'::text[] || '{"draft":{}}'`
 export async function setHuman(id: string, on: boolean) {
   const [r] = on
-    ? await sql`update conversations set status = 'human', state = state - 'person' || jsonb_build_object('beforeHuman', status)
+    // From here the desk talks to them, so nothing the bot asked before may still be answered with a yes.
+    ? await sql`update conversations set status = 'human', state = ${NO_QUESTION(sql`state`)} || jsonb_build_object('beforeHuman', status)
         where id = ${id} and status <> 'human' returning id`
     // Back to the bot: a chat that needed a person is active again. It waits for the customer from now on, and unclear
     // answers are counted afresh.
     : await sql`update conversations set status = replace(coalesce(state->>'beforeHuman', 'active'), 'needs_human', 'active'),
-        state = state - 'beforeHuman' - 'fails', waiting_since = ${clock.now()} where id = ${id} and status = 'human' returning id, tenant`
+        state = state - 'beforeHuman', waiting_since = ${clock.now()} where id = ${id} and status = 'human' returning id, tenant`
   if (r && !on) remindLater(r.tenant, clock.now())
   if (r) await logEvent(id, on ? 'takeover' : 'release', 'human')
   else {
@@ -635,13 +658,24 @@ export async function humanMessage(id: string, text: string) {
   bus.emit('conversation', id)
 }
 
+// The desk closes the chat. "Asked us to stop" does what STOP does; the others only set a label, nothing goes to the TMS.
 export async function resolveByHuman(id: string, outcome: string | null) {
   const now = clock.now()
-  const [c] = await sql`update conversations set status = 'resolved', outcome = ${outcome}, state = state - 'person', resolved_at = coalesce(resolved_at, ${now})
-    where id = ${id} returning id`
+  const status = outcome === 'opted_out' ? 'opted_out' : outcome === 'no_reply' || outcome === 'refused_abuse' ? 'closed' : 'resolved'
+  const [c] = (await sql`update conversations set status = ${status}, outcome = ${outcome}, waiting_since = null,
+      state = ${NO_QUESTION(sql`state`)} || '{"deskClosed":true}', resolved_at = coalesce(resolved_at, ${now})
+    where id = ${id} returning *`) as unknown as Row[]
   if (!c) throw new HttpError(404, 'NOT_FOUND', 'No such conversation')
+  if (status === 'opted_out') {
+    await optOut(c, 'human')
+    await runWrite(c, { type: 'opt-out' }, c.state.seq, 0) // the worker tells the TMS
+  }
   await logEvent(id, 'resolved', 'human', null, { outcome })
   bus.emit('conversation', id)
+}
+async function optOut(c: Row, by: 'customer' | 'human') {
+  await sql`insert into opt_outs (tenant, subject) values (${c.tenant}, ${optSubject(c.tenant, c)}) on conflict do nothing`
+  await logEvent(c.id, 'opt_out', by, null, { scope: c.tenant === 'pilot' ? 'phone' : 'awb' })
 }
 
 // --- entry points that start conversations ------------------------------------------------

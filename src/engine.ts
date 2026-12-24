@@ -39,13 +39,25 @@ export type PincodeStatus = 'ok' | 'invalid' | 'not_serviceable'
 
 export const newState = (): State => ({ draft: {}, seq: 0, done: [] })
 
+// A yes may only answer the question the customer saw last. Whatever else we say after it closes that question.
+export function closeOldQuestion(st: State, say: Say[]) {
+  const last = say.at(-1)?.key
+  if (last && last !== 'confirm' && last !== 'confirm_simple') {
+    st.pending = undefined
+    if (st.asked === 'confirm') st.asked = undefined
+  }
+  if (last && last !== 'ask_opt_out' && st.asked === 'opt_out') st.asked = undefined
+}
+
 export function decide(c: Conv, m: Parsed & { pincodeStatus?: PincodeStatus }, now: Date): Decision {
   const st: State = structuredClone(c.state)
   const d = st.draft
   let fails = st.fails ?? 0
   st.fails = 0 // any answer that moves things on resets the count; stuck() raises it
-  const reply = (say: Say[], extra: Partial<Decision> = {}): Decision => ({
-    say, state: st, ...(st.person !== undefined && { status: 'needs_human' as const, handoff: 'asked' as const }), ...extra })
+  const reply = (say: Say[], extra: Partial<Decision> = {}): Decision => {
+    closeOldQuestion(st, say)
+    return { say, state: st, ...(st.person !== undefined && { status: 'needs_human' as const, handoff: 'asked' as const }), ...extra }
+  }
 
   // Opt-out beats everything except abuse that never asked us to stop messaging ("stop wasting my time").
   // It is written at once, so an unclear one ("mat bhejo") or one only the model read is asked about first (ask_opt_out).

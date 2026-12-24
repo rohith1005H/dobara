@@ -5,7 +5,7 @@ import { app, resetLimits } from '../src/server.ts'
 import { clock, forgetEvalKeys, handleCustomerMessage, runOutbox, runTimers, scheduled, startBackground, stopBackground } from '../src/conversation.ts'
 import { tmsConfig } from '../src/tms.ts'
 import { newState } from '../src/engine.ts'
-import { checkFeed, resetFeed, resolveByHuman, setHuman, startConversation } from '../src/conversation.ts'
+import { checkFeed, humanMessage, resetFeed, resolveByHuman, setHuman, startConversation } from '../src/conversation.ts'
 import { llmConfig, merge, resetCircuits, validate } from '../src/llm.ts'
 import { parseRules } from '../src/understand.ts'
 import { LANGS } from '../src/lang.ts'
@@ -446,6 +446,86 @@ describe('desk takeover', () => {
 
 const raw = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   app.request(path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) })
+
+// A yes may only answer the question the customer saw last. Everything here says something after the bot's question.
+describe('something is said after the question', () => {
+  const RETURN = 'Please confirm: cancel the delivery'
+  async function openReturn() {
+    const c = await start({ reason_code: 'CUSTOMER_REFUSED' })
+    expect((await c.say('send it back'))[0]).toContain(RETURN)
+    return c
+  }
+  it.each(['ok', 'ok thanks', 'yes please', 'haan', 'theek hai', 'సరే', 'ठीक है'])('the desk took over and handed back: "%s" returns nothing', async (t) => {
+    const c = await openReturn()
+    await setHuman(c.id, true)
+    await humanMessage(c.id, 'Our courier will come once more tomorrow evening.')
+    await setHuman(c.id, false)
+    const [reply] = await c.say(t)
+    expect(fake.writes).toEqual([])
+    expect(reply).not.toContain(LANGS.en.t.done_rto)
+    expect((await sql`select state from conversations where id = ${c.id}`)[0].state.pending).toBeUndefined()
+  })
+  it('the day the customer named before the desk took over is not booked by a yes to the desk', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say('thursday evening')
+    await setHuman(c.id, true)
+    await setHuman(c.id, false)
+    await c.say('yes')
+    expect(fake.writes).toEqual([])
+  })
+  it.each([
+    ['a return', 'CUSTOMER_REFUSED', 'send it back', RETURN],
+    ['a slot', 'CUSTOMER_NOT_REACHABLE', 'tomorrow evening', 'Please confirm: delivery on Wed 23 Dec, evening'],
+    ['the pincode', 'ADDRESS_ISSUE', 'Flat 4, MG Road, near City Mall', LANGS.en.t.ask_pincode],
+    ['a slot on a day', 'CUSTOMER_NOT_REACHABLE', 'thursday', 'Which slot on Thu 24 Dec'],
+    ['nothing yet', 'CUSTOMER_REFUSED', '', LANGS.en.t.q_CUSTOMER_REFUSED],
+  ])('the reminder repeats the open question: %s', async (_, reason_code, text, question) => {
+    const c = await start({ reason_code })
+    if (text) await c.say(text)
+    await runTimers(new Date(NOW.getTime() + 61 * 60_000), { includeEval: true })
+    const [r] = await sql`select text from events where conversation_id = ${c.id} and type = 'reminder'`
+    expect(r.text).toContain('Reminder from')
+    expect(r.text).toContain(question)
+  })
+  it.each([
+    ['a late "Done" is followed by the question again', 'Flat 4, MG Road, near City Mall, 400021', false, true],
+    ['a late failure drops it', 'Flat 4, MG Road, near City Mall, 400021', true, false],
+    ['a late return drops it', 'cancel it', false, false],
+  ])('%s', async (_, first, fails, asks) => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await c.say(first)
+    await handleCustomerMessage(c.id, 'yes', 0) // out of time: the worker has to finish it
+    await c.say('thursday evening')
+    if (fails) fake.shipments.delete(c.awb)
+    await runOutbox()
+    const [last] = await sql`select text from events where conversation_id = ${c.id} and actor = 'agent' order by id desc limit 1`
+    expect(last.text.includes('Please confirm: delivery on Thu 24 Dec, evening')).toBe(asks)
+    await c.say('ok')
+    expect(fake.writes.some((w) => w.action === 'reattempt')).toBe(asks)
+  })
+  it.each([
+    ['reattempt', 'resolved'], ['rto', 'resolved'], ['no_reply', 'closed'], ['refused_abuse', 'closed'],
+  ])('closed by the desk as %s: "ok thanks" gets no answer and it stays %s', async (outcome, end) => {
+    const c = await openReturn()
+    await setHuman(c.id, true)
+    await resolveByHuman(c.id, outcome)
+    for (const t of ['ok thanks', 'thanks', 'yes', 'సరే']) expect(await c.say(t), t).toEqual([])
+    expect(await status(c.id)).toEqual({ status: end, outcome })
+    expect(fake.writes).toEqual([])
+    expect(await c.say('come thursday evening')).toHaveLength(1) // anything else opens it again
+    await c.say('yes')
+    expect(fake.writes.map((w) => w.action)).toEqual(['reattempt'])
+  })
+  it('closed as "Asked us to stop" does what STOP does', async () => {
+    const c = await start({ reason_code: 'CUSTOMER_NOT_REACHABLE' })
+    await resolveByHuman(c.id, 'opted_out')
+    expect(await status(c.id)).toEqual({ status: 'opted_out', outcome: 'opted_out' })
+    expect(await c.say('hello')).toEqual([])
+    await runOutbox()
+    expect(fake.writes.map((w) => w.action)).toEqual(['opt-out'])
+    await expect(humanMessage(c.id, 'hi')).rejects.toThrow('opted out')
+  })
+})
 
 describe('eval hooks: edges', () => {
   it('a key the TMS rejects is a 401 and is not stored; a TMS outage is a 503', async () => {
