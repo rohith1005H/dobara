@@ -20,6 +20,7 @@ function quickReplies({ asks }: ChatData, ui: (typeof CHAT_UI)[keyof typeof CHAT
     case 'pay_or_day': return [ui.payOnline, ...times]
     case 'slot': return (asks.slots ?? []).map((s) => ui.slots[s])
     case 'confirm': case 'still_want': return ui.answers
+    case 'change': return ui.change
     case 'opt_out': return ['STOP', ui.answers[1]]
     case 'choice_slot': return ['1', '2', '3']
     case 'choice_cod': case 'choice_cr': return ['1', '2']

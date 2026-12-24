@@ -62,13 +62,14 @@ export function describeTry(e: TimelineEvent) {
 // ---- Everything else that happened to the shipment.
 // Why a chat needs a person: a few words for the box and the row, a sentence for the timeline.
 export const WAITS: Record<string, string> = {
-  unclear: 'Not understood', asked: 'Asked for a person', not_allowed: 'Needs your decision', output_blocked: 'Reply held back',
+  unclear: 'Not understood', asked: 'Asked for a person', problem: 'Reported a problem', not_allowed: 'Needs your decision', output_blocked: 'Reply held back',
   write_failed: 'TMS didn’t save it', write_gave_up: 'TMS didn’t save it', no_reply: 'No reply',
 }
 const HANDOFF: Record<string, string> = {
   unclear: 'Couldn’t follow the customer after three tries',
   asked: 'The customer asked for a person',
-  not_allowed: 'The brand doesn’t allow this without a person',
+  problem: 'The customer has a problem that only the desk can solve',
+  not_allowed: 'The bot may not do this without a person',
   output_blocked: 'A reply was held back by the safety check',
   write_failed: 'The TMS didn’t save the change',
   write_gave_up: 'The TMS never saved the change. Send it again',
@@ -77,6 +78,8 @@ const HANDOFF: Record<string, string> = {
 const WANTS: Record<string, string> = {
   optOut: 'stop messages', maybeOptOut: 'may want us to stop', abuse: 'abusive message', human: 'wants a person', discount: 'wants a discount', refuse: 'doesn’t want it',
   payOnline: 'pay online', wantIt: 'still wants it', yes: 'yes', no: 'no',
+  anyTime: 'any time', cash: 'pays cash', complaint: 'angry about the service', asksAbout: 'asks who we are or what this is', sameAddress: 'about the address we have',
+  note: 'a message for the courier', received: 'already received it', exchange: 'wants an exchange', paid: 'already paid', trouble: 'reports a problem',
 }
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -85,6 +88,7 @@ function dayWords(d: unknown): string {
   if (!d) return ''
   const x = d as { kind?: string; days?: number; day?: number; month?: number; date?: number }
   if (x.kind === 'offset') return ['today', 'tomorrow', 'day after tomorrow'][x.days ?? 0] ?? `in ${x.days} days`
+  if (x.kind === 'nextWeek') return 'next week'
   if (x.kind === 'weekday') return DAYS[x.day ?? 0]
   return x.date ? `${x.date} ${MONTHS[(x.month ?? 1) - 1]}` : ''
 }
@@ -92,6 +96,8 @@ function understood(d: Record<string, unknown>) {
   const intents = Array.isArray(d.intents) ? (d.intents as string[]) : []
   const when = [dayWords(d.day), d.slot ? String(d.slot) : ''].filter(Boolean).join(' ')
   const wants = intents.map((i) => WANTS[i] ?? i)
+  if (d.desk) wants.push(WANTS[String(d.desk)])
+  if (d.change) wants.push(d.change === 'any' ? 'wants a change' : `wants to change the ${d.change}`)
   if (when) wants.push(when)
   if (Array.isArray(d.address) && d.address.length) wants.push('an address')
   return wants.length ? `Understood: ${wants.join(', ')}` : 'Couldn’t tell what they meant'

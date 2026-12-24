@@ -301,7 +301,9 @@ const FIRST_QUESTION: Record<string, string> = {
   CUSTOMER_NOT_REACHABLE: 'day', FUTURE_DELIVERY_REQUESTED: 'day', ADDRESS_ISSUE: 'line1', COD_NOT_READY: 'pay_or_day', CUSTOMER_REFUSED: 'still_want',
 }
 function openQuestion(r: Row, template = '') {
-  const { asked, draft } = r.state, now = clock.now()
+  const { draft } = r.state, now = clock.now()
+  // "What would you like to change?" stays open behind other answers ("thanks"), but its buttons fit only the question itself.
+  const asked = r.state.asked === 'change' && template !== 'ask_change' ? undefined : r.state.asked
   const first = FIRST_QUESTION[r.reason_code]
   const what = /^(open|q)_/.test(template) ? first : asked ?? (/^(off_topic|reminder)$/.test(template) ? first : undefined)
   if (what === 'slot' && draft.date) return { what, slots: validSlots(draft.date, now) }
@@ -316,7 +318,7 @@ async function chatView(token: string) {
   ])
   if (!r) throw fail(404, 'NOT_FOUND', 'No such chat')
   const last = msgs.at(-1)
-  const asks = last?.actor === 'agent' && ['awaiting_customer', 'active', 'needs_human'].includes(r.status) ? openQuestion(r, last.template) : null
+  const asks = last?.actor === 'agent' && ['awaiting_customer', 'active', 'needs_human', 'resolved'].includes(r.status) ? openQuestion(r, last.template) : null
   return {
     brand: r.brand, customerFirstName: r.customer_name.split(' ')[0], language: r.language, status: r.status, asks,
     waitsForTeam: ['needs_human', 'human'].includes(r.status) && !asks && last?.actor !== 'human',

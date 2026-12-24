@@ -91,7 +91,7 @@ export const REASONS: Record<string, string> = {
 export const LANGS = { en: 'English', hinglish: 'Hinglish', hi: 'हिन्दी', ta: 'தமிழ்', te: 'తెలుగు' } as const
 export type Lang = keyof typeof LANGS
 // Words on the customer chat screen around the messages, chosen by the language the bot writes in.
-// `tomorrow`, `slots`, `payOnline` and `answers` make the quick replies; they send plain text, exactly as if typed.
+// `tomorrow`, `slots`, `payOnline`, `answers` and `change` make the quick replies; they send plain text, exactly as if typed.
 // The non-English wording needs a native speaker's review.
 export const CHAT_UI = {
   en: {
@@ -103,7 +103,7 @@ export const CHAT_UI = {
     badLink: 'This link has expired', badLinkSub: 'Open the newest link we sent you, or reply to that message.', notLoaded: 'The chat didn’t load', notLoadedSub: 'Check your internet and try again.', again: 'Try again',
     notSent: 'Not sent. Tap to try again.', team: 'Support team', typing: 'Typing…',
     waiting: 'Waiting for the support team', tooLong: 'Too long. 1,000 characters at most.',
-    tomorrow: 'Tomorrow', slots: { morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening' }, payOnline: 'Pay online', answers: ['Yes', 'No'],
+    tomorrow: 'Tomorrow', slots: { morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening' }, payOnline: 'Pay online', answers: ['Yes', 'No'], change: ['The day', 'The time', 'The address'],
     stop: 'Stop messages', stopAsk: 'Stop all messages about this order?', stopYes: 'Yes, stop them', cancel: 'Keep them',
   },
   hinglish: {
@@ -115,7 +115,7 @@ export const CHAT_UI = {
     badLink: 'Yeh link purana hai', badLinkSub: 'Humne jo naya link bheja hai, use kholein.', notLoaded: 'Chat nahi khuli', notLoadedSub: 'Internet check karke dobara koshish karein.', again: 'Dobara koshish karein',
     notSent: 'Nahi gaya. Dobara bhejne ke liye tap karein.', team: 'Support team', typing: 'Likh rahe hain…',
     waiting: 'Support team ke jawab ka intezaar hai', tooLong: 'Bahut lamba hai. Zyada se zyada 1,000 akshar.',
-    tomorrow: 'kal', slots: { morning: 'subah', afternoon: 'dopahar', evening: 'shaam' }, payOnline: 'online payment', answers: ['haan', 'nahi'],
+    tomorrow: 'kal', slots: { morning: 'subah', afternoon: 'dopahar', evening: 'shaam' }, payOnline: 'online payment', answers: ['haan', 'nahi'], change: ['din', 'time', 'pata'],
     stop: 'Messages band karein', stopAsk: 'Is order ke sabhi messages band karein?', stopYes: 'Haan, band karein', cancel: 'Rehne dein',
   },
   hi: {
@@ -127,7 +127,7 @@ export const CHAT_UI = {
     badLink: 'यह लिंक पुराना है', badLinkSub: 'हमने जो नया लिंक भेजा है, उसे खोलें।', notLoaded: 'चैट नहीं खुली', notLoadedSub: 'इंटरनेट देखकर फिर कोशिश करें।', again: 'फिर कोशिश करें',
     notSent: 'नहीं भेजा गया। फिर से भेजने के लिए टैप करें।', team: 'सहायता टीम', typing: 'लिख रहे हैं…',
     waiting: 'सहायता टीम के जवाब का इंतज़ार है', tooLong: 'बहुत लंबा है। ज़्यादा से ज़्यादा 1,000 अक्षर।',
-    tomorrow: 'कल', slots: { morning: 'सुबह', afternoon: 'दोपहर', evening: 'शाम' }, payOnline: 'ऑनलाइन भुगतान', answers: ['हाँ', 'नहीं'],
+    tomorrow: 'कल', slots: { morning: 'सुबह', afternoon: 'दोपहर', evening: 'शाम' }, payOnline: 'ऑनलाइन भुगतान', answers: ['हाँ', 'नहीं'], change: ['दिन', 'समय', 'पता'],
     stop: 'संदेश बंद करें', stopAsk: 'इस ऑर्डर के सभी संदेश बंद करें?', stopYes: 'हाँ, बंद करें', cancel: 'रहने दें',
   },
   ta: {
@@ -139,7 +139,7 @@ export const CHAT_UI = {
     badLink: 'இந்த இணைப்பு பழையது', badLinkSub: 'நாங்கள் அனுப்பிய புதிய இணைப்பைத் திறக்கவும்.', notLoaded: 'உரையாடல் திறக்கவில்லை', notLoadedSub: 'இணையத்தைச் சரிபார்த்து மீண்டும் முயலவும்.', again: 'மீண்டும் முயல்க',
     notSent: 'அனுப்பப்படவில்லை. மீண்டும் முயல தட்டவும்.', team: 'உதவிக் குழு', typing: 'எழுதுகிறது…',
     waiting: 'உதவிக் குழுவின் பதிலுக்காகக் காத்திருக்கிறது', tooLong: 'மிக நீளமாக உள்ளது. அதிகபட்சம் 1,000 எழுத்துகள்.',
-    tomorrow: 'நாளை', slots: { morning: 'காலை', afternoon: 'மதியம்', evening: 'மாலை' }, payOnline: 'ஆன்லைனில் செலுத்துகிறேன்', answers: ['ஆம்', 'இல்லை'],
+    tomorrow: 'நாளை', slots: { morning: 'காலை', afternoon: 'மதியம்', evening: 'மாலை' }, payOnline: 'ஆன்லைனில் செலுத்துகிறேன்', answers: ['ஆம்', 'இல்லை'], change: ['நாள்', 'நேரம்', 'முகவரி'],
     stop: 'செய்திகளை நிறுத்து', stopAsk: 'இந்த ஆர்டர் பற்றிய எல்லா செய்திகளையும் நிறுத்தவா?', stopYes: 'ஆம், நிறுத்து', cancel: 'வேண்டாம்',
   },
   te: {
@@ -151,7 +151,7 @@ export const CHAT_UI = {
     badLink: 'ఈ లింక్ పాతది', badLinkSub: 'మేము పంపిన కొత్త లింక్ తెరవండి.', notLoaded: 'చాట్ తెరుచుకోలేదు', notLoadedSub: 'ఇంటర్నెట్ చూసి ఇంకోసారి ప్రయత్నించండి.', again: 'ఇంకోసారి ప్రయత్నించండి',
     notSent: 'పంపలేదు. ఇంకోసారి పంపడానికి నొక్కండి.', team: 'సహాయ బృందం', typing: 'రాస్తున్నారు…',
     waiting: 'సహాయ బృందం జవాబు కోసం చూస్తున్నాం', tooLong: 'చాలా పొడవుగా ఉంది. గరిష్ఠంగా 1,000 అక్షరాలు.',
-    tomorrow: 'రేపు', slots: { morning: 'ఉదయం', afternoon: 'మధ్యాహ్నం', evening: 'సాయంత్రం' }, payOnline: 'ఆన్‌లైన్‌లో చెల్లిస్తాను', answers: ['అవును', 'కాదు'],
+    tomorrow: 'రేపు', slots: { morning: 'ఉదయం', afternoon: 'మధ్యాహ్నం', evening: 'సాయంత్రం' }, payOnline: 'ఆన్‌లైన్‌లో చెల్లిస్తాను', answers: ['అవును', 'కాదు'], change: ['రోజు', 'టైమ్', 'అడ్రస్'],
     stop: 'సందేశాలు ఆపండి', stopAsk: 'ఈ ఆర్డర్ గురించి అన్ని సందేశాలు ఆపాలా?', stopYes: 'అవును, ఆపండి', cancel: 'వద్దు',
   },
 } satisfies Record<Lang, Record<string, string | string[] | Record<Slot, string>>>

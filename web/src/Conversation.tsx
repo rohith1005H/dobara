@@ -89,7 +89,7 @@ export function ConversationView({ id, version, onChanged, onBack }: { id: strin
           {result.map((r) => <Fragment key={String(r)}> · {r}</Fragment>)}
         </p>
         <p className="convo-facts">
-          {c.address.line1}{c.address.landmark && `, near ${c.address.landmark}`}, {c.address.city} {c.address.pincode} · <span className="mono">{c.awb}</span> · Phone <span className="mono">{c.customerPhoneMasked}</span> (in full in the TMS) · <a href={new URL(c.chatUrl, location.origin).href} target="_blank" rel="noreferrer">Customer’s chat</a>
+          {c.address.line1}{c.address.landmark && ` (landmark: ${c.address.landmark})`}, {c.address.city} {c.address.pincode} · <span className="mono">{c.awb}</span> · Phone <span className="mono">{c.customerPhoneMasked}</span> (in full in the TMS) · <a href={new URL(c.chatUrl, location.origin).href} target="_blank" rel="noreferrer">Customer’s chat</a>
         </p>
       </header>
 

@@ -25,7 +25,7 @@
 .convo-talk .ev.write.bad b { color: var(--accent); }
 .convo-talk .ev details { display: inline; margin-left: 8px; }
 .convo-talk .ev summary { display: inline; cursor: pointer; text-decoration: underline; text-underline-offset: 0.2em; }
-.convo-talk .ev details[open] > :not(summary) { display: block; margin: 4px 0 0 14px; }
+.convo-talk .ev details[open] > :not(summary) { display: block; margin: 4px 0 0 14px; overflow-wrap: anywhere; }
 .convo-talk .ev details ol { list-style: none; padding: 0; }
 
 .convo-reply { display: flex; align-items: flex-end; gap: 12px; margin-top: 10px; }

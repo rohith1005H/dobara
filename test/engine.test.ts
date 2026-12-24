@@ -945,8 +945,8 @@ describe('the way customers write', () => {
     ['confirm <rto>', ['no', 'nahi', 'no thanks', 'వద్దు', "this isn't mine", 'it was damaged', 'திருப்பி எடுத்துட்டு போங்க']],
   ])
   table('return or not', {}, [
-    ['ask_day_slot', ["i don't want it now", 'abhi nahi chahiye', 'अभी नहीं चाहिए', 'ఇప్పుడు వద్దు', 'இப்ப வேண்டாம்', 'క్యాన్సిల్ వద్దు', 'పంపండి']],
-    ['confirm <rto>', ['వాపస్ పంపండి', 'vapas pampandi', 'tirigi pampandi', 'వెనక్కి తీసుకెళ్ళండి', 'అక్కర్లేదు', 'nahi chahiye']],
+    ['ask_day_slot', ['i will not take it tomorrow', 'i will not take it back', 'i will take it', 'kal nahi lenge', 'நாளைக்கு வாங்க மாட்டேன்', 'రేపు తీసుకోను', 'నేను తీసుకుంటాను', "i don't want it now", 'abhi nahi chahiye', 'अभी नहीं चाहिए', 'ఇప్పుడు వద్దు', 'இப்ப வேண்டாம்', 'క్యాన్సిల్ వద్దు', 'పంపండి']],
+    ['confirm <rto>', ['i will not take it', "I won't take it", 'not taking the parcel', 'nahi lenge', 'nahi lungi', 'मैं नहीं लूँगा', 'நான் வாங்க மாட்டேன்', 'vaanga maatten', 'నేను తీసుకోను', 'nenu teesukonu', 'వాపస్ పంపండి', 'vapas pampandi', 'tirigi pampandi', 'వెనక్కి తీసుకెళ్ళండి', 'అక్కర్లేదు', 'nahi chahiye']],
   ])
   table('the address', {}, [
     ['ask_line1', ['my address is wrong', 'wrong address', 'change my address', 'I have shifted to a new house', 'address galat hai', 'pata badalna hai', 'पता गलत है', 'అడ్రస్ తప్పు', 'అడ్రస్ మారింది', 'முகவரி தவறு', 'flat number is wrong', 'the landmark is wrong',

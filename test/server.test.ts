@@ -36,6 +36,9 @@ describe('the chat says what the bot is waiting for', () => {
     ['CUSTOMER_NOT_REACHABLE', ['tomorrow'], { what: 'slot', slots: ['morning', 'afternoon', 'evening'] }],
     ['CUSTOMER_NOT_REACHABLE', ['tomorrow evening'], { what: 'confirm' }],
     ['CUSTOMER_NOT_REACHABLE', ['tomorrow evening', 'yes'], null],
+    ['CUSTOMER_NOT_REACHABLE', ['tomorrow evening', 'no'], { what: 'change' }],
+    ['CUSTOMER_NOT_REACHABLE', ['tomorrow evening', 'yes', 'no'], { what: 'change' }],
+    ['CUSTOMER_NOT_REACHABLE', ['tomorrow evening', 'yes', 'no', 'thanks'], null],
   ])('%s after %j', async (reason, texts, asks) => {
     expect(await chat(reason, ...texts)).toMatchObject({ language: 'en', asks, waitsForTeam: false })
   })
@@ -61,6 +64,9 @@ it.each(Object.entries<any>(CHAT_UI))('the bot understands every button of the c
   expect(read(ui.payOnline, 'day')).toMatchObject({ payOnline: true })
   expect(read(ui.answers[0], 'confirm')).toMatchObject({ yes: true, no: false })
   expect(read(ui.answers[1], 'confirm')).toMatchObject({ yes: false, no: true })
+  const change = ui.change.map((t: string) => parseRules(t, { city: 'Pune', brand: 'Plum', name: 'Asha Verma', question: 'change', now: NOW }))
+  expect(change.map((p: any) => p.change)).toEqual(['day', 'time', 'address'])
+  if (_ !== 'en') expect(change.map((p: any) => p.language)).not.toContain('en') // a tap does not turn the chat to English
 })
 
 describe('the list of the desk', () => {

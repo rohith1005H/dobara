@@ -179,8 +179,9 @@ async function understand(c: Row, text: string, now: Date): Promise<Parsed> {
     : c.reason_code === 'ADDRESS_ISSUE' && !st.done.includes('address') ? 'address' : undefined
   const rules = parseRules(text, { city: c.city, brand: c.brand, name: c.customer_name, asked, question: st.asked, now })
   const flags = (p: Parsed) => ({
-    intents: (['optOut', 'maybeOptOut', 'abuse', 'human', 'discount', 'refuse', 'payOnline', 'wantIt', 'yes', 'no'] as const).filter((k) => p[k]),
-    day: p.day, slot: p.slot, address: Object.keys(p.address), language: p.language,
+    intents: (['optOut', 'maybeOptOut', 'abuse', 'human', 'discount', 'refuse', 'payOnline', 'wantIt', 'yes', 'no',
+      'anyTime', 'cash', 'complaint', 'asksAbout', 'sameAddress', 'note'] as const).filter((k) => p[k]),
+    desk: p.desk, change: p.change, day: p.day, slot: p.slot, address: Object.keys(p.address), language: p.language,
   })
   // The model is a second reader, asked only when the rules found nothing (rulesUnsure in llm.ts). Never while an
   // address is being collected (the message is mostly address), not while every provider is resting after failures,
@@ -327,7 +328,8 @@ async function handleMessage(id: string, text: string, budgetMs: number): Promis
     if (waiting) remindLater(c.tenant, now)
     // A chat the desk already has gets a new reason when the customer first asks for a person, or a write fails.
     const newReason = c.status !== 'needs_human' || writeFailed || (handoff === 'asked' && c.state.person === undefined)
-    if (status === 'needs_human' && newReason) await logEvent(id, 'handoff', 'system', null, { reason: handoff })
+    // "Wrong number" or "already paid" goes the same way as a request for a person, but the desk reads that it is a problem.
+    if (status === 'needs_human' && newReason) await logEvent(id, 'handoff', 'system', null, { reason: handoff === 'asked' && parsed.desk && !parsed.human ? 'problem' : handoff })
     return texts
   }))
   bus.emit('conversation', id)
